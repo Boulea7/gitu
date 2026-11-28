@@ -219,16 +219,129 @@ impl Op {
         }
     }
 
-    /// What the op does, for the list of bindings.
-    /// What the spinner says while the op takes long enough to show it: what it is doing, where
-    /// that is not what its description says it does.
+    /// What the spinner says while the op takes long enough to show it: what it is doing, as it
+    /// is already happening.
     pub(crate) fn doing(&self) -> std::borrow::Cow<'static, str> {
         match self {
-            Op::PrSync => "Syncing with GitHub".into(),
-            _ => self.description(),
+            Op::AddRemote => "Adding a remote",
+            Op::Checkout => "Checking out a branch",
+            Op::CheckoutNewBranch => "Creating a branch and checking it out",
+            Op::Spinoff => "Moving the commits not on the upstream to a new branch",
+            Op::Delete => "Deleting a branch",
+            Op::Commit => "Committing",
+            Op::CommitAmend => "Amending the last commit",
+            Op::CommitExtend => "Adding what is staged to the last commit",
+            Op::CommitFixup => "Committing a fixup",
+            Op::CommitInstantFixup => "Fixing up a commit, and rebasing",
+            Op::FetchAll => "Fetching from all remotes",
+            Op::FetchPushRemote => "Fetching from the push remote",
+            Op::FetchUpstream => "Fetching from the upstream",
+            Op::FetchElsewhere => "Fetching",
+            Op::LogCurrent => "Showing the log of the current branch",
+            Op::LogOther => "Showing a log",
+            Op::PullFromPushRemote => "Pulling from the push remote",
+            Op::PullFromUpstream => "Pulling from the upstream",
+            Op::PullFromElsewhere => "Pulling",
+            Op::PushToPushRemote => "Pushing to the push remote",
+            Op::PushToUpstream => "Pushing to the upstream",
+            Op::PushToElsewhere => "Pushing",
+            Op::PrCurrent => "Opening the current branch's PR",
+            Op::PrOther => "Checking out and opening a GitHub PR",
+            Op::PrSync => "Syncing with GitHub",
+            Op::PrThreads => "Showing the PR's threads",
+            Op::ToggleViewed => "Setting the Viewed checkbox on GitHub",
+            Op::ToggleLocalOnly => "Moving the comment",
+            Op::ShowOnGithub => "Opening GitHub",
+            Op::WriteComment => "Writing a comment",
+            Op::EditComment => "Editing your comment",
+            Op::OpenFile => "Opening the file",
+            Op::MessageAgent => "Sending an agent a message",
+            Op::RebaseAbort => "Aborting the rebase",
+            Op::RebaseContinue => "Continuing the rebase",
+            Op::RebaseElsewhere => "Rebasing",
+            Op::RebaseAutosquash => "Rebasing with fixup commits squashed in",
+            Op::RebaseInteractive => "Rebasing interactively",
+            Op::RemoveRemote => "Removing a remote",
+            Op::Rename => "Renaming a branch",
+            Op::RenameRemote => "Renaming a remote",
+            Op::ShowRefs => "Listing branches and tags",
+            Op::ShowBindings => "Listing the key bindings",
+            Op::Status => "Showing the status",
+            Op::Stash => "Stashing the index and worktree",
+            Op::StashApply => "Applying a stash",
+            Op::StashIndex => "Stashing the index",
+            Op::StashWorktree => "Stashing the worktree",
+            Op::StashKeepIndex => "Stashing the index and worktree, keeping the index",
+            Op::StashPop => "Popping a stash",
+            Op::StashDrop => "Dropping a stash",
+            Op::RebaseTodoMoveUp => "Moving the commit up",
+            Op::RebaseTodoMoveDown => "Moving the commit down",
+            Op::RebaseTodoPick => "Picking",
+            Op::RebaseTodoReword => "Rewording",
+            Op::RebaseTodoEdit => "Editing",
+            Op::RebaseTodoSquash => "Squashing",
+            Op::RebaseTodoFixup => "Fixing up",
+            Op::RebaseTodoDrop => "Dropping",
+            Op::RebaseTodoStart => "Starting the rebase",
+            Op::RendererFeatures => "Listing delta features, shell commands and views",
+            Op::RendererThemes => "Changing delta's theme",
+            Op::SelectCommit => "Choosing the commit",
+            Op::ToggleMenu => "Showing or hiding the keys",
+            Op::ResetSoft | Op::ResetMixed | Op::ResetHard => "Resetting",
+            Op::RevertAbort => "Aborting the revert",
+            Op::RevertContinue => "Continuing the revert",
+            Op::RevertCommit => "Reverting the commit",
+            Op::CherryPickAbort => "Aborting the cherry-pick",
+            Op::CherryPickContinue => "Continuing the cherry-pick",
+            Op::CherryPick => "Cherry-picking the commit",
+            Op::Merge => "Merging",
+            Op::MergeAbort => "Aborting the merge",
+            Op::MergeContinue => "Continuing the merge",
+            Op::Stage => "Staging",
+            Op::Unstage => "Unstaging",
+            Op::Show | Op::ShowOrUnfold | Op::ShowInAltEditor => "Opening",
+            Op::Discard => "Discarding",
+            Op::Apply => "Applying",
+            Op::Reverse => "Reversing",
+            Op::CopyHash => "Copying the commit's hash",
+            Op::Blame => "Blaming the file",
+            Op::ToggleSection | Op::ToggleAllSections => "Folding or unfolding",
+            Op::DiffContext | Op::WiderDiffContext | Op::NarrowerDiffContext => {
+                "Changing the diff context"
+            }
+            Op::EditGitCommand => "Editing the git command",
+            Op::FilePatterns => "Setting which files to show",
+            Op::HideFile => "Hiding the file",
+            Op::MoveUpLine
+            | Op::MoveDownLine
+            | Op::MoveUp
+            | Op::MoveDown
+            | Op::MovePrevSection
+            | Op::MoveNextSection
+            | Op::MoveParentSection
+            | Op::MoveTop
+            | Op::MoveBottom
+            | Op::HalfPageUp
+            | Op::HalfPageDown
+            | Op::FullPageUp
+            | Op::FullPageDown
+            | Op::MoveToScreenLine(_) => "Moving",
+            Op::ExtendSelectionUp | Op::ExtendSelectionDown => "Selecting lines",
+            Op::ScrollViewUp | Op::ScrollViewDown => "Scrolling",
+            Op::Search | Op::SearchBackward | Op::SearchNext | Op::SearchPrevious => "Searching",
+            Op::Refresh => "Refreshing",
+            Op::Suspend => "Suspending",
+            Op::Quit | Op::FoldOrBack => "Going back",
+            Op::OpenMenu(Menu::Help) => "Showing help",
+            Op::OpenMenu(menu) => {
+                return format!("Opening the {} menu", menu.to_string().to_lowercase()).into();
+            }
+            Op::ToggleArg(arg) => return format!("Turning {arg} on or off").into(),
         }
+        .into()
     }
 
+    /// What the op does, for the list of bindings.
     pub(crate) fn description(&self) -> std::borrow::Cow<'static, str> {
         match self {
             Op::AddRemote => "Add a remote",

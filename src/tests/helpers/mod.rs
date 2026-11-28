@@ -34,3 +34,21 @@ pub fn assert_passes_alone(name: &str) {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+/// A value borrowed as a `RefCell`'s is, which can be shared with the threads gitu asks GitHub on,
+/// for the fake GitHubs. Where a `RefCell` would panic, it waits forever.
+pub struct Shared<T>(std::sync::RwLock<T>);
+
+impl<T> Shared<T> {
+    pub fn new(value: T) -> Self {
+        Self(std::sync::RwLock::new(value))
+    }
+
+    pub fn borrow(&self) -> std::sync::RwLockReadGuard<'_, T> {
+        self.0.read().unwrap()
+    }
+
+    pub fn borrow_mut(&self) -> std::sync::RwLockWriteGuard<'_, T> {
+        self.0.write().unwrap()
+    }
+}

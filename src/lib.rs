@@ -144,7 +144,7 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
         review::cli::run(
             command,
             open_repo_from_env()?,
-            Rc::new(review::github::Gh {
+            Arc::new(review::github::Gh {
                 workdir: std::env::current_dir().map_err(Error::Term)?,
             }),
             &mut io::stdin(),

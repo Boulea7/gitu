@@ -78,10 +78,6 @@ pub(crate) trait Backend {
         comment_id: &str,
         consent: remote::Consent,
     ) -> Res<&'static str>;
-    /// Read what the backend copies from elsewhere again, as `g r` asks.
-    fn refresh(&self) -> Res<()> {
-        Ok(())
-    }
     /// The backend, if it is a local PR's.
     fn as_local(&self) -> Option<&local::LocalBackend> {
         None
@@ -107,7 +103,8 @@ pub(crate) trait Backend {
 }
 
 /// The Viewed checkbox on each file of a PR. Each reviewer has their own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub(crate) enum ViewedState {
     Viewed,
     Unviewed,
@@ -258,6 +255,8 @@ pub(crate) struct OpenPr {
     /// Whether a thread was pulsing when the PR was last drawn, so that it is drawn again on each
     /// tick until none is.
     pub pulsing: std::cell::Cell<bool>,
+    /// Whether GitHub is being asked for the PR, whose answer is drawn when it arrives.
+    pub asking: std::cell::Cell<bool>,
     /// For a local PR, the commits its diff on screen is of, as last read, which its threads are
     /// placed in; none once the diff's range is changed with `:`, as it is then not the PR's.
     pub version: std::cell::Cell<Option<local::Version>>,
@@ -349,6 +348,7 @@ impl OpenPr {
             editor: RefCell::new(None),
             now: std::cell::Cell::new(None),
             pulsing: std::cell::Cell::new(false),
+            asking: std::cell::Cell::new(false),
             backend,
         })
     }
@@ -459,6 +459,7 @@ pub(crate) mod cli {
     use std::{
         io::{Read, Write},
         rc::Rc,
+        sync::Arc,
     };
 
     /// Run `command` on the repository `repo`, with `github` for posting to GitHub, reading what it reads from `input` and writing
@@ -466,7 +467,7 @@ pub(crate) mod cli {
     pub(crate) fn run(
         command: &ReviewCommand,
         repo: Repository,
-        github: Rc<dyn GitHub>,
+        github: Arc<dyn GitHub>,
         input: &mut impl Read,
         out: &mut impl Write,
     ) -> Res<()> {
@@ -477,7 +478,7 @@ pub(crate) mod cli {
                 base,
             } => {
                 // Sync compares the branch with GitHub itself.
-                let pr = local_pr(repo, Rc::clone(&github), head, base)?;
+                let pr = local_pr(repo, Arc::clone(&github), head, base)?;
                 if !create_pr
                     && github.pr_for_branch(pr.head())?.is_none()
                     && !pr.to_post()?.is_empty()
@@ -512,7 +513,7 @@ pub(crate) mod cli {
             } => {
                 let body = read_body(input, "comment")?;
                 let pr = with_bucket(
-                    pr_by(repo, Rc::clone(&github), head, base, agent)?,
+                    pr_by(repo, Arc::clone(&github), head, base, agent)?,
                     *local,
                     *draft,
                 );
@@ -538,7 +539,7 @@ pub(crate) mod cli {
             } => {
                 let body = read_body(input, "reply")?;
                 let pr = with_bucket(
-                    pr_by(repo, Rc::clone(&github), head, base, agent)?,
+                    pr_by(repo, Arc::clone(&github), head, base, agent)?,
                     *local,
                     *draft,
                 );
@@ -551,9 +552,9 @@ pub(crate) mod cli {
                 head,
                 base,
                 ..
-            } => pr_by(repo, Rc::clone(&github), head, base, &None)?.move_comment(comment, *local),
+            } => pr_by(repo, Arc::clone(&github), head, base, &None)?.move_comment(comment, *local),
             ReviewCommand::Fetch { head, base } => {
-                let pr = pr_by(repo, Rc::clone(&github), head, base, &None)?;
+                let pr = pr_by(repo, Arc::clone(&github), head, base, &None)?;
                 pr.fetch(&github_backend(&pr, github)?)
             }
             ReviewCommand::Edit {
@@ -563,7 +564,7 @@ pub(crate) mod cli {
                 base,
             } => {
                 let body = read_body(input, "comment")?;
-                pr_by(repo, Rc::clone(&github), head, base, &None)?.edit(
+                pr_by(repo, Arc::clone(&github), head, base, &None)?.edit(
                     comment,
                     &body,
                     consent(*publish),
@@ -574,7 +575,7 @@ pub(crate) mod cli {
                 publish,
                 head,
                 base,
-            } => pr_by(repo, Rc::clone(&github), head, base, &None)?
+            } => pr_by(repo, Arc::clone(&github), head, base, &None)?
                 .delete(comment, consent(*publish)),
             ReviewCommand::Show {
                 format: ShowFormat::Json,
@@ -582,7 +583,7 @@ pub(crate) mod cli {
                 base,
                 ..
             } => {
-                let pr = review_of(Rc::new(repo), Rc::clone(&github), head, base)?;
+                let pr = review_of(Rc::new(repo), Arc::clone(&github), head, base)?;
                 let json = serde_json::to_string_pretty(&pr.json()?).expect("JSON");
                 writeln!(out, "{json}")
                     .map_err(|e| Error::LocalPr(format!("Couldn't print the review: {e}")))
@@ -591,14 +592,14 @@ pub(crate) mod cli {
                 let repo = Rc::new(repo);
                 // The branch's files review, and its PR if it has one, unless --base says which.
                 let reviews = match base {
-                    Some(_) => vec![review_of(repo, Rc::clone(&github), head, base)?],
+                    Some(_) => vec![review_of(repo, Arc::clone(&github), head, base)?],
                     None => {
                         let files = LocalBackend::for_files(
                             Rc::clone(&repo),
-                            Rc::clone(&github),
+                            Arc::clone(&github),
                             head.clone(),
                         )?;
-                        match LocalBackend::new(repo, Rc::clone(&github), head.clone(), None) {
+                        match LocalBackend::new(repo, Arc::clone(&github), head.clone(), None) {
                             Ok(pr) => vec![files, pr],
                             Err(Error::NoPrToReview(_)) => vec![files],
                             Err(e) => return Err(e),
@@ -630,7 +631,7 @@ pub(crate) mod cli {
                 Ok(())
             }
             ReviewCommand::Show { head, base, .. } => {
-                let pr = review_of(Rc::new(repo), Rc::clone(&github), head, base)?;
+                let pr = review_of(Rc::new(repo), Arc::clone(&github), head, base)?;
                 let markdown = pr.markdown()?;
                 out.write_all(markdown.as_bytes())
                     .map_err(|e| Error::LocalPr(format!("Couldn't print the review: {e}")))
@@ -639,7 +640,7 @@ pub(crate) mod cli {
     }
 
     /// The GitHub PR of `local`'s branch.
-    fn github_backend(local: &LocalBackend, github: Rc<dyn GitHub>) -> Res<GitHubBackend> {
+    fn github_backend(local: &LocalBackend, github: Arc<dyn GitHub>) -> Res<GitHubBackend> {
         let pr = github
             .pr_for_branch(local.head())?
             .ok_or_else(|| Error::Gh(format!("{} has no open GitHub PR", local.head())))?;
@@ -651,7 +652,7 @@ pub(crate) mod cli {
     /// is about the branch as it is here.
     fn pr_by(
         repo: Repository,
-        github: Rc<dyn GitHub>,
+        github: Arc<dyn GitHub>,
         head: &Option<String>,
         base: &Option<String>,
         agent: &Option<String>,
@@ -677,11 +678,11 @@ pub(crate) mod cli {
     /// review (see [`LocalBackend::for_files`]).
     fn review_of(
         repo: Rc<Repository>,
-        github: Rc<dyn GitHub>,
+        github: Arc<dyn GitHub>,
         head: &Option<String>,
         base: &Option<String>,
     ) -> Res<LocalBackend> {
-        let files = LocalBackend::for_files(Rc::clone(&repo), Rc::clone(&github), head.clone())?;
+        let files = LocalBackend::for_files(Rc::clone(&repo), Arc::clone(&github), head.clone())?;
         if base.as_deref() == Some(files.head()) {
             return Ok(files);
         }
@@ -692,7 +693,7 @@ pub(crate) mod cli {
     /// against GitHub.
     fn local_pr(
         repo: Repository,
-        github: Rc<dyn GitHub>,
+        github: Arc<dyn GitHub>,
         head: &Option<String>,
         base: &Option<String>,
     ) -> Res<LocalBackend> {

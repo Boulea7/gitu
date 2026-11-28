@@ -23,7 +23,10 @@ use crate::{
     text_area::{Outcome, TextArea},
 };
 use crossterm::event::KeyEvent;
-use std::{rc::Rc, sync::Arc};
+use std::{
+    rc::Rc,
+    sync::{Arc, mpsc},
+};
 
 const NO_REVIEW: &str = "No PR here: O opens one";
 const NOT_ON_GITHUB: &str = "This PR's comments are not on GitHub";
@@ -74,7 +77,7 @@ fn open_pr(app: &mut App, term: &mut Term, selector: Option<&str>) -> Res<()> {
         return Err(Error::PrCheckoutDirty);
     }
 
-    let github = Rc::clone(&app.state.github);
+    let github = Arc::clone(&app.state.github);
     let pr = github.pr(selector)?;
     app.run_cmd(term, &[], github.checkout(&pr))?;
     open_current(app, term, Some(pr.number))
@@ -82,9 +85,35 @@ fn open_pr(app: &mut App, term: &mut Term, selector: Option<&str>) -> Res<()> {
 
 /// Open the current branch's PR, which must be linked to the GitHub PR `expected` if given: its
 /// reviews are fetched from GitHub if it is linked, and a PR not checked against GitHub says so.
+/// A PR opened before is drawn as last fetched while GitHub is asked for it, unless it is to be
+/// `expected`'s, as GitHub was just asked for that.
 pub(crate) fn open_current(app: &mut App, term: &mut Term, expected: Option<u64>) -> Res<()> {
-    let local =
-        LocalBackend::for_current_branch(Rc::clone(&app.state.repo), Rc::clone(&app.state.github))?;
+    if expected.is_none()
+        && let Some(local) =
+            LocalBackend::stored(Rc::clone(&app.state.repo), Arc::clone(&app.state.github))?
+    {
+        // How the branch stands against the PR as GitHub last described it is said now, and
+        // again once GitHub answers if that has changed.
+        let checked = match local.linked_pr() {
+            Some(pr) => local
+                .compare_with_github(Some(&pr), Purpose::Review)
+                .map_err(local::opening)?,
+            None => Default::default(),
+        };
+        if let Some(warning) = &checked.warning {
+            app.confirm(term, format!("{warning} Open anyway? [y/n]"))?;
+        }
+        confirm_authors(app, term, &local)?;
+        let pr = show_pr(app, term, Rc::new(local))?;
+        if let Some(note) = &checked.note {
+            app.display_info(note.clone());
+        }
+        return app.ask_github(ask_github(app, pr, Some(checked), None));
+    }
+    let local = LocalBackend::for_current_branch(
+        Rc::clone(&app.state.repo),
+        Arc::clone(&app.state.github),
+    )?;
     // A PR not checked against GitHub, as gh couldn't say what it is, says so instead.
     let checked = match local.unchecked() {
         Some(_) => Default::default(),
@@ -112,6 +141,7 @@ pub(crate) fn open_current(app: &mut App, term: &mut Term, expected: Option<u64>
     local.fetch_linked()?;
     let unchecked = local.unchecked().map(str::to_owned);
     show_pr(app, term, Rc::new(local))?;
+    rebuild_status(app)?;
     if let Some(unchecked) = unchecked {
         app.display_error(unchecked);
     }
@@ -145,6 +175,7 @@ pub(crate) struct PrSync;
 impl OpTrait for PrSync {
     fn get_action(&self, _target: &ItemData) -> Option<Action> {
         Some(Rc::new(|app, term| {
+            app.take_github_answer(true)?;
             // The PR on screen, if it is a local PR's, which may be into another base than the
             // default.
             let on_screen = app.screen().pr.clone();
@@ -154,7 +185,7 @@ impl OpTrait for PrSync {
                 None => {
                     for_current_branch = LocalBackend::for_current_branch(
                         Rc::clone(&app.state.repo),
-                        Rc::clone(&app.state.github),
+                        Arc::clone(&app.state.github),
                     )?;
                     &for_current_branch
                 }
@@ -191,7 +222,7 @@ impl OpTrait for PrSync {
             } else {
                 None
             };
-            let github = Rc::clone(&app.state.github);
+            let github = Arc::clone(&app.state.github);
             let synced = review::post::sync(local, github, create_pr.as_ref());
             // What sync did is shown, as drafts it moved, even when it posted nothing.
             reread_pr(app)?;
@@ -336,7 +367,7 @@ fn show_threads(app: &mut App, term: &mut Term) -> Res<()> {
 }
 
 /// Open a screen with the diff of the PR `backend` is for, with its checkboxes and threads.
-fn show_pr(app: &mut App, term: &mut Term, backend: Rc<dyn Backend>) -> Res<()> {
+fn show_pr(app: &mut App, term: &mut Term, backend: Rc<dyn Backend>) -> Res<Rc<OpenPr>> {
     let pr = Rc::new(OpenPr::new(backend)?);
 
     let (threads_pr, repo) = (Rc::clone(&pr), Rc::clone(&app.state.repo));
@@ -366,9 +397,9 @@ fn show_pr(app: &mut App, term: &mut Term, backend: Rc<dyn Backend>) -> Res<()> 
         }),
     )?;
     *pr.git.borrow_mut() = screen.git_command.clone();
-    screen.pr = Some(pr);
+    screen.show_pr(Rc::clone(&pr));
     app.state.screens.push(screen);
-    Ok(())
+    Ok(pr)
 }
 
 /// Open the file under the cursor whole, as committed, at the cursor's line, to comment on its
@@ -434,7 +465,7 @@ fn open_file(app: &mut App, term: &mut Term, path: String, line: Option<u32>) ->
         return open_file_alone(app, term, path, line);
     }
     let repo = Rc::clone(&app.state.repo);
-    let backend = LocalBackend::for_files(Rc::clone(&repo), Rc::clone(&app.state.github), None)?;
+    let backend = LocalBackend::for_files(Rc::clone(&repo), Arc::clone(&app.state.github), None)?;
     let pr = Rc::new(OpenPr::new(Rc::new(backend))?);
     // The commit the file is read in is the one its threads are placed in.
     let pinned = Rc::clone(&pr);
@@ -474,7 +505,7 @@ fn open_file(app: &mut App, term: &mut Term, path: String, line: Option<u32>) ->
             )
         }),
     )?;
-    screen.pr = Some(pr);
+    screen.show_pr(pr);
     screen.file = Some(path);
     app.state.screens.push(screen);
     if let Some(line) = line {
@@ -546,35 +577,153 @@ fn new_line_of(data: &ItemData) -> Option<u32> {
     }
 }
 
-/// Read the checkboxes and review threads of the PR on screen from its backend
-/// again, as they may have changed elsewhere, such as in the browser.
 /// Once a push is done, ask GitHub again for the PR on screen, if there is one, as GitHub may
-/// have it at the commits pushed: see [`LocalBackend::relink_after_push`].
-pub(crate) fn after_push(app: &mut App, term: &mut Term) -> Res<()> {
+/// have it at the commits pushed, waiting for GitHub to have them (see [`local::ask`]).
+pub(crate) fn after_push(app: &mut App, _term: &mut Term) -> Res<()> {
     let Some(pr) = app.screen().pr.clone() else {
         return Ok(());
     };
     let Some(local) = pr.backend.as_local() else {
         return Ok(());
     };
-    let style = Style::from(&app.state.config.style.info_msg);
-    let busy = term.busy("Fetching PR", style);
-    let relinked = local.relink_after_push();
-    if busy.finish() {
-        app.stage_redraw();
-    }
-    relinked?;
-    *pr.viewed.borrow_mut() = pr.backend.viewed()?;
+    let pushed = local.pushed()?;
     pr.repin()?;
-    app.update_screens()
+    app.update_screens()?;
+    app.ask_github(ask_github(app, pr, None, pushed))
 }
 
+/// Read the checkboxes and review threads of the PR on screen again, as recorded here, as they
+/// may have changed elsewhere, such as by an agent.
 pub(crate) fn reread_pr(app: &mut App) -> Res<()> {
     if let Some(pr) = app.screen().pr.clone() {
-        pr.backend.refresh()?;
         *pr.viewed.borrow_mut() = pr.backend.viewed()?;
         pr.repin()?;
         *pr.options.borrow_mut() = None;
+    }
+    Ok(())
+}
+
+/// Read the PR on screen again, as [`reread_pr`] does, and ask GitHub for it again, as `g r`
+/// does: what GitHub says is drawn when it arrives.
+pub(crate) fn refresh_pr(app: &mut App) -> Res<()> {
+    reread_pr(app)?;
+    app.update_screens()?;
+    match app.screen().pr.clone() {
+        Some(pr) => app.ask_github(ask_github(app, pr, None, None)),
+        None => Ok(()),
+    }
+}
+
+/// Build the status screen again, if one is open, as it shows the current branch's PR as recorded
+/// here, which asking GitHub may have changed: linked it to a GitHub PR, or found it merged.
+fn rebuild_status(app: &mut App) -> Res<()> {
+    for screen in &mut app.state.screens {
+        if screen.is_status {
+            screen.refresh()?;
+        }
+    }
+    Ok(())
+}
+
+/// GitHub being asked for a local PR on screen, on a thread of its own, so that the screen can
+/// be used meanwhile.
+pub(crate) struct AskingGitHub {
+    pub pr: Rc<OpenPr>,
+    /// For a PR being opened, what was said of how its branch stands against the PR as GitHub
+    /// last described it, so that GitHub's answer says what has changed.
+    opening: Option<local::Checked>,
+    answer: mpsc::Receiver<Res<local::Answer>>,
+}
+
+impl AskingGitHub {
+    /// GitHub's answer, if it has arrived, or once it has, if `wait`.
+    pub fn answer(&self, wait: bool) -> Option<Res<local::Answer>> {
+        let stopped = || Error::Gh("Couldn't ask GitHub: the thread asking it stopped".to_owned());
+        match wait {
+            true => Some(self.answer.recv().unwrap_or_else(|_| Err(stopped()))),
+            false => match self.answer.try_recv() {
+                Ok(answer) => Some(answer),
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(mpsc::TryRecvError::Disconnected) => Some(Err(stopped())),
+            },
+        }
+    }
+}
+
+/// Start asking GitHub for the PR `pr`, if it is a local PR rather than a files review, waiting
+/// for GitHub to have it at the commit `pushed`, if given (see [`local::ask`]). Its answer is
+/// for [`App::take_github_answer`].
+fn ask_github(
+    app: &App,
+    pr: Rc<OpenPr>,
+    opening: Option<local::Checked>,
+    pushed: Option<String>,
+) -> Option<AskingGitHub> {
+    let local = pr.backend.as_local().filter(|local| !local.is_files())?;
+    let (github, head) = (Arc::clone(&app.state.github), local.head().to_owned());
+    let (send, answer) = mpsc::channel();
+    std::thread::spawn(move || {
+        // Nothing is waiting for the answer once GitHub has been asked again, or gitu has quit.
+        let _ = send.send(local::ask(github.as_ref(), &head, pushed.as_deref()));
+    });
+    Some(AskingGitHub {
+        pr,
+        opening,
+        answer,
+    })
+}
+
+/// Take GitHub's `answer` for the PR `asked` was for: copy it into the local PR, and draw the
+/// PR's screen again, rendering its diff again only if the commits it is of have changed. A PR
+/// being opened says how its branch stands against GitHub, if that isn't what it said.
+pub(crate) fn apply_answer(
+    app: &mut App,
+    asked: AskingGitHub,
+    answer: Res<local::Answer>,
+) -> Res<()> {
+    let AskingGitHub { pr, opening, .. } = asked;
+    pr.asking.set(false);
+    let local = pr.backend.as_local().ok_or_else(|| {
+        Error::LocalPr("Couldn't take GitHub's answer: the PR is not a local PR".to_owned())
+    })?;
+    let checked = match answer {
+        Err(e) if opening.is_some() => Err(Error::Gh(format!(
+            "Couldn't check this branch against GitHub ({e}): it may need updating before you sync"
+        ))),
+        Err(e) => Err(e),
+        Ok(local::Answer { pr, branch }) => local.apply(pr).and_then(|_| match opening {
+            Some(said) => local
+                .compare_with_answer(branch)
+                .map_err(local::opening)
+                .map(|checked| Some((said, checked))),
+            None => Ok(None),
+        }),
+    };
+    rebuild_status(app)?;
+    let version = pr.version.get();
+    *pr.viewed.borrow_mut() = pr.backend.viewed()?;
+    pr.repin()?;
+    match pr.version.get() == version {
+        true => app.redecorate_pr(&pr),
+        false => {
+            for screen in &mut app.state.screens {
+                if screen.pr.as_ref().is_some_and(|on| Rc::ptr_eq(on, &pr)) {
+                    screen.refresh()?;
+                }
+            }
+            app.stage_redraw();
+        }
+    }
+    if let Some((said, checked)) = checked? {
+        if let Some(warning) = checked
+            .warning
+            .filter(|warning| said.warning.as_ref() != Some(warning))
+        {
+            app.display_error(warning);
+        }
+        if let Some(note) = checked.note.filter(|note| said.note.as_ref() != Some(note)) {
+            app.display_info(note);
+        }
     }
     Ok(())
 }
@@ -614,6 +763,7 @@ impl OpTrait for ToggleViewed {
         let (diff, file_i) = file_of(target)?;
         let path = review::file_path(diff, file_i);
         Some(Rc::new(move |app, _term| {
+            app.take_github_answer(true)?;
             let Some(pr) = app.screen().pr.clone() else {
                 app.display_error(NO_REVIEW);
                 return Ok(());
@@ -1001,6 +1151,7 @@ const PUBLIC_DELETE: &str = "This comment is public on GitHub: delete it there? 
 /// such.
 pub(crate) fn delete_comment(thread_id: String, comment_id: String) -> Action {
     Rc::new(move |app, term| {
+        app.take_github_answer(true)?;
         let Some(pr) = app.screen().pr.clone() else {
             app.display_error(NO_REVIEW);
             return Ok(());
@@ -1094,6 +1245,7 @@ pub(crate) fn handle_editor_key(app: &mut App, term: &mut Term, key: KeyEvent) -
 /// head on GitHub, which its line is numbered against. What was written is kept if it is not
 /// posted.
 fn post_comment(app: &mut App, term: &mut Term) -> Res<()> {
+    app.take_github_answer(true)?;
     let Some(pr) = app.screen().pr.clone() else {
         return Ok(());
     };

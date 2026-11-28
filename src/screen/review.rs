@@ -167,7 +167,10 @@ pub(crate) fn with_threads(
     };
 
     let mut out = Vec::with_capacity(items.len());
-    if let Some(summary) = pr.summary.borrow().clone() {
+    if let Some(mut summary) = pr.summary.borrow().clone() {
+        if pr.asking.get() {
+            summary += " · asking GitHub";
+        }
         out.push(Item {
             data: ItemData::PrSummary,
             rendered: Some(Rc::new(vec![(summary, summary_style)])),

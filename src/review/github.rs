@@ -9,7 +9,7 @@ use super::{
 use crate::{Res, error::Error};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, path::PathBuf, process::Command, rc::Rc};
+use std::{collections::HashMap, path::PathBuf, process::Command, sync::Arc};
 
 /// A review comment as GitHub has it now.
 #[derive(Clone, Debug)]
@@ -69,7 +69,7 @@ fn file_url(pr: &GitHubPr, path: &str, line: Option<(Side, u32)>) -> String {
 /// The [`Backend`] of a PR on GitHub.
 #[derive(Clone)]
 pub(crate) struct GitHubBackend {
-    pub github: Rc<dyn GitHub>,
+    pub github: Arc<dyn GitHub>,
     pub pr: GitHubPr,
 }
 
@@ -143,7 +143,7 @@ impl Backend for GitHubBackend {
     }
 }
 
-pub(crate) trait GitHub {
+pub(crate) trait GitHub: Send + Sync {
     /// The PR `selector` (its number or URL) refers to, or with none, the
     /// current branch's.
     fn pr(&self, selector: Option<&str>) -> Res<GitHubPr>;

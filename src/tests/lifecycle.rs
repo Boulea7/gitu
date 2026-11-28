@@ -24,11 +24,10 @@ use crate::{
     },
 };
 use std::{
-    cell::RefCell,
     collections::{BTreeMap, HashMap},
     path::PathBuf,
     process::Command,
-    rc::Rc,
+    sync::Arc,
 };
 
 /// The file every thread is on, one thread to a line, every line changed by the PR.
@@ -127,7 +126,7 @@ impl Server {
 
 /// [`Server`], as one user sees it through `gh`.
 struct User {
-    server: Rc<RefCell<Server>>,
+    server: Arc<Shared<Server>>,
     login: &'static str,
 }
 
@@ -423,7 +422,7 @@ struct SeenStore {
 struct World {
     _ctx: TestContext,
     dirs: BTreeMap<Store, PathBuf>,
-    server: Rc<RefCell<Server>>,
+    server: Arc<Shared<Server>>,
     lines: BTreeMap<Id, u32>,
     next_line: u32,
     rules: Rules,
@@ -460,7 +459,7 @@ impl World {
         for dir in dirs.values() {
             run(dir, &["git", "remote", "set-head", "origin", "main"]);
         }
-        let server = Rc::new(RefCell::new(Server {
+        let server = Arc::new(Shared::new(Server {
             remote: ctx.remote_dir.clone(),
             reviews: vec![],
             threads: vec![],
@@ -485,8 +484,8 @@ impl World {
         let Some(crate::cli::Commands::Review { command }) = args.command else {
             unreachable!()
         };
-        let github = Rc::new(User {
-            server: Rc::clone(&self.server),
+        let github = Arc::new(User {
+            server: Arc::clone(&self.server),
             login: login(store.owner()),
         });
         let mut out = vec![];
@@ -706,7 +705,7 @@ impl World {
                 let gid = *after.gh_comments.keys().last().unwrap();
                 let line = self.new_line(t);
                 let github = User {
-                    server: Rc::clone(&self.server),
+                    server: Arc::clone(&self.server),
                     login: login(*user),
                 };
                 let pr = github.pr(None).unwrap();

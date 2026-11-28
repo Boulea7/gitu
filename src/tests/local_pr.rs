@@ -5,7 +5,7 @@
 use super::pr::{CreatedPr, FakeGitHub};
 use super::*;
 use crate::review::github::GitHub;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// A repository with `feature` checked out, which changes `lines.txt` and adds `added.txt`, and
 /// `main`, which has moved on since with `main-only.txt`.
@@ -31,7 +31,7 @@ fn init_app_at(ctx: &mut TestContext, dir: std::path::PathBuf) -> crate::app::Ap
     let mut app = ctx.init_app_at_path(dir);
     let github = FakeGitHub::new("", "");
     *github.has_pr.borrow_mut() = false;
-    app.state.github = Rc::new(github);
+    app.state.github = Arc::new(github);
     app
 }
 
@@ -481,7 +481,7 @@ pub(super) fn review_cli_with_input(
 ) -> Result<String, crate::error::Error> {
     let github = FakeGitHub::new("", "");
     *github.has_pr.borrow_mut() = false;
-    review_cli_with_github(dir, args, input, Rc::new(github))
+    review_cli_with_github(dir, args, input, Arc::new(github))
 }
 
 /// What `gitu review <args>` prints, run in `dir` with `input` on stdin and `github` as GitHub.
@@ -489,7 +489,7 @@ fn review_cli_with_github(
     dir: &std::path::Path,
     args: &[&str],
     input: &str,
-    github: Rc<FakeGitHub>,
+    github: Arc<FakeGitHub>,
 ) -> Result<String, crate::error::Error> {
     use clap::Parser;
     let args = crate::cli::Args::try_parse_from(["gitu", "review"].iter().chain(args))
@@ -810,7 +810,7 @@ fn review_comment_that_is_empty_is_an_error() {
 
 /// GitHub with a PR of `feature` into `main` whose head is where `feature` is now, with its
 /// commits.
-pub(super) fn github_at_head(ctx: &TestContext) -> Rc<FakeGitHub> {
+pub(super) fn github_at_head(ctx: &TestContext) -> Arc<FakeGitHub> {
     let github = FakeGitHub::new(
         run(&ctx.dir, &["git", "rev-parse", "main"]).trim(),
         run(&ctx.dir, &["git", "rev-parse", "feature"]).trim(),
@@ -825,7 +825,7 @@ pub(super) fn github_at_head(ctx: &TestContext) -> Rc<FakeGitHub> {
             .trim()
             .to_owned(),
     );
-    Rc::new(github)
+    Arc::new(github)
 }
 
 /// The short id of `rev`.
@@ -846,7 +846,7 @@ fn review_sync_creates_a_draft_pr_of_a_branch_on_github_when_there_is_none() {
     let github = github_at_head(&ctx);
     *github.has_pr.borrow_mut() = false;
 
-    review_cli_with_github(&ctx.dir, &["sync", "--create-pr"], "", Rc::clone(&github)).unwrap();
+    review_cli_with_github(&ctx.dir, &["sync", "--create-pr"], "", Arc::clone(&github)).unwrap();
 
     assert_eq!(
         *github.created.borrow(),
@@ -872,7 +872,7 @@ fn review_sync_on_a_branch_not_on_github_says_to_push_it() {
     *github.has_pr.borrow_mut() = false;
     github.branches.borrow_mut().clear();
 
-    let error = review_cli_with_github(&ctx.dir, &["sync", "--create-pr"], "", Rc::clone(&github))
+    let error = review_cli_with_github(&ctx.dir, &["sync", "--create-pr"], "", Arc::clone(&github))
         .unwrap_err()
         .to_string();
 
@@ -902,7 +902,7 @@ fn the_command_to_push_a_branch_names_its_push_remote() {
     *github.has_pr.borrow_mut() = false;
     github.branches.borrow_mut().clear();
 
-    let error = review_cli_with_github(&ctx.dir, &["sync", "--create-pr"], "", Rc::clone(&github))
+    let error = review_cli_with_github(&ctx.dir, &["sync", "--create-pr"], "", Arc::clone(&github))
         .unwrap_err()
         .to_string();
 
@@ -919,7 +919,7 @@ fn os_on_a_branch_not_on_github_says_to_push_it_without_asking() {
     *github.has_pr.borrow_mut() = false;
     github.branches.borrow_mut().clear();
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
 
     ctx.update(&mut app, keys("Os"));
 
@@ -939,12 +939,12 @@ fn review_sync_on_a_branch_behind_its_pr_says_to_check_the_pr_out() {
     let githubs = run(&ctx.dir, &["git", "rev-parse", "feature"]);
     run(&ctx.dir, &["git", "reset", "--hard", "HEAD~1"]);
     let before = run(&ctx.dir, &["git", "rev-parse", "feature"]);
-    let github = Rc::new(FakeGitHub::new(
+    let github = Arc::new(FakeGitHub::new(
         run(&ctx.dir, &["git", "rev-parse", "main"]).trim(),
         githubs.trim(),
     ));
 
-    let error = review_cli_with_github(&ctx.dir, &["sync"], "", Rc::clone(&github))
+    let error = review_cli_with_github(&ctx.dir, &["sync"], "", Arc::clone(&github))
         .unwrap_err()
         .to_string();
 
@@ -970,7 +970,7 @@ fn oo_on_a_branch_behind_its_pr_asks_before_opening() {
     let githubs = run(&ctx.dir, &["git", "rev-parse", "feature"]);
     run(&ctx.dir, &["git", "reset", "--hard", "HEAD~1"]);
     let main = run(&ctx.dir, &["git", "rev-parse", "main"]);
-    let github = || Rc::new(FakeGitHub::new(main.trim(), githubs.trim()));
+    let github = || Arc::new(FakeGitHub::new(main.trim(), githubs.trim()));
     let mut app = init_app(&mut ctx);
     app.state.github = github();
 
@@ -1007,7 +1007,7 @@ fn oo_on_a_branch_rebased_since_its_pr_says_so() {
     let parted = run(&ctx.dir, &["git", "rev-parse", "--short=7", "feature~2"]);
     run(&ctx.dir, &["git", "rebase", "-q", "main"]);
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::new(FakeGitHub::new(
+    app.state.github = Arc::new(FakeGitHub::new(
         run(&ctx.dir, &["git", "rev-parse", "main"]).trim(),
         githubs.trim(),
     ));
@@ -1038,12 +1038,12 @@ fn review_sync_on_a_branch_diverged_from_its_pr_suggests_no_command() {
     let githubs = run(&ctx.dir, &["git", "rev-parse", "feature"]);
     run(&ctx.dir, &["git", "reset", "--hard", "HEAD~1"]);
     commit(&ctx.dir, "mine.txt", "mine\n");
-    let github = Rc::new(FakeGitHub::new(
+    let github = Arc::new(FakeGitHub::new(
         run(&ctx.dir, &["git", "rev-parse", "main"]).trim(),
         githubs.trim(),
     ));
 
-    let error = review_cli_with_github(&ctx.dir, &["sync"], "", Rc::clone(&github))
+    let error = review_cli_with_github(&ctx.dir, &["sync"], "", Arc::clone(&github))
         .unwrap_err()
         .to_string();
 
@@ -1063,7 +1063,7 @@ fn oo_on_a_pr_at_a_commit_not_here_says_to_fetch() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::new(FakeGitHub::new(
+    app.state.github = Arc::new(FakeGitHub::new(
         run(&ctx.dir, &["git", "rev-parse", "main"]).trim(),
         &"1".repeat(40),
     ));
@@ -1084,7 +1084,7 @@ fn oo_on_a_pr_whose_base_is_not_here_says_to_fetch() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::new(FakeGitHub::new(
+    app.state.github = Arc::new(FakeGitHub::new(
         &"1".repeat(40),
         run(&ctx.dir, &["git", "rev-parse", "feature"]).trim(),
     ));
@@ -1106,7 +1106,7 @@ fn os_says_so_when_github_does_not_add_a_thread_and_keeps_it_a_draft() {
     let github = github_at_head(&ctx);
     *github.refuses_threads.borrow_mut() = true;
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
     ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
 
     ctx.update(&mut app, keys("Os"));
@@ -1130,7 +1130,7 @@ fn review_sync_on_a_branch_with_no_github_pr_needs_create_pr() {
     let github = github_at_head(&ctx);
     *github.has_pr.borrow_mut() = false;
 
-    let result = review_cli_with_github(&ctx.dir, &["sync"], "", Rc::clone(&github));
+    let result = review_cli_with_github(&ctx.dir, &["sync"], "", Arc::clone(&github));
 
     let error = result.unwrap_err().to_string();
     assert!(error.contains("--create-pr"), "{error}");
@@ -1148,7 +1148,7 @@ fn os_on_a_branch_with_no_github_pr_asks_before_creating_one() {
     let github = github_at_head(&ctx);
     *github.has_pr.borrow_mut() = false;
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
 
     ctx.update(&mut app, keys("Os"));
     let screen = ctx.redact_buffer();
@@ -1158,7 +1158,7 @@ fn os_on_a_branch_with_no_github_pr_asks_before_creating_one() {
     );
 
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
     ctx.update(&mut app, keys("Os<esc>"));
     assert!(github.created.borrow().is_empty());
     assert!(github.posted.borrow().is_empty());
@@ -1173,7 +1173,7 @@ fn os_with_no_draft_comments_prompts_for_title_and_body_and_creates_a_draft_pr()
     let github = github_at_head(&ctx);
     *github.has_pr.borrow_mut() = false;
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
 
     ctx.update(&mut app, keys("Os"));
     let screen = ctx.redact_buffer();
@@ -1183,13 +1183,13 @@ fn os_with_no_draft_comments_prompts_for_title_and_body_and_creates_a_draft_pr()
     );
 
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
     ctx.update(&mut app, keys("Os<enter>"));
     let screen = ctx.redact_buffer();
     assert!(screen.contains("Draft PR body:"), "{screen}");
 
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
     ctx.update(&mut app, keys("Os<enter><enter>"));
     let screen = ctx.redact_buffer();
     assert!(screen.contains("Created draft PR"), "{screen}");
@@ -1205,6 +1205,25 @@ fn os_with_no_draft_comments_prompts_for_title_and_body_and_creates_a_draft_pr()
     assert!(github.posted.borrow().is_empty());
 }
 
+/// `O s` on the screen of a PR not on GitHub, with no draft comments, creates the draft PR, and
+/// the screen is then that PR's, with its Viewed checkboxes.
+#[test]
+fn os_on_a_prs_screen_with_no_draft_comments_creates_the_pr_and_shows_it() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let github = github_at_head(&ctx);
+    *github.has_pr.borrow_mut() = false;
+    let mut app = init_app(&mut ctx);
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
+
+    ctx.update(&mut app, keys("OOOs<enter><enter>"));
+
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("Created draft PR"), "{screen}");
+    assert!(screen.contains("#7"), "{screen}");
+    assert!(screen.contains("[x] "), "{screen}");
+}
+
 /// The user can edit the prefilled title and enter a body at the `O s` prompts.
 #[test]
 fn os_uses_edited_title_and_body_when_creating_a_draft_pr() {
@@ -1213,7 +1232,7 @@ fn os_uses_edited_title_and_body_when_creating_a_draft_pr() {
     let github = github_at_head(&ctx);
     *github.has_pr.borrow_mut() = false;
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
 
     ctx.update(
         &mut app,
@@ -1239,7 +1258,7 @@ fn os_rejects_empty_pr_title() {
     let github = github_at_head(&ctx);
     *github.has_pr.borrow_mut() = false;
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
 
     ctx.update(&mut app, keys("Os<ctrl+u><enter>"));
 
@@ -1260,7 +1279,7 @@ fn os_prefills_single_commit_subject_as_default_pr_title() {
     let head = run(&ctx.dir, &["git", "rev-parse", "single"])
         .trim()
         .to_owned();
-    let github = Rc::new(FakeGitHub::new(
+    let github = Arc::new(FakeGitHub::new(
         run(&ctx.dir, &["git", "rev-parse", "main"]).trim(),
         &head,
     ));
@@ -1270,7 +1289,7 @@ fn os_prefills_single_commit_subject_as_default_pr_title() {
         .insert("single".to_owned(), head);
     *github.has_pr.borrow_mut() = false;
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
 
     ctx.update(&mut app, keys("Os"));
     let screen = ctx.redact_buffer();
@@ -1288,7 +1307,7 @@ fn os_cancelling_at_body_prompt_creates_no_pr() {
     let github = github_at_head(&ctx);
     *github.has_pr.borrow_mut() = false;
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
 
     ctx.update(&mut app, keys("Os<enter><esc>"));
 
@@ -1303,8 +1322,8 @@ fn review_sync_create_pr_with_no_draft_comments_creates_a_draft_pr() {
     let github = github_at_head(&ctx);
     *github.has_pr.borrow_mut() = false;
 
-    let out =
-        review_cli_with_github(&ctx.dir, &["sync", "--create-pr"], "", Rc::clone(&github)).unwrap();
+    let out = review_cli_with_github(&ctx.dir, &["sync", "--create-pr"], "", Arc::clone(&github))
+        .unwrap();
 
     assert!(out.contains("Created draft PR"), "{out}");
     assert_eq!(github.created.borrow().len(), 1);
@@ -1320,7 +1339,7 @@ fn syncing_a_branch_at_githubs_head_with_uncommitted_changes_posts() {
     std::fs::write(ctx.dir.join("lines.txt"), "uncommitted\n").unwrap();
     let github = github_at_head(&ctx);
 
-    review_cli_with_github(&ctx.dir, &["sync"], "", Rc::clone(&github)).unwrap();
+    review_cli_with_github(&ctx.dir, &["sync"], "", Arc::clone(&github)).unwrap();
 
     assert_eq!(github.posted.borrow().len(), 1);
 }
@@ -1374,7 +1393,7 @@ fn each_comment_is_drawn_in_the_style_of_where_it_is() {
         pending,
     ];
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
 
     ctx.update(&mut app, keys("OO"));
 
@@ -1421,7 +1440,7 @@ fn a_local_only_comment_is_never_posted() {
     .unwrap();
     let github = github_at_head(&ctx);
 
-    review_cli_with_github(&ctx.dir, &["sync"], "", Rc::clone(&github)).unwrap();
+    review_cli_with_github(&ctx.dir, &["sync"], "", Arc::clone(&github)).unwrap();
 
     assert!(github.posted.borrow().is_empty());
     assert_eq!(
@@ -1429,7 +1448,7 @@ fn a_local_only_comment_is_never_posted() {
         serde_json::Value::Null
     );
     let show = &["show", "--format", "json"];
-    let json = review_cli_with_github(&ctx.dir, show, "", Rc::clone(&github)).unwrap();
+    let json = review_cli_with_github(&ctx.dir, show, "", Arc::clone(&github)).unwrap();
     let json: serde_json::Value = serde_json::from_str(&json).unwrap();
     let comment = &json["threads"][0]["comments"][0];
     assert_eq!(comment["local_only"], true, "{json}");
@@ -1475,11 +1494,11 @@ fn review_move_moves_a_comment_between_the_draft_review_and_local_only() {
     let github = github_at_head(&ctx);
 
     review_cli_with_input(&ctx.dir, &["move", &id, "--local"], "").unwrap();
-    review_cli_with_github(&ctx.dir, &["sync"], "", Rc::clone(&github)).unwrap();
+    review_cli_with_github(&ctx.dir, &["sync"], "", Arc::clone(&github)).unwrap();
     assert!(github.posted.borrow().is_empty());
 
-    review_cli_with_github(&ctx.dir, &["move", &id, "--draft"], "", Rc::clone(&github)).unwrap();
-    review_cli_with_github(&ctx.dir, &["sync"], "", Rc::clone(&github)).unwrap();
+    review_cli_with_github(&ctx.dir, &["move", &id, "--draft"], "", Arc::clone(&github)).unwrap();
+    review_cli_with_github(&ctx.dir, &["sync"], "", Arc::clone(&github)).unwrap();
     assert_eq!(github.posted.borrow().len(), 1);
 }
 
@@ -1502,7 +1521,7 @@ fn a_draft_reply_in_a_local_only_thread_blocks_sync() {
     review_cli_with_input(&ctx.dir, &["reply", &thread, "--draft"], "for GitHub").unwrap();
     let github = github_at_head(&ctx);
 
-    let error = review_cli_with_github(&ctx.dir, &["sync"], "", Rc::clone(&github))
+    let error = review_cli_with_github(&ctx.dir, &["sync"], "", Arc::clone(&github))
         .unwrap_err()
         .to_string();
 
@@ -1554,10 +1573,10 @@ fn a_comment_whose_reply_from_github_was_lost_is_not_posted_twice() {
     comment_with_base(&ctx, None);
     *github.loses_replies.borrow_mut() = 1;
 
-    review_cli_with_github(&ctx.dir, &["sync"], "", Rc::clone(&github)).unwrap_err();
+    review_cli_with_github(&ctx.dir, &["sync"], "", Arc::clone(&github)).unwrap_err();
     assert_eq!(github.posted.borrow().len(), 1);
 
-    review_cli_with_github(&ctx.dir, &["sync"], "", Rc::clone(&github)).unwrap();
+    review_cli_with_github(&ctx.dir, &["sync"], "", Arc::clone(&github)).unwrap();
 
     assert_eq!(github.posted.borrow().len(), 1);
     let file = review_file(&ctx);
@@ -1576,7 +1595,7 @@ fn a_comment_a_stopped_sync_was_posting_cant_be_changed_until_a_sync_finishes() 
     let github = github_at_head(&ctx);
     comment_with_base(&ctx, None);
     *github.loses_replies.borrow_mut() = 1;
-    review_cli_with_github(&ctx.dir, &["sync"], "", Rc::clone(&github)).unwrap_err();
+    review_cli_with_github(&ctx.dir, &["sync"], "", Arc::clone(&github)).unwrap_err();
     let id = comment_id(&ctx, "hello");
 
     for args in [
@@ -1584,7 +1603,7 @@ fn a_comment_a_stopped_sync_was_posting_cant_be_changed_until_a_sync_finishes() 
         vec!["delete", id.as_str()],
         vec!["move", id.as_str(), "--local"],
     ] {
-        let error = review_cli_with_github(&ctx.dir, &args, "changed", Rc::clone(&github))
+        let error = review_cli_with_github(&ctx.dir, &args, "changed", Arc::clone(&github))
             .unwrap_err()
             .to_string();
         assert!(error.contains("sync again"), "{args:?}: {error}");
@@ -1594,7 +1613,7 @@ fn a_comment_a_stopped_sync_was_posting_cant_be_changed_until_a_sync_finishes() 
         serde_json::Value::Null
     );
 
-    review_cli_with_github(&ctx.dir, &["sync"], "", Rc::clone(&github)).unwrap();
+    review_cli_with_github(&ctx.dir, &["sync"], "", Arc::clone(&github)).unwrap();
     assert_eq!(github.posted.borrow().len(), 1);
 }
 
@@ -1607,7 +1626,7 @@ fn a_comment_whose_reply_was_lost_is_not_posted_twice_once_its_review_is_submitt
     let github = github_at_head(&ctx);
     comment_with_base(&ctx, None);
     *github.loses_replies.borrow_mut() = 1;
-    review_cli_with_github(&ctx.dir, &["sync"], "", Rc::clone(&github)).unwrap_err();
+    review_cli_with_github(&ctx.dir, &["sync"], "", Arc::clone(&github)).unwrap_err();
     assert_eq!(github.posted.borrow().len(), 1);
 
     // On GitHub, I submit the pending review.
@@ -1623,7 +1642,7 @@ fn a_comment_whose_reply_was_lost_is_not_posted_twice_once_its_review_is_submitt
     *github.submitted_by_me.borrow_mut() = true;
     *github.pending.borrow_mut() = None;
 
-    review_cli_with_github(&ctx.dir, &["sync"], "", Rc::clone(&github)).unwrap();
+    review_cli_with_github(&ctx.dir, &["sync"], "", Arc::clone(&github)).unwrap();
 
     assert_eq!(github.posted.borrow().len(), 1);
     // Nor is a pending review started, which would be left with nothing in it.
@@ -1641,8 +1660,8 @@ fn two_identical_drafts_are_both_posted_after_a_lost_reply() {
     comment_with_base(&ctx, None);
     *github.loses_replies.borrow_mut() = 1;
 
-    review_cli_with_github(&ctx.dir, &["sync"], "", Rc::clone(&github)).unwrap_err();
-    review_cli_with_github(&ctx.dir, &["sync"], "", Rc::clone(&github)).unwrap();
+    review_cli_with_github(&ctx.dir, &["sync"], "", Arc::clone(&github)).unwrap_err();
+    review_cli_with_github(&ctx.dir, &["sync"], "", Arc::clone(&github)).unwrap();
 
     let posted = github.posted.borrow();
     assert_eq!(posted.len(), 2, "{posted:?}");
@@ -1663,13 +1682,13 @@ fn review_edit_of_my_comment_in_a_submitted_review_needs_publish() {
         false,
         &[("me", "Why new?")],
     )];
-    review_cli_with_github(&ctx.dir, &["sync"], "", Rc::clone(&github)).unwrap();
+    review_cli_with_github(&ctx.dir, &["sync"], "", Arc::clone(&github)).unwrap();
 
     let refused = review_cli_with_github(
         &ctx.dir,
         &["edit", "github-t1_0"],
         "Why new? really",
-        Rc::clone(&github),
+        Arc::clone(&github),
     );
 
     let error = refused.unwrap_err().to_string();
@@ -1680,7 +1699,7 @@ fn review_edit_of_my_comment_in_a_submitted_review_needs_publish() {
         &ctx.dir,
         &["edit", "github-t1_0", "--publish"],
         "Why new? really",
-        Rc::clone(&github),
+        Arc::clone(&github),
     )
     .unwrap();
     assert_eq!(
@@ -1705,7 +1724,7 @@ fn editing_my_comment_whose_review_was_submitted_on_github_since_the_fetch_needs
     t.comments[0].draft = true;
     t.comments[0].submitted = false;
     *github.threads.borrow_mut() = vec![t];
-    review_cli_with_github(&ctx.dir, &["sync"], "", Rc::clone(&github)).unwrap();
+    review_cli_with_github(&ctx.dir, &["sync"], "", Arc::clone(&github)).unwrap();
 
     // On GitHub, I submit the pending review. delta has not fetched since.
     github.threads.borrow_mut()[0].comments[0].draft = false;
@@ -1717,7 +1736,7 @@ fn editing_my_comment_whose_review_was_submitted_on_github_since_the_fetch_needs
         &ctx.dir,
         &["edit", "github-t1_0"],
         "Why new? really",
-        Rc::clone(&github),
+        Arc::clone(&github),
     );
     assert!(
         result.is_err() && github.edited.borrow().is_empty(),
@@ -1742,7 +1761,7 @@ fn editing_my_comment_from_a_copy_older_than_github_is_refused() {
     t.comments[0].draft = true;
     t.comments[0].submitted = false;
     *github.threads.borrow_mut() = vec![t];
-    review_cli_with_github(&ctx.dir, &["sync"], "", Rc::clone(&github)).unwrap();
+    review_cli_with_github(&ctx.dir, &["sync"], "", Arc::clone(&github)).unwrap();
 
     // On GitHub, I edit the comment. delta has not fetched since.
     github.threads.borrow_mut()[0].comments[0].body = "Why new? (edited on GitHub)".to_owned();
@@ -1751,7 +1770,7 @@ fn editing_my_comment_from_a_copy_older_than_github_is_refused() {
         &ctx.dir,
         &["edit", "github-t1_0"],
         "Why new? edited in delta",
-        Rc::clone(&github),
+        Arc::clone(&github),
     );
     assert!(
         result.is_err() && github.edited.borrow().is_empty(),
@@ -1778,7 +1797,7 @@ fn deleting_my_reply_whose_review_was_submitted_on_github_since_the_fetch_needs_
         comment.submitted = false;
     }
     *github.threads.borrow_mut() = vec![t];
-    review_cli_with_github(&ctx.dir, &["sync"], "", Rc::clone(&github)).unwrap();
+    review_cli_with_github(&ctx.dir, &["sync"], "", Arc::clone(&github)).unwrap();
 
     // On GitHub, I submit the pending review. delta has not fetched since.
     for comment in &mut github.threads.borrow_mut()[0].comments {
@@ -1788,8 +1807,12 @@ fn deleting_my_reply_whose_review_was_submitted_on_github_since_the_fetch_needs_
     *github.submitted_by_me.borrow_mut() = true;
     *github.pending.borrow_mut() = None;
 
-    let result =
-        review_cli_with_github(&ctx.dir, &["delete", "github-t1_1"], "", Rc::clone(&github));
+    let result = review_cli_with_github(
+        &ctx.dir,
+        &["delete", "github-t1_1"],
+        "",
+        Arc::clone(&github),
+    );
     assert!(
         result.is_err() && github.deleted.borrow().is_empty(),
         "deleted a now-public comment without --publish: {:?}",
@@ -1809,7 +1832,7 @@ fn review_sync_with_commits_github_doesnt_have_refuses_and_pushes_nothing() {
     comment_with_base(&ctx, None);
     commit(&ctx.dir, "added.txt", "added\nmore\n");
 
-    let result = review_cli_with_github(&ctx.dir, &["sync"], "", Rc::clone(&github));
+    let result = review_cli_with_github(&ctx.dir, &["sync"], "", Arc::clone(&github));
 
     let error = result.unwrap_err().to_string();
     assert!(
@@ -1837,12 +1860,12 @@ fn a_pr_not_handled_yet_says_how_to_see_its_drafts() {
         &ctx.dir,
         &["comment", "--path", "lines.txt", "--line", "2"],
         "hello",
-        Rc::clone(&github),
+        Arc::clone(&github),
     )
     .unwrap();
     *github.has_pr.borrow_mut() = false;
 
-    let error = review_cli_with_github(&ctx.dir, &["show"], "", Rc::clone(&github))
+    let error = review_cli_with_github(&ctx.dir, &["show"], "", Arc::clone(&github))
         .unwrap_err()
         .to_string();
 
@@ -1883,9 +1906,9 @@ fn review_sync_refuses_when_githubs_head_is_not_the_branchs() {
     let mut app = init_app(&mut ctx);
     ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
     let main = run(&ctx.dir, &["git", "rev-parse", "main"]);
-    let github = Rc::new(FakeGitHub::new(main.trim(), &"0".repeat(40)));
+    let github = Arc::new(FakeGitHub::new(main.trim(), &"0".repeat(40)));
 
-    let result = review_cli_with_github(&ctx.dir, &["sync"], "", Rc::clone(&github));
+    let result = review_cli_with_github(&ctx.dir, &["sync"], "", Arc::clone(&github));
 
     let error = result.unwrap_err().to_string();
     assert!(
@@ -1902,7 +1925,7 @@ fn os_posts_the_review() {
     setup(&mut ctx);
     let github = github_at_head(&ctx);
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
     ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
 
     ctx.update(&mut app, keys("Os"));
@@ -1928,7 +1951,7 @@ fn review_sync_refuses_when_the_github_prs_base_is_not_the_local_prs() {
         &ctx.dir,
         &["sync", "--base", "main"],
         "",
-        Rc::clone(&github),
+        Arc::clone(&github),
     );
 
     let error = result.unwrap_err().to_string();
@@ -1957,7 +1980,7 @@ fn without_a_github_pr_the_base_is_githubs_default_branch() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     run(&ctx.dir, &["git", "branch", "trunk", "main"]);
-    let github = Rc::new(FakeGitHub::new("", ""));
+    let github = Arc::new(FakeGitHub::new("", ""));
     *github.has_pr.borrow_mut() = false;
     *github.default_branch.borrow_mut() = "trunk".to_owned();
 
@@ -1973,10 +1996,10 @@ fn without_a_github_pr_the_base_is_githubs_default_branch() {
 fn when_gh_fails_the_base_must_be_given() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
-    let github = Rc::new(FakeGitHub::new("", ""));
+    let github = Arc::new(FakeGitHub::new("", ""));
     *github.fails.borrow_mut() = true;
 
-    let error = review_cli_with_github(&ctx.dir, &["show"], "", Rc::clone(&github))
+    let error = review_cli_with_github(&ctx.dir, &["show"], "", Arc::clone(&github))
         .unwrap_err()
         .to_string();
     let given = review_cli_with_github(&ctx.dir, &["show", "--base", "main"], "", github);
@@ -1998,7 +2021,7 @@ fn fetching_a_thread_whose_commit_is_not_in_the_repository_is_an_error() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let main = run(&ctx.dir, &["git", "rev-parse", "main"]);
-    let github = Rc::new(FakeGitHub::new(main.trim(), &"0".repeat(40)));
+    let github = Arc::new(FakeGitHub::new(main.trim(), &"0".repeat(40)));
     *github.threads.borrow_mut() = vec![super::pr::thread(
         "t1",
         Some((crate::review::Side::New, 2)),
@@ -2072,7 +2095,7 @@ fn the_summary_shows_a_pending_review_on_github_with_no_comments() {
     setup(&mut ctx);
     let github = github_at_head(&ctx);
     *github.pending.borrow_mut() = Some("R1".to_owned());
-    review_cli_with_github(&ctx.dir, &["fetch"], "", Rc::clone(&github)).unwrap();
+    review_cli_with_github(&ctx.dir, &["fetch"], "", Arc::clone(&github)).unwrap();
     let mut app = init_app(&mut ctx);
     app.state.github = github;
 
@@ -2107,7 +2130,7 @@ fn review_sync_adds_to_a_pending_review_it_did_not_start() {
     )
     .unwrap();
 
-    review_cli_with_github(&ctx.dir, &["sync"], "", Rc::clone(&github)).unwrap();
+    review_cli_with_github(&ctx.dir, &["sync"], "", Arc::clone(&github)).unwrap();
 
     assert_eq!(*github.reviews_started.borrow(), 0);
     assert_eq!(
@@ -2124,7 +2147,7 @@ fn review_sync_with_nothing_to_post_and_no_github_pr_is_an_error() {
     let github = github_at_head(&ctx);
     *github.has_pr.borrow_mut() = false;
 
-    let result = review_cli_with_github(&ctx.dir, &["sync"], "", Rc::clone(&github));
+    let result = review_cli_with_github(&ctx.dir, &["sync"], "", Arc::clone(&github));
 
     let error = result.unwrap_err().to_string();
     assert!(error.contains("Nothing to sync"), "{error}");
@@ -2189,7 +2212,7 @@ fn oo_branched_from_elsewhere_than_on_github_shows_githubs_diff_saying_so() {
     let stale = run(&ctx.dir, &["git", "rev-parse", "main"]);
     let feature = run(&ctx.dir, &["git", "rev-parse", "feature"]);
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::new(FakeGitHub::new(stale.trim(), feature.trim()));
+    app.state.github = Arc::new(FakeGitHub::new(stale.trim(), feature.trim()));
 
     ctx.update(&mut app, keys("OO"));
 
@@ -2214,7 +2237,7 @@ fn oo_when_main_has_moved_on_since_the_pr_was_updated_opens_it() {
     let github = FakeGitHub::new(githubs_base.trim(), feature.trim());
     *github.commits.borrow_mut() = 1;
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::new(github);
+    app.state.github = Arc::new(github);
 
     ctx.update(&mut app, keys("OO"));
 
@@ -2235,7 +2258,7 @@ fn oo_with_a_base_behind_githubs_opens_the_pr_as_github_has_it() {
     run(&ctx.dir, &["git", "checkout", "feature"]);
     let feature = run(&ctx.dir, &["git", "rev-parse", "feature"]);
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::new(FakeGitHub::new(githubs_base.trim(), feature.trim()));
+    app.state.github = Arc::new(FakeGitHub::new(githubs_base.trim(), feature.trim()));
 
     ctx.update(&mut app, keys("OO"));
 
@@ -2254,7 +2277,7 @@ fn oo_with_a_commit_count_not_githubs_is_an_error() {
     let github = FakeGitHub::new(base.trim(), feature.trim());
     *github.commits.borrow_mut() = 26;
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::new(github);
+    app.state.github = Arc::new(github);
 
     ctx.update(&mut app, keys("OO"));
 
@@ -2328,7 +2351,7 @@ fn oo_on_a_branch_behind_its_branch_on_github_asks_before_opening() {
         .branches
         .borrow_mut()
         .insert("feature".to_owned(), githubs.trim().to_owned());
-    app.state.github = Rc::new(github);
+    app.state.github = Arc::new(github);
 
     ctx.update(&mut app, keys("OO"));
 
@@ -2396,7 +2419,7 @@ fn oo_records_the_github_pr_it_links_to() {
     setup(&mut ctx);
     let github = github_at_head(&ctx);
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
 
     ctx.update(&mut app, keys("OO"));
 
@@ -2416,7 +2439,7 @@ fn oo_links_a_local_pr_made_before_its_github_pr() {
     comment_with_base(&ctx, None);
     let github = github_at_head(&ctx);
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
 
     ctx.update(&mut app, keys("OO"));
 
@@ -2436,12 +2459,12 @@ fn oo_on_a_branch_whose_github_pr_is_no_longer_open_is_an_error() {
     setup(&mut ctx);
     let github = github_at_head(&ctx);
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
     ctx.update(&mut app, keys("OO"));
     *github.has_pr.borrow_mut() = false;
 
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
     ctx.update(&mut app, keys("OO"));
 
     let screen = ctx.redact_buffer();
@@ -2459,7 +2482,7 @@ fn oo_on_a_branch_linked_to_another_github_pr_is_an_error() {
     setup(&mut ctx);
     let github = github_at_head(&ctx);
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
     ctx.update(&mut app, keys("OO"));
     let mut file = review_file(&ctx);
     file["github_pr"]["number"] = 8.into();
@@ -2470,7 +2493,7 @@ fn oo_on_a_branch_linked_to_another_github_pr_is_an_error() {
     .unwrap();
 
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
     ctx.update(&mut app, keys("OO"));
 
     let screen = ctx.redact_buffer();
@@ -2489,7 +2512,7 @@ fn oo_with_a_local_pr_into_another_base_than_githubs_is_an_error() {
     comment_with_base(&ctx, Some("release"));
     let github = github_at_head(&ctx);
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
 
     ctx.update(&mut app, keys("OO"));
 
@@ -2529,7 +2552,7 @@ fn oo_without_github_opens_the_local_pr_and_says_github_was_not_checked() {
     let github = FakeGitHub::new("", "");
     *github.fails.borrow_mut() = true;
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::new(github);
+    app.state.github = Arc::new(github);
 
     ctx.update(&mut app, keys("OO"));
 
@@ -2553,7 +2576,7 @@ fn oo_without_github_or_a_local_pr_is_an_error() {
     let github = FakeGitHub::new("", "");
     *github.fails.borrow_mut() = true;
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::new(github);
+    app.state.github = Arc::new(github);
 
     ctx.update(&mut app, keys("OO"));
 
@@ -2733,7 +2756,7 @@ fn the_status_view_shows_the_github_pr_a_pr_is_linked_to() {
     setup(&mut ctx);
     let github = github_at_head(&ctx);
     let mut app = init_app(&mut ctx);
-    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
     ctx.update(&mut app, keys("OO"));
 
     let mut app = init_app(&mut ctx);
@@ -2869,7 +2892,7 @@ fn syncing_posts_an_agents_draft_comments_too() {
 
     let github = github_at_head(&ctx);
 
-    review_cli_with_github(&ctx.dir, &["sync"], "", Rc::clone(&github)).unwrap();
+    review_cli_with_github(&ctx.dir, &["sync"], "", Arc::clone(&github)).unwrap();
 
     let mut bodies: Vec<String> = github
         .posted
@@ -3485,12 +3508,12 @@ fn review_show_quotes_the_lines_as_they_are() {
 
 /// GitHub, on which `main` is where `origin/main` is, behind `main`: `feature` has a commit of
 /// `main` that GitHub's `main` doesn't have.
-fn github_behind_main(ctx: &TestContext) -> Rc<FakeGitHub> {
+fn github_behind_main(ctx: &TestContext) -> Arc<FakeGitHub> {
     let github = FakeGitHub::new(
         run(&ctx.dir, &["git", "rev-parse", "origin/main"]).trim(),
         run(&ctx.dir, &["git", "rev-parse", "feature"]).trim(),
     );
-    Rc::new(github)
+    Arc::new(github)
 }
 
 /// Sync refuses to create a PR whose diff on GitHub would have commits of its base that the diff
@@ -3504,7 +3527,7 @@ fn review_sync_refuses_to_create_a_pr_whose_diff_on_github_would_not_be_the_one_
     let github = github_behind_main(&ctx);
     *github.has_pr.borrow_mut() = false;
 
-    let error = review_cli_with_github(&ctx.dir, &["sync", "--create-pr"], "", Rc::clone(&github))
+    let error = review_cli_with_github(&ctx.dir, &["sync", "--create-pr"], "", Arc::clone(&github))
         .unwrap_err()
         .to_string();
 
@@ -3557,7 +3580,7 @@ fn an_agent_edits_and_replies_though_the_branch_is_behind_its_pr() {
     commit(&ctx.dir, "more.txt", "more\n");
     let githubs = run(&ctx.dir, &["git", "rev-parse", "feature"]);
     run(&ctx.dir, &["git", "reset", "--hard", "HEAD~1"]);
-    let github = Rc::new(FakeGitHub::new(
+    let github = Arc::new(FakeGitHub::new(
         run(&ctx.dir, &["git", "rev-parse", "main"]).trim(),
         githubs.trim(),
     ));
@@ -3566,14 +3589,14 @@ fn an_agent_edits_and_replies_though_the_branch_is_behind_its_pr() {
         &ctx.dir,
         &["edit", &comment],
         "hello again",
-        Rc::clone(&github),
+        Arc::clone(&github),
     )
     .unwrap();
     review_cli_with_github(
         &ctx.dir,
         &["reply", &thread, "--agent", "claude", "--local"],
         "Done.",
-        Rc::clone(&github),
+        Arc::clone(&github),
     )
     .unwrap();
 

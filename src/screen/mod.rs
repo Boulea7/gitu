@@ -225,8 +225,9 @@ impl From<Vec<Item>> for Items {
 
 pub(crate) struct Screen {
     pub(crate) size: (u16, u16),
-    /// The width the rows were last rendered at. The renderer lays rows out at the width, so
-    /// when the terminal's width is no longer this one, the rows are rendered again.
+    /// The width of the screen the rows were last rendered for. The renderer lays rows out at
+    /// the width, less a PR's checkboxes (see [`Screen::params`]), so when the terminal's width
+    /// is no longer this one, the rows are rendered again.
     pub(crate) rendered_width: u16,
     /// The keymap this screen imposes while it is on top, if it isn't the
     /// ordinary one (the interactive rebase todo has its own single-key actions).
@@ -366,6 +367,14 @@ impl Screen {
             .unwrap_or(0);
 
         Ok(screen)
+    }
+
+    /// Make the screen show the PR `pr`, its rows having been rendered narrower than the screen
+    /// by the PR's checkboxes, as [`Screen::params`] renders them.
+    pub(crate) fn show_pr(&mut self, pr: Rc<crate::review::OpenPr>) {
+        self.size.0 += crate::review::FILE_PREFIX_WIDTH;
+        self.rendered_width += crate::review::FILE_PREFIX_WIDTH;
+        self.pr = Some(pr);
     }
 
     fn params(&self) -> RenderParams {

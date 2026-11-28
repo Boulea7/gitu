@@ -5,7 +5,7 @@
 use super::{
     ADDED_TO_DRAFT as ADDED, Backend, Comment, PendingReview, Place, Reaction, Side, Subject,
     Thread, ViewedState, Working,
-    github::{GitHub, GitHubBackend, GitHubPr, GitHubReviewState, PrState},
+    github::{GitHub, GitHubBackend, GitHubPr, GitHubReview, GitHubReviewState, PrState},
     missing_commit,
     remote::{self, Change, Consent},
     standing::{OutOfStep, Shortfall, Theirs},
@@ -19,6 +19,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -41,7 +42,7 @@ pub(crate) struct LocalBackend {
     store: Store,
     /// GitHub, which gives the PR's base, and through which the user's own comments in reviews
     /// copied from GitHub are edited and deleted.
-    github: Rc<dyn GitHub>,
+    github: Arc<dyn GitHub>,
     /// The GitHub PR the local PR is linked to, if gh gave one for the branch: its reviews are
     /// fetched on `g r`, its Viewed checkboxes and pages are GitHub's, and its diff is from where
     /// it branched from its base on GitHub.
@@ -53,7 +54,7 @@ pub(crate) struct LocalBackend {
 
 impl LocalBackend {
     /// The current branch, as a local PR into the base gh gives (see [`LocalBackend::new`]).
-    pub fn for_current_branch(repo: Rc<Repository>, github: Rc<dyn GitHub>) -> Res<Self> {
+    pub fn for_current_branch(repo: Rc<Repository>, github: Arc<dyn GitHub>) -> Res<Self> {
         Self::new(repo, github, None, None)
     }
 
@@ -64,7 +65,7 @@ impl LocalBackend {
     /// have its base and its commits (see [`LocalBackend::check_against`]).
     pub fn new(
         repo: Rc<Repository>,
-        github: Rc<dyn GitHub>,
+        github: Arc<dyn GitHub>,
         head: Option<String>,
         base: Option<String>,
     ) -> Res<Self> {
@@ -77,6 +78,52 @@ impl LocalBackend {
             Some(base) => (base, None, None),
             None => find_pr(&repo, github.as_ref(), &head, &reviewer)?,
         };
+        let pr = Self::build(
+            repo,
+            github,
+            head,
+            base,
+            reviewer,
+            github_pr.clone(),
+            unchecked,
+        )?;
+        if let Some(github_pr) = github_pr {
+            pr.record_link(&github_pr)?;
+        }
+        Ok(pr)
+    }
+
+    /// The current branch's PR as this repository last recorded it, drawn while GitHub is asked
+    /// for it (see [`ask`]), without asking: `None` if the branch has no local PR, or more than
+    /// one, or one linked to a GitHub PR that hasn't been fetched from, or whose link records too
+    /// little of it to draw it, as an older delta wrote it, so that GitHub must be asked first.
+    pub fn stored(repo: Rc<Repository>, github: Arc<dyn GitHub>) -> Res<Option<Self>> {
+        let head = current_branch(&repo)?;
+        let reviewer = reviewer(&repo)?;
+        let bases = Store::bases(repo.commondir(), &head)?;
+        let [base] = bases.as_slice() else {
+            return Ok(None);
+        };
+        let base = base.clone();
+        let file = Store::new(repo.commondir(), &head, &base, &reviewer).read()?;
+        let github_pr = match file.github_pr.map(|link| link.pr()) {
+            None => None,
+            Some(Some(pr)) if file.github_viewed.is_some() => Some(pr),
+            Some(_) => return Ok(None),
+        };
+        Self::build(repo, github, head, base, reviewer, github_pr, None).map(Some)
+    }
+
+    /// The branch `head` as a local PR into `base`, linked to `github_pr` if given.
+    fn build(
+        repo: Rc<Repository>,
+        github: Arc<dyn GitHub>,
+        head: String,
+        base: String,
+        reviewer: String,
+        github_pr: Option<GitHubPr>,
+        unchecked: Option<String>,
+    ) -> Res<Self> {
         if head == base {
             return Err(no_pr(&format!("{base} is the base branch")));
         }
@@ -91,7 +138,7 @@ impl LocalBackend {
             agent: None,
             local: None,
             store,
-            github: Rc::clone(&github),
+            github: Arc::clone(&github),
             linked: RefCell::new(None),
             unchecked,
         };
@@ -99,12 +146,10 @@ impl LocalBackend {
         let Some(github_pr) = github_pr else {
             return Ok(pr);
         };
-        let pr = pr.with_linked_pr(GitHubBackend {
+        pr.with_linked_pr(GitHubBackend {
             github,
-            pr: github_pr.clone(),
-        })?;
-        pr.record_link(&github_pr)?;
-        Ok(pr)
+            pr: github_pr,
+        })
     }
 
     /// The files review of the branch `head`, by default the current branch: comments on the
@@ -113,7 +158,7 @@ impl LocalBackend {
     /// local-only, as there is no PR to post them to.
     pub fn for_files(
         repo: Rc<Repository>,
-        github: Rc<dyn GitHub>,
+        github: Arc<dyn GitHub>,
         head: Option<String>,
     ) -> Res<Self> {
         let head = match head {
@@ -157,14 +202,11 @@ impl LocalBackend {
         self.linked().map(|linked| linked.pr.number)
     }
 
-    /// Record that the local PR is linked to the GitHub PR `github_pr`, so that it stays that
-    /// PR's. A local PR already recorded as another GitHub PR's is an error.
+    /// Link the local PR to the GitHub PR `github_pr`, as GitHub describes it now, and record
+    /// that it is, so that it stays that PR's. A local PR already recorded as another GitHub
+    /// PR's is an error.
     pub fn record_link(&self, github_pr: &GitHubPr) -> Res<()> {
-        let link = GitHubLink {
-            number: github_pr.number,
-            url: github_pr.url.clone(),
-            state: Some(github_pr.state),
-        };
+        let link = GitHubLink::of(github_pr);
         let mut result = Ok(());
         self.store.update(|file| match &file.github_pr {
             Some(recorded) if recorded.number != link.number => {
@@ -175,7 +217,12 @@ impl LocalBackend {
             }
             _ => file.github_pr = Some(link),
         })?;
-        result
+        result?;
+        *self.linked.borrow_mut() = Some(GitHubBackend {
+            github: Arc::clone(&self.github),
+            pr: github_pr.clone(),
+        });
+        Ok(())
     }
 
     /// Refuse a PR with no commits to review.
@@ -264,66 +311,54 @@ impl LocalBackend {
         self.linked.borrow().clone()
     }
 
-    /// Ask GitHub again for the PR the local PR is linked to, as GitHub may have it at other
-    /// commits since, as after a push; or, if it is linked to none, whether GitHub has one for
-    /// the branch into the same base now, and link it to that.
-    fn relink(&self) -> Res<()> {
-        if self.is_files() {
-            return Ok(());
-        }
-        let Some(linked) = self.linked() else {
-            // GitHub may have a PR for the branch since, as once sync creates it.
-            if let Some(pr) = self.github.pr_for_branch(&self.head)?
-                && pr.base_ref == self.base
-            {
-                self.record_link(&pr)?;
-                *self.linked.borrow_mut() = Some(GitHubBackend {
-                    github: Rc::clone(&self.github),
-                    pr,
-                });
-            }
-            return Ok(());
+    /// Take GitHub's answer, `pr`, as [`ask`] gives it: link the local PR to GitHub's PR for
+    /// the branch, as GitHub may have it at other commits since it was last asked, or have one
+    /// only now, as once sync creates it, and copy its reviews. A local PR linked to another
+    /// GitHub PR, or into another base, is an error, as is one whose GitHub PR has gone.
+    pub fn apply(&self, pr: Option<(GitHubPr, Fetched)>) -> Res<()> {
+        let head = &self.head;
+        let kept = drafts_kept(head, &Store::bases(self.repo.commondir(), head)?);
+        let Some((pr, fetched)) = pr else {
+            return match self.linked() {
+                Some(linked) => Err(not_handled(&format!(
+                    "{head}'s local PR is linked to #{}, which GitHub no longer has open{kept}",
+                    linked.pr.number
+                ))),
+                None => Ok(()),
+            };
         };
-        let number = linked.pr.number;
-        let pr = linked
-            .github
-            .pr_for_branch(&self.head)?
-            .filter(|pr| pr.number == number)
-            .ok_or_else(|| {
-                Error::Gh(format!(
-                    "GitHub no longer has PR #{number} open for {}",
-                    self.head
-                ))
-            })?;
-        // As its state may have changed too.
+        if let Some(linked) = self.linked()
+            && linked.pr.number != pr.number
+        {
+            return Err(not_handled(&format!(
+                "{head}'s local PR is linked to #{}, but GitHub's PR for it is #{}{kept}",
+                linked.pr.number, pr.number
+            )));
+        }
+        if pr.base_ref != self.base {
+            return Err(not_handled(&format!(
+                "{head}'s local PR is into {}, but GitHub's PR #{} is into {}{kept}",
+                self.base, pr.number, pr.base_ref
+            )));
+        }
         self.record_link(&pr)?;
-        *self.linked.borrow_mut() = Some(GitHubBackend {
-            github: linked.github,
-            pr,
-        });
-        Ok(())
+        self.copy(&pr, fetched)
     }
 
-    /// Ask GitHub again for the PR the local PR is linked to, after a push: again every half
-    /// second, for at most 10 seconds, while the push has put the branch's commit on the remote's
-    /// branch and GitHub doesn't have it yet, as GitHub takes a push in a little after the push
-    /// returns. A push of another branch, or one the remote refused, isn't waited for.
-    pub fn relink_after_push(&self) -> Res<()> {
-        let deadline = Instant::now() + Duration::from_secs(10);
+    /// The commit GitHub is to have the PR at before [`ask`] stops waiting for it, after a push:
+    /// the branch's commit, if the push put it on the remote's branch. A push of another branch,
+    /// or one the remote refused, isn't waited for.
+    pub fn pushed(&self) -> Res<Option<String>> {
         let head = self.head_commit()?;
         let remote_branch = format!("refs/remotes/{}/{}", self.remote_name()?, self.head);
         let pushed = ref_commit(&self.repo, &remote_branch)? == Some(head);
-        loop {
-            self.relink()?;
-            let Some(linked) = self.linked() else {
-                return Ok(());
-            };
-            let has_it = linked.pr.head_oid == head.to_string();
-            if has_it || !pushed || Instant::now() >= deadline {
-                return Ok(());
-            }
-            std::thread::sleep(Duration::from_millis(500));
-        }
+        Ok(pushed.then(|| head.to_string()))
+    }
+
+    /// [`LocalBackend::compare_with_github`], for opening the PR, with the PR it is linked to,
+    /// or else with `branch`, where GitHub has the branch, as [`ask`] gives it.
+    pub(crate) fn compare_with_answer(&self, branch: Option<String>) -> Res<Checked> {
+        self.compare(self.linked_pr().as_ref(), || Ok(branch), Purpose::Review)
     }
 
     /// Compare the branch, and its base, with GitHub: with GitHub's PR `pr`, or with the branch
@@ -334,6 +369,17 @@ impl LocalBackend {
     pub(crate) fn compare_with_github(
         &self,
         pr: Option<&GitHubPr>,
+        purpose: Purpose,
+    ) -> Res<Checked> {
+        self.compare(pr, || self.github.branch_commit(&self.head), purpose)
+    }
+
+    /// [`LocalBackend::compare_with_github`], with `githubs_branch` giving where GitHub has the
+    /// branch, which is asked only when there is no PR.
+    fn compare(
+        &self,
+        pr: Option<&GitHubPr>,
+        githubs_branch: impl FnOnce() -> Res<Option<String>>,
         purpose: Purpose,
     ) -> Res<Checked> {
         let remote = self.remote_name()?;
@@ -361,7 +407,7 @@ impl LocalBackend {
             {
                 return out_of_step(shortfall, Theirs::Branch);
             }
-            let shortfall = match self.github.branch_commit(&self.head)? {
+            let shortfall = match githubs_branch()? {
                 None if purpose == Purpose::Post => Some(Shortfall::NotOnGitHub),
                 None => None,
                 Some(githubs) => self.shortfall(&githubs, head, "GitHub's branch", purpose)?,
@@ -1053,15 +1099,26 @@ impl LocalBackend {
     /// the copies fetched before. Draft reviews are not changed. A thread new to the local PR is
     /// anchored to its line in the PR's head on GitHub, if that commit is in the repository.
     pub fn fetch(&self, github: &GitHubBackend) -> Res<()> {
-        let pr = &github.pr;
+        self.copy(
+            &github.pr,
+            Fetched::ask(github.github.as_ref(), &github.pr)?,
+        )
+    }
+
+    /// Replace the copies of the reviews of GitHub's PR `pr`, and its Viewed checkboxes, with
+    /// what was `fetched` from it.
+    fn copy(&self, pr: &GitHubPr, fetched: Fetched) -> Res<()> {
         if pr.base_ref != self.base {
             return Err(Error::Gh(format!(
                 "Couldn't fetch: GitHub's PR #{} is into {}, not {}",
                 pr.number, pr.base_ref, self.base
             )));
         }
-        let reviews = github.github.reviews(pr)?;
-        let threads = github.github.threads(pr)?;
+        let Fetched {
+            reviews,
+            threads,
+            viewed,
+        } = fetched;
         // A thread's line is numbered as in the PR's head on GitHub, or where it branched from
         // its base for the old side, which must be in the repository to anchor it.
         let commit = |oid: &str, branch: &str, which: &str| {
@@ -1141,6 +1198,7 @@ impl LocalBackend {
         }
         let now = chrono::Local::now().fixed_offset();
         self.store.update(|file| {
+            file.github_viewed = Some(viewed.into_iter().collect());
             file.reviews.retain(|r| r.state == ReviewState::Draft);
             let drafts = draft_ids(file);
             for thread in &mut file.threads {
@@ -1301,7 +1359,7 @@ impl LocalBackend {
         if let Some(linked) = self.linked() {
             return Ok(linked);
         }
-        let github = Rc::clone(&self.github);
+        let github = Arc::clone(&self.github);
         let pr = github
             .pr_for_branch(&self.head)?
             .ok_or_else(|| Error::Gh(format!("{} has no open GitHub PR", self.head)))?;
@@ -2065,6 +2123,78 @@ fn escape_branch(branch: &str) -> String {
     branch.replace('%', "%25").replace('/', "%2F")
 }
 
+/// What GitHub says of a branch's PR, as [`ask`] gives it.
+pub(crate) struct Answer {
+    /// GitHub's PR for the branch, if it has one, with what was fetched from it, for
+    /// [`LocalBackend::apply`].
+    pub pr: Option<(GitHubPr, Fetched)>,
+    /// Where GitHub has the branch, when it has no PR for it.
+    pub branch: Option<String>,
+}
+
+/// The reviews, threads and Viewed checkboxes of a PR on GitHub.
+pub(crate) struct Fetched {
+    reviews: Vec<GitHubReview>,
+    threads: Vec<Thread>,
+    viewed: HashMap<String, ViewedState>,
+}
+
+impl Fetched {
+    /// Ask GitHub for the PR `pr`'s, all at once.
+    fn ask(github: &dyn GitHub, pr: &GitHubPr) -> Res<Self> {
+        let (reviews, threads, viewed) = std::thread::scope(|scope| {
+            let reviews = scope.spawn(|| github.reviews(pr));
+            let threads = scope.spawn(|| github.threads(pr));
+            let viewed = github.viewed(pr);
+            (joined(reviews), joined(threads), viewed)
+        });
+        Ok(Self {
+            reviews: reviews?,
+            threads: threads?,
+            viewed: viewed?,
+        })
+    }
+}
+
+/// What the thread `handle` returned, or its panic, again.
+fn joined<T>(handle: std::thread::ScopedJoinHandle<'_, T>) -> T {
+    handle
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+/// Ask GitHub for the branch `head`'s PR, which takes plain values so that it can run off the
+/// main thread. After a push, GitHub is asked again every half second, for at most 10 seconds,
+/// until it has the PR at the commit `pushed`, as GitHub takes a push in a little after the push
+/// returns.
+pub(crate) fn ask(github: &dyn GitHub, head: &str, pushed: Option<&str>) -> Res<Answer> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let pr = loop {
+        let pr = github.pr_for_branch(head)?;
+        let behind = match (&pr, pushed) {
+            (Some(pr), Some(pushed)) => pr.head_oid != pushed,
+            _ => false,
+        };
+        if !behind || Instant::now() >= deadline {
+            break pr;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    };
+    match pr {
+        Some(pr) => {
+            let fetched = Fetched::ask(github, &pr)?;
+            Ok(Answer {
+                pr: Some((pr, fetched)),
+                branch: None,
+            })
+        }
+        None => Ok(Answer {
+            pr: None,
+            branch: github.branch_commit(head)?,
+        }),
+    }
+}
+
 /// The base of the branch `head`'s PR, the GitHub PR it is linked to, and why it was not checked
 /// against GitHub. A branch has at most one PR. If gh gives a GitHub PR for the branch, that is
 /// the PR, and its local PR, if it has one, must be into the same base and not linked to another
@@ -2409,12 +2539,6 @@ impl Backend for LocalBackend {
         })
     }
 
-    fn refresh(&self) -> Res<()> {
-        // GitHub may have the PR at other commits since it was last asked.
-        self.relink()?;
-        self.fetch_linked()
-    }
-
     fn as_local(&self) -> Option<&LocalBackend> {
         Some(self)
     }
@@ -2447,11 +2571,21 @@ impl Backend for LocalBackend {
         Ok(Some(summary.line()))
     }
 
+    /// A linked PR's are GitHub's, as last fetched.
     fn viewed(&self) -> Res<HashMap<String, ViewedState>> {
-        if let Some(linked) = self.linked() {
-            return linked.viewed();
-        }
         let file = self.store.read()?;
+        if self.linked().is_some() {
+            return file
+                .github_viewed
+                .map(|viewed| viewed.into_iter().collect())
+                .ok_or_else(|| {
+                    Error::Gh(
+                        "Couldn't read the Viewed checkboxes: they haven't been fetched from \
+                         GitHub"
+                            .to_owned(),
+                    )
+                });
+        }
         let ticked = file.viewed.get(&self.reviewer);
         Ok(self
             .files()?
@@ -2469,7 +2603,16 @@ impl Backend for LocalBackend {
 
     fn set_viewed(&self, path: &str, viewed: bool) -> Res<()> {
         if let Some(linked) = self.linked() {
-            return linked.set_viewed(path, viewed);
+            linked.set_viewed(path, viewed)?;
+            let state = match viewed {
+                true => ViewedState::Viewed,
+                false => ViewedState::Unviewed,
+            };
+            return self.store.update(|file| {
+                if let Some(ticked) = &mut file.github_viewed {
+                    ticked.insert(path.to_owned(), state);
+                }
+            });
         }
         let blob = self.files()?.remove(path).ok_or_else(|| {
             Error::LocalPr(format!(
@@ -2746,6 +2889,10 @@ struct PrFile {
     /// The GitHub PR the local PR is linked to, once it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     github_pr: Option<GitHubLink>,
+    /// The Viewed checkboxes of the GitHub PR the local PR is linked to, by path, as last
+    /// fetched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    github_viewed: Option<BTreeMap<String, ViewedState>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     messages: Vec<StoredMessage>,
 }
@@ -2797,6 +2944,52 @@ pub(crate) struct GitHubLink {
     /// Whether the PR is open, closed or merged, as GitHub last said, once it has said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<PrState>,
+    /// The rest of what GitHub last said of the PR, from which a PR opened before is drawn
+    /// before GitHub is asked again. A file written by a delta that didn't record it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub described: Option<DescribedPr>,
+}
+
+/// What a [`GitHubLink`] records of a [`GitHubPr`] besides its number, URL and state.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DescribedPr {
+    pub id: String,
+    pub base_ref: String,
+    pub base_oid: String,
+    pub head_oid: String,
+    pub commits: usize,
+}
+
+impl GitHubLink {
+    fn of(pr: &GitHubPr) -> Self {
+        Self {
+            number: pr.number,
+            url: pr.url.clone(),
+            state: Some(pr.state),
+            described: Some(DescribedPr {
+                id: pr.id.clone(),
+                base_ref: pr.base_ref.clone(),
+                base_oid: pr.base_oid.clone(),
+                head_oid: pr.head_oid.clone(),
+                commits: pr.commits,
+            }),
+        }
+    }
+
+    /// The PR as GitHub last described it, if the link records all of it.
+    pub fn pr(&self) -> Option<GitHubPr> {
+        let described = self.described.clone()?;
+        Some(GitHubPr {
+            id: described.id,
+            number: self.number,
+            url: self.url.clone(),
+            base_ref: described.base_ref,
+            base_oid: described.base_oid,
+            head_oid: described.head_oid,
+            commits: described.commits,
+            state: self.state?,
+        })
+    }
 }
 
 /// One reviewer's comments on the PR, which are the comments that give its id. There is at most
@@ -2992,6 +3185,7 @@ impl Store {
                     reviews: vec![],
                     threads: vec![],
                     github_pr: None,
+                    github_viewed: None,
                     messages: vec![],
                 });
             }

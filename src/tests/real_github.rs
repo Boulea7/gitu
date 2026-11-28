@@ -12,7 +12,7 @@ use crate::{
         github::{Gh, GitHub},
     },
 };
-use std::{path::PathBuf, process::Command, rc::Rc};
+use std::{path::PathBuf, process::Command, rc::Rc, sync::Arc};
 
 const REPOSITORY: &str = "dandavison/delta-test";
 
@@ -88,8 +88,8 @@ impl RealPr {
         }
     }
 
-    fn github(&self) -> Rc<Gh> {
-        Rc::new(Gh {
+    fn github(&self) -> Arc<Gh> {
+        Arc::new(Gh {
             workdir: self.dir.clone(),
         })
     }
@@ -1134,7 +1134,7 @@ fn github_takes_a_thread_on_exactly_the_lines_gitu_counts_as_in_its_diff() {
     let github = pr.github();
     let local = crate::review::local::LocalBackend::new(
         Rc::new(git2::Repository::open(&pr.dir).unwrap()),
-        Rc::clone(&github) as Rc<dyn GitHub>,
+        Arc::clone(&github) as Arc<dyn GitHub>,
         Some(pr.head.clone()),
         Some(pr.base.clone()),
     )

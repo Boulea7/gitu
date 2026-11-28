@@ -13,7 +13,7 @@ use crate::{
         github::{GitHub, GitHubPr},
     },
 };
-use std::{cell::RefCell, collections::HashMap, process::Command, rc::Rc};
+use std::{collections::HashMap, process::Command, sync::Arc};
 
 const PR_URL: &str = "https://github.com/o/r/pull/7";
 const LINES_TXT_HASH: &str = "123372fddad5407e07b7b77b3add7cd9ed231f91e8a71470a3efca35c13d2128";
@@ -34,57 +34,75 @@ pub(super) struct FakeGitHub {
     pub(super) base_oid: String,
     pub(super) head_oid: String,
     /// The branch the PR is into.
-    pub(super) base_ref: RefCell<String>,
-    pub(super) threads: RefCell<Vec<Thread>>,
-    pub(super) viewed: RefCell<HashMap<String, ViewedState>>,
-    pub(super) asked_for: RefCell<Vec<Option<String>>>,
-    pub(super) opened: RefCell<Vec<String>>,
+    pub(super) base_ref: Shared<String>,
+    pub(super) threads: Shared<Vec<Thread>>,
+    pub(super) viewed: Shared<HashMap<String, ViewedState>>,
+    pub(super) asked_for: Shared<Vec<Option<String>>>,
+    pub(super) opened: Shared<Vec<String>>,
     /// The comments posted, as (where, body): a thread's id, or a path and line.
-    pub(super) posted: RefCell<Vec<(String, String)>>,
+    pub(super) posted: Shared<Vec<(String, String)>>,
     /// The id of the user's pending review, if they have one.
-    pub(super) pending: RefCell<Option<String>>,
+    pub(super) pending: Shared<Option<String>>,
     /// How many pending reviews gitu has started.
-    pub(super) reviews_started: RefCell<usize>,
+    pub(super) reviews_started: Shared<usize>,
     /// The comments edited, as (id, body), and deleted, by id.
-    pub(super) edited: RefCell<Vec<(String, String)>>,
-    pub(super) deleted: RefCell<Vec<String>>,
+    pub(super) edited: Shared<Vec<(String, String)>>,
+    pub(super) deleted: Shared<Vec<String>>,
     /// Whether the branch has a PR on GitHub.
-    pub(super) has_pr: RefCell<bool>,
+    pub(super) has_pr: Shared<bool>,
     /// The PRs created.
-    pub(super) created: RefCell<Vec<CreatedPr>>,
+    pub(super) created: Shared<Vec<CreatedPr>>,
     /// The default branch of the repository on GitHub.
-    pub(super) default_branch: RefCell<String>,
+    pub(super) default_branch: Shared<String>,
     /// Whether gh fails, as without the network.
-    pub(super) fails: RefCell<bool>,
+    pub(super) fails: Shared<bool>,
     /// Whether GitHub refuses to add threads, as for a line it can't place in the PR's diff.
-    pub(super) refuses_threads: RefCell<bool>,
+    pub(super) refuses_threads: Shared<bool>,
     /// The ids of comments that are in no review GitHub lists.
-    pub(super) unreviewed: RefCell<Vec<String>>,
+    pub(super) unreviewed: Shared<Vec<String>>,
     /// How many commits GitHub says the PR has: by default, the 2 that `setup`'s `feature` has.
-    pub(super) commits: RefCell<usize>,
+    pub(super) commits: Shared<usize>,
     /// Whether the submitted review is mine rather than alice's.
-    pub(super) submitted_by_me: RefCell<bool>,
+    pub(super) submitted_by_me: Shared<bool>,
     /// How many of the next threads and replies GitHub adds but whose reply is lost, as when the
     /// network fails just after GitHub has made the change.
-    pub(super) loses_replies: RefCell<usize>,
+    pub(super) loses_replies: Shared<usize>,
     /// How long GitHub takes to say what a PR is, as over a slow network.
-    pub(super) delay: RefCell<std::time::Duration>,
+    pub(super) delay: Shared<std::time::Duration>,
     /// How long GitHub takes to give a PR's threads.
-    pub(super) threads_delay: RefCell<std::time::Duration>,
+    pub(super) threads_delay: Shared<std::time::Duration>,
     /// A repository whose `feature` branch is the PR's head, as GitHub has the PR's branch, in
     /// place of `head_oid`.
-    pub(super) head_from: RefCell<Option<std::path::PathBuf>>,
+    pub(super) head_from: Shared<Option<std::path::PathBuf>>,
     /// Whether the PR is open, closed or merged.
-    pub(super) state: RefCell<crate::review::github::PrState>,
+    pub(super) state: Shared<crate::review::github::PrState>,
     /// The heads GitHub gives for the PR, one each time it is asked, before the one it has, as
     /// GitHub takes in a push a little after the push returns.
-    pub(super) stale_heads: RefCell<Vec<String>>,
+    pub(super) stale_heads: Shared<Vec<String>>,
     /// Where branches are on GitHub, by name, other than the PR's base, which is at `base_oid`
     /// unless given here.
-    pub(super) branches: RefCell<HashMap<String, String>>,
+    pub(super) branches: Shared<HashMap<String, String>>,
+    /// Whether GitHub is holding its answers, as over a very slow network: until it isn't, gitu
+    /// asking from the thread the test runs on panics, as gitu would hang there, and asking from
+    /// another thread waits.
+    pub(super) held: Shared<bool>,
+    /// The thread the fake was made on, which the test runs on.
+    pub(super) test_thread: std::thread::ThreadId,
 }
 
 impl FakeGitHub {
+    /// Answer once GitHub isn't holding its answers (see [`FakeGitHub::held`]).
+    fn answer(&self) {
+        while *self.held.borrow() {
+            assert_ne!(
+                std::thread::current().id(),
+                self.test_thread,
+                "gitu asked GitHub on the main thread, while GitHub was holding its answers"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
     /// An error, once GitHub has made the change, if its reply is to be lost.
     fn reply_lost(&self) -> Result<(), Error> {
         let mut lost = self.loses_replies.borrow_mut();
@@ -98,6 +116,7 @@ impl FakeGitHub {
 
 impl GitHub for FakeGitHub {
     fn pr(&self, selector: Option<&str>) -> Result<GitHubPr, Error> {
+        self.answer();
         std::thread::sleep(*self.delay.borrow());
         self.asked_for.borrow_mut().push(selector.map(String::from));
         Ok(GitHubPr {
@@ -126,12 +145,14 @@ impl GitHub for FakeGitHub {
     }
 
     fn viewed(&self, _pr: &GitHubPr) -> Result<HashMap<String, ViewedState>, Error> {
+        self.answer();
         Ok(self.viewed.borrow().clone())
     }
 
     /// One review for the comments in my pending review, and one for the rest. A test may set
     /// up a comment in my pending review without saying which review that is: it is R0.
     fn reviews(&self, _pr: &GitHubPr) -> Result<Vec<crate::review::github::GitHubReview>, Error> {
+        self.answer();
         use crate::review::github::{GitHubReview, GitHubReviewState};
         let comments = |draft: bool| -> Vec<String> {
             self.threads
@@ -165,11 +186,13 @@ impl GitHub for FakeGitHub {
     }
 
     fn threads(&self, _pr: &GitHubPr) -> Result<Vec<Thread>, Error> {
+        self.answer();
         std::thread::sleep(*self.threads_delay.borrow());
         Ok(self.threads.borrow().clone())
     }
 
     fn default_branch(&self) -> Result<String, Error> {
+        self.answer();
         if *self.fails.borrow() {
             return Err(Error::Gh("error connecting to api.github.com".to_owned()));
         }
@@ -177,6 +200,7 @@ impl GitHub for FakeGitHub {
     }
 
     fn branch_commit(&self, branch: &str) -> Result<Option<String>, Error> {
+        self.answer();
         if *self.fails.borrow() {
             return Err(Error::Gh("error connecting to api.github.com".to_owned()));
         }
@@ -187,6 +211,7 @@ impl GitHub for FakeGitHub {
     }
 
     fn pr_for_branch(&self, head: &str) -> Result<Option<GitHubPr>, Error> {
+        self.answer();
         if *self.fails.borrow() {
             return Err(Error::Gh("error connecting to api.github.com".to_owned()));
         }
@@ -215,6 +240,7 @@ impl GitHub for FakeGitHub {
     }
 
     fn pending_review(&self, _pr: &GitHubPr) -> Result<Option<String>, Error> {
+        self.answer();
         Ok(self.pending.borrow().clone())
     }
 
@@ -364,7 +390,7 @@ impl GitHub for FakeGitHub {
 
 /// A repository with the branch `feature`, which changes `lines.txt` and adds
 /// `added.txt`, and `main`, which has moved on since with `main-only.txt`.
-pub(super) fn setup(ctx: &TestContext) -> Rc<FakeGitHub> {
+pub(super) fn setup(ctx: &TestContext) -> Arc<FakeGitHub> {
     commit(&ctx.dir, "lines.txt", "keep\nold\nkeep\n");
     run(&ctx.dir, &["git", "checkout", "-b", "feature"]);
     commit(&ctx.dir, "lines.txt", "keep\nnew\nkeep\n");
@@ -372,7 +398,7 @@ pub(super) fn setup(ctx: &TestContext) -> Rc<FakeGitHub> {
     run(&ctx.dir, &["git", "checkout", "main"]);
     commit(&ctx.dir, "main-only.txt", "main\n");
     run(&ctx.dir, &["git", "checkout", "feature"]);
-    Rc::new(FakeGitHub::new(
+    Arc::new(FakeGitHub::new(
         run(&ctx.dir, &["git", "rev-parse", "main"]).trim(),
         run(&ctx.dir, &["git", "rev-parse", "feature"]).trim(),
     ))
@@ -385,34 +411,36 @@ impl FakeGitHub {
         FakeGitHub {
             base_oid: base_oid.to_owned(),
             head_oid: head_oid.to_owned(),
-            base_ref: RefCell::new("main".to_owned()),
-            threads: RefCell::new(vec![]),
-            viewed: RefCell::new(HashMap::from([
+            base_ref: Shared::new("main".to_owned()),
+            threads: Shared::new(vec![]),
+            viewed: Shared::new(HashMap::from([
                 ("lines.txt".to_owned(), ViewedState::Viewed),
                 ("added.txt".to_owned(), ViewedState::Unviewed),
             ])),
-            asked_for: RefCell::new(vec![]),
-            opened: RefCell::new(vec![]),
-            posted: RefCell::new(vec![]),
-            pending: RefCell::new(None),
-            reviews_started: RefCell::new(0),
-            edited: RefCell::new(vec![]),
-            deleted: RefCell::new(vec![]),
-            has_pr: RefCell::new(true),
-            created: RefCell::new(vec![]),
-            default_branch: RefCell::new("main".to_owned()),
-            fails: RefCell::new(false),
-            refuses_threads: RefCell::new(false),
-            unreviewed: RefCell::new(vec![]),
-            commits: RefCell::new(2),
-            submitted_by_me: RefCell::new(false),
-            loses_replies: RefCell::new(0),
-            delay: RefCell::new(std::time::Duration::ZERO),
-            threads_delay: RefCell::new(std::time::Duration::ZERO),
-            head_from: RefCell::new(None),
-            state: RefCell::new(crate::review::github::PrState::Open),
-            stale_heads: RefCell::new(vec![]),
-            branches: RefCell::new(HashMap::new()),
+            asked_for: Shared::new(vec![]),
+            opened: Shared::new(vec![]),
+            posted: Shared::new(vec![]),
+            pending: Shared::new(None),
+            reviews_started: Shared::new(0),
+            edited: Shared::new(vec![]),
+            deleted: Shared::new(vec![]),
+            has_pr: Shared::new(true),
+            created: Shared::new(vec![]),
+            default_branch: Shared::new("main".to_owned()),
+            fails: Shared::new(false),
+            refuses_threads: Shared::new(false),
+            unreviewed: Shared::new(vec![]),
+            commits: Shared::new(2),
+            submitted_by_me: Shared::new(false),
+            loses_replies: Shared::new(0),
+            delay: Shared::new(std::time::Duration::ZERO),
+            threads_delay: Shared::new(std::time::Duration::ZERO),
+            head_from: Shared::new(None),
+            state: Shared::new(crate::review::github::PrState::Open),
+            stale_heads: Shared::new(vec![]),
+            branches: Shared::new(HashMap::new()),
+            held: Shared::new(false),
+            test_thread: std::thread::current().id(),
         }
     }
 }
@@ -440,10 +468,10 @@ fn a_thread_on_a_file_not_pushed_is_shown_and_not_said_not_to_be() {
     assert!(screen.contains("Hm"), "{screen}");
 }
 
-pub(super) fn init_app(ctx: &mut TestContext, github: &Rc<FakeGitHub>) -> App {
+pub(super) fn init_app(ctx: &mut TestContext, github: &Arc<FakeGitHub>) -> App {
     ctx.debug = false;
     let mut app = ctx.init_app();
-    app.state.github = Rc::clone(github) as Rc<dyn GitHub>;
+    app.state.github = Arc::clone(github) as Arc<dyn GitHub>;
     app
 }
 
@@ -639,9 +667,9 @@ fn a_base_commit_not_in_the_repository_is_an_error() {
     run(ctx.dir.parent().unwrap(), &["git", "clone", &url, "other"]);
     commit(&other, "later.txt", "later\n");
     run(&other, &["git", "push", "origin", "main"]);
-    let github = Rc::new(FakeGitHub {
+    let github = Arc::new(FakeGitHub {
         base_oid: run(&other, &["git", "rev-parse", "HEAD"]).trim().to_owned(),
-        ..Rc::into_inner(github).unwrap()
+        ..Arc::into_inner(github).unwrap()
     });
     let mut app = init_app(&mut ctx, &github);
 
@@ -934,11 +962,11 @@ fn refresh_reads_the_threads_again() {
 fn a_head_that_is_not_the_prs_on_github_is_warned_of() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
-    let github = Rc::new(FakeGitHub {
+    let github = Arc::new(FakeGitHub {
         head_oid: run(&ctx.dir, &["git", "rev-parse", "feature~1"])
             .trim()
             .to_owned(),
-        ..Rc::into_inner(github).unwrap()
+        ..Arc::into_inner(github).unwrap()
     });
     let mut app = init_app(&mut ctx, &github);
 
@@ -1394,7 +1422,7 @@ fn a_comments_time_is_shown_in_the_timestamp_format() {
 /// [`setup`], with the files folded to their lines of a diffstat, as
 /// `diffstat` in `file-style` and `start-folded` show them, and the PR adding
 /// `big.txt`, whose line of the diffstat takes the whole width.
-fn setup_folded_to_stat(ctx: &mut TestContext) -> Rc<FakeGitHub> {
+fn setup_folded_to_stat(ctx: &mut TestContext) -> Arc<FakeGitHub> {
     ctx.config().general.file_header = crate::config::FileHeader::Stat;
     ctx.config().general.start_folded = true;
     let github = setup(ctx);
@@ -1408,11 +1436,11 @@ fn setup_folded_to_stat(ctx: &mut TestContext) -> Rc<FakeGitHub> {
         .insert("big.txt".to_owned(), ViewedState::Unviewed);
     // big.txt's commit is the PR's third.
     *github.commits.borrow_mut() = 3;
-    Rc::new(FakeGitHub {
+    Arc::new(FakeGitHub {
         head_oid: run(&ctx.dir, &["git", "rev-parse", "feature"])
             .trim()
             .to_owned(),
-        ..Rc::into_inner(github).unwrap()
+        ..Arc::into_inner(github).unwrap()
     })
 }
 
@@ -2071,11 +2099,11 @@ fn ctrl_s_adds_a_new_comment_on_the_line_to_your_draft_review() {
 fn a_new_comment_is_not_posted_while_head_is_not_the_prs() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
-    let github = Rc::new(FakeGitHub {
+    let github = Arc::new(FakeGitHub {
         head_oid: run(&ctx.dir, &["git", "rev-parse", "feature~1"])
             .trim()
             .to_owned(),
-        ..Rc::into_inner(github).unwrap()
+        ..Arc::into_inner(github).unwrap()
     });
     let mut app = init_app(&mut ctx, &github);
     ctx.update(&mut app, keys("OO/new<enter>ihello"));
@@ -2421,7 +2449,7 @@ fn the_help_says_i_replies_on_someone_elses_comment() {
 /// `setup`, with `long.txt`, whose line 10 the PR changes, and git's `diff.context` set to 7, so
 /// that the PR's screen shows lines 3 to 17, though GitHub's diff, which has 3 lines of context,
 /// has only lines 7 to 13.
-fn setup_wide_context(ctx: &TestContext) -> Rc<FakeGitHub> {
+fn setup_wide_context(ctx: &TestContext) -> Arc<FakeGitHub> {
     let lines = |ten: &str| {
         (1..=20)
             .map(|i| match i {
@@ -2436,7 +2464,7 @@ fn setup_wide_context(ctx: &TestContext) -> Rc<FakeGitHub> {
     // As many commits as FakeGitHub's PR has.
     commit(&ctx.dir, "added.txt", "added\n");
     run(&ctx.dir, &["git", "config", "diff.context", "7"]);
-    Rc::new(FakeGitHub::new(
+    Arc::new(FakeGitHub::new(
         run(&ctx.dir, &["git", "rev-parse", "main"]).trim(),
         run(&ctx.dir, &["git", "rev-parse", "feature"]).trim(),
     ))
@@ -2790,12 +2818,12 @@ fn os_after_the_pr_changed_moves_drafts_with_their_lines_and_posts_them() {
     drop(app);
     // The PR changes on GitHub, and the branch here has the change.
     commit(&ctx.dir, "more.txt", "more\n");
-    let github = Rc::new(FakeGitHub {
+    let github = Arc::new(FakeGitHub {
         head_oid: run(&ctx.dir, &["git", "rev-parse", "feature"])
             .trim()
             .to_owned(),
-        commits: RefCell::new(3),
-        ..Rc::into_inner(github).unwrap()
+        commits: Shared::new(3),
+        ..Arc::into_inner(github).unwrap()
     });
     let mut app = init_app(&mut ctx, &github);
     ctx.update(&mut app, keys("OO"));
@@ -2813,7 +2841,7 @@ fn os_after_the_pr_changed_moves_drafts_with_their_lines_and_posts_them() {
 
 /// `setup`, with `feature` pushed and GitHub's PR at it on the remote, and a commit since, which
 /// GitHub doesn't have, so that the PR's screen says so.
-fn setup_ahead_of_github(ctx: &mut TestContext) -> (Rc<FakeGitHub>, App) {
+fn setup_ahead_of_github(ctx: &mut TestContext) -> (Arc<FakeGitHub>, App) {
     let github = setup(ctx);
     run(&ctx.dir, &["git", "push", "-q", "-u", "origin", "feature"]);
     *github.head_from.borrow_mut() = Some(ctx.remote_dir.clone());

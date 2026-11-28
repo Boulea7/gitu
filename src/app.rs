@@ -102,7 +102,9 @@ pub(crate) struct State {
     pub(crate) terminal_width: Option<(u16, Instant)>,
     file_watcher: Option<FileWatcher>,
     inhibit_close_menu: bool,
-    pub github: Rc<dyn crate::review::github::GitHub>,
+    pub github: Arc<dyn crate::review::github::GitHub>,
+    /// GitHub being asked for a PR on screen (see [`App::ask_github`]).
+    asking_github: Option<crate::ops::pr::AskingGitHub>,
 }
 
 pub struct App {
@@ -193,7 +195,7 @@ impl App {
         let read_only = config.general.read_only.is_on(&repo);
         let prompt = prompt::Prompt::with_history(repo.path().join("delta"), read_only);
 
-        let github = Rc::new(crate::review::github::Gh {
+        let github = Arc::new(crate::review::github::Gh {
             workdir: repo.workdir().unwrap_or(repo.path()).to_path_buf(),
         });
 
@@ -229,6 +231,7 @@ impl App {
                 terminal_width: None,
                 inhibit_close_menu: false,
                 github,
+                asking_github: None,
             },
         };
 
@@ -302,7 +305,7 @@ impl App {
             && file_watcher.pending_updates()
         {
             let busy = term.busy(
-                &Op::Refresh.description(),
+                &Op::Refresh.doing(),
                 crate::style::Style::from(&self.state.config.style.info_msg),
             );
             self.reread_review_threads()?;
@@ -317,6 +320,9 @@ impl App {
 
         let handle_pending_cmd_result = self.handle_pending_cmd(term);
         self.handle_result(handle_pending_cmd_result)?;
+
+        let answered = self.take_github_answer(false);
+        self.handle_result(answered)?;
 
         // Its spinner turns.
         if self.state.pending_cmd.is_some() {
@@ -716,6 +722,51 @@ impl App {
             what,
             style: busying.style,
         });
+    }
+
+    /// Wait for GitHub's answer for a PR on screen, as `asking` asks for it, in place of any it
+    /// was asked for before, whose answer is dropped. Outside tests nothing waits for it: it is
+    /// taken as the event loop finds it has arrived.
+    pub(crate) fn ask_github(&mut self, asking: Option<crate::ops::pr::AskingGitHub>) -> Res<()> {
+        let Some(asking) = asking else {
+            return Ok(());
+        };
+        let pr = Rc::clone(&asking.pr);
+        if let Some(asked) = self.state.asking_github.replace(asking) {
+            asked.pr.asking.set(false);
+            self.redecorate_pr(&asked.pr);
+        }
+        pr.asking.set(true);
+        self.redecorate_pr(&pr);
+        if !self.state.enable_async_cmds {
+            self.take_github_answer(true)?;
+        }
+        Ok(())
+    }
+
+    /// Draw the screens showing the PR `pr` again, without rendering their diffs again.
+    pub(crate) fn redecorate_pr(&mut self, pr: &Rc<crate::review::OpenPr>) {
+        for screen in &mut self.state.screens {
+            if screen.pr.as_ref().is_some_and(|on| Rc::ptr_eq(on, pr)) {
+                screen.redecorate();
+            }
+        }
+        self.stage_redraw();
+    }
+
+    /// Take GitHub's answer for a PR on screen (see [`crate::ops::pr::apply_answer`]), if it has
+    /// arrived, or once it has, if `wait`, as before what writes to GitHub.
+    pub(crate) fn take_github_answer(&mut self, wait: bool) -> Res<()> {
+        let Some(answer) = self
+            .state
+            .asking_github
+            .as_ref()
+            .and_then(|asking| asking.answer(wait))
+        else {
+            return Ok(());
+        };
+        let asked = self.state.asking_github.take().unwrap();
+        crate::ops::pr::apply_answer(self, asked, answer)
     }
 
     pub(crate) fn handle_op(&mut self, op: Op, term: &mut Term) -> Res<()> {

@@ -35,6 +35,7 @@ mod fetch;
 mod file_names;
 mod file_view;
 mod file_watcher;
+mod github_in_background;
 mod keys;
 mod lifecycle;
 mod local_pr;
@@ -70,7 +71,9 @@ mod view;
 pub use keys::*;
 
 use crossterm::event::MouseButton;
-use helpers::{TestContext, clone_and_commit, commit, keys, mouse_event, mouse_scroll_event, run};
+use helpers::{
+    Shared, TestContext, clone_and_commit, commit, keys, mouse_event, mouse_scroll_event, run,
+};
 use stdext::function_name;
 use url::Url;
 

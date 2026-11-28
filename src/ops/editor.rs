@@ -118,10 +118,7 @@ impl OpTrait for Suspend {
 pub(crate) struct Refresh;
 impl OpTrait for Refresh {
     fn get_action(&self, _target: &ItemData) -> Option<Action> {
-        Some(Rc::new(|app, _term| {
-            super::pr::reread_pr(app)?;
-            app.update_screens()
-        }))
+        Some(Rc::new(|app, _term| super::pr::refresh_pr(app)))
     }
 
     fn display(&self, _state: &State) -> String {
