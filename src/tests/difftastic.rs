@@ -205,3 +205,143 @@ fn plus_minus_markers_are_refused_in_difftastics_view() {
         "{screen}"
     );
 }
+
+/// A difftastic command that logs each file it is run on to `log` and prints the recorded output
+/// for `fixture`.
+fn logging_difftastic(fixture: &str, log: &Path) -> Vec<String> {
+    let json = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/tests/fixtures/difftastic")
+        .join(fixture)
+        .join("difft.json");
+    [
+        "sh",
+        "-c",
+        &format!(
+            "basename \"$2\" >> '{}' && cat '{}'",
+            log.display(),
+            json.display()
+        ),
+        "difft",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
+/// With streaming on, files whose difftastic runs finish first are shown before a slow later file
+/// finishes, rather than blocking the first screen on every file in the diff.
+#[test]
+fn difftastic_streams_first_files_before_later_files_finish() {
+    use std::time::{Duration, Instant};
+
+    let mut ctx = setup_clone!();
+    let old = include_str!("fixtures/difftastic/optional-field/old.rs");
+    let new = include_str!("fixtures/difftastic/optional-field/new.rs");
+    for name in ["a1.rs", "a2.rs", "a3.rs", "a4.rs", "a5.rs", "z.rs"] {
+        commit(&ctx.dir, name, old);
+        fs::write(ctx.dir.join(name), new).unwrap();
+    }
+    let json = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/tests/fixtures/difftastic/optional-field/difft.json");
+    ctx.config().general.difftastic.command = [
+        "sh",
+        "-c",
+        &format!(
+            "case \"$2\" in */z.rs) sleep 3 ;; esac; cat '{}'",
+            json.display()
+        ),
+        "difft",
+    ]
+    .map(String::from)
+    .to_vec();
+    ctx.config().general.diff_renderer.enabled_features =
+        crate::config::EnabledFeatures::new(|_| vec!["difftastic".to_owned()]);
+
+    let started = Instant::now();
+    let mut app = ctx.init_app_streaming_as_pager_of(&["git", "diff"]);
+
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "first screen waited for slow z.rs: {:?}",
+        started.elapsed()
+    );
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("a1.rs"), "{screen}");
+    assert!(screen.contains("pub lhs_name: Option<String>,"), "{screen}");
+    assert!(!screen.contains("pub lhs_name: String,"), "{screen}");
+
+    // Once the slow file finishes, it arrives in the view.
+    let wait = Instant::now();
+    while app.screen().is_drawing() {
+        assert!(wait.elapsed() < Duration::from_secs(10), "never finished");
+        std::thread::sleep(Duration::from_millis(50));
+        app.update(&mut ctx.term, None).unwrap();
+    }
+    ctx.update(&mut app, keys("G"));
+    let bottom = ctx.redact_buffer();
+    assert!(bottom.contains("z.rs"), "{bottom}");
+}
+
+/// When files start folded, difftastic does not run on them until a file is unfolded, and then
+/// runs only on that file.
+#[test]
+fn difftastic_does_not_run_on_folded_files_until_unfolded() {
+    let mut ctx = setup_clone!();
+    let old = include_str!("fixtures/difftastic/optional-field/old.rs");
+    let new = include_str!("fixtures/difftastic/optional-field/new.rs");
+    commit(&ctx.dir, "a.rs", old);
+    commit(&ctx.dir, "b.rs", old);
+    fs::write(ctx.dir.join("a.rs"), new).unwrap();
+    fs::write(ctx.dir.join("b.rs"), new).unwrap();
+
+    let log = ctx.dir.join(".git/difft.log");
+    ctx.config().general.start_folded = true;
+    ctx.config().general.difftastic.command = logging_difftastic("optional-field", &log);
+    ctx.config().general.diff_renderer.enabled_features =
+        crate::config::EnabledFeatures::new(|_| vec!["difftastic".to_owned()]);
+
+    let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
+    let ran_on_open = fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        ran_on_open.is_empty(),
+        "difft ran on folded files at open:\n{ran_on_open}"
+    );
+
+    // Unfolding a.rs runs difft only on a.rs and shows its difftastic view.
+    ctx.update(&mut app, keys("<tab>"));
+    let ran_after_unfold = fs::read_to_string(&log).unwrap_or_default();
+    assert_eq!(ran_after_unfold.lines().collect::<Vec<_>>(), vec!["a.rs"]);
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("pub lhs_name: Option<String>,"), "{screen}");
+    assert!(!screen.contains("pub lhs_name: String,"), "{screen}");
+}
+
+/// On the status screen, files start folded, so difftastic does not run until a file is unfolded.
+#[test]
+fn status_does_not_run_difftastic_on_folded_files_until_unfolded() {
+    let mut ctx = setup_clone!();
+    let old = include_str!("fixtures/difftastic/optional-field/old.rs");
+    let new = include_str!("fixtures/difftastic/optional-field/new.rs");
+    commit(&ctx.dir, "a.rs", old);
+    commit(&ctx.dir, "b.rs", old);
+    fs::write(ctx.dir.join("a.rs"), new).unwrap();
+    fs::write(ctx.dir.join("b.rs"), new).unwrap();
+
+    let log = ctx.dir.join(".git/difft.log");
+    ctx.config().general.difftastic.command = logging_difftastic("optional-field", &log);
+    ctx.config().general.diff_renderer.enabled_features =
+        crate::config::EnabledFeatures::new(|_| vec!["difftastic".to_owned()]);
+
+    let mut app = ctx.init_app();
+    let ran_on_open = fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        ran_on_open.is_empty(),
+        "difft ran on folded status files at open:\n{ran_on_open}"
+    );
+
+    ctx.update(&mut app, keys("jj<tab>"));
+    let ran_after_unfold = fs::read_to_string(&log).unwrap_or_default();
+    assert_eq!(ran_after_unfold.lines().collect::<Vec<_>>(), vec!["a.rs"]);
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("pub lhs_name: Option<String>,"), "{screen}");
+    assert!(!screen.contains("pub lhs_name: String,"), "{screen}");
+}
