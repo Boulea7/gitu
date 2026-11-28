@@ -40,6 +40,12 @@ def main() -> None:
     )
     parser.add_argument("--results", type=Path, default=HERE / "results")
     parser.add_argument("--runs", type=int, default=10)
+    parser.add_argument(
+        "--every",
+        type=int,
+        default=1,
+        help="bench every Nth non-test commit from newest to oldest",
+    )
     parser.add_argument("--force", action="store_true", help="re-run cached commits")
     parser.add_argument(
         "--delta",
@@ -48,12 +54,18 @@ def main() -> None:
         help="a checkout of delta's gitu branch, to build `delta --gitu` from",
     )
     args = parser.parse_args()
+    if args.every < 1:
+        parser.error("--every must be >= 1")
 
     start = git("rev-parse", args.range.split("..")[0]).strip()
-    commits = [start] + git("rev-list", "--reverse", args.range).split()
+    commits = git("rev-list", args.range).split() + [start]
+    if args.every > 1:
+        commits = [sha for sha in commits if not is_test_commit(sha)][:: args.every]
     for i, sha in enumerate(commits):
         out = args.results / f"{sha}.json"
-        if is_test_commit(sha) or (out.exists() and not args.force):
+        if (out.exists() and not args.force) or (
+            args.every == 1 and is_test_commit(sha)
+        ):
             continue
         print(
             f"[{i + 1}/{len(commits)}] {git('log', '-1', '--format=%h %s', sha).strip()}",

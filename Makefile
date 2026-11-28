@@ -22,10 +22,11 @@ bump-version:
 	git commit -m "v$$next" Cargo.toml Cargo.lock
 
 DELTA ?= /Users/dan/worktrees/delta/gitu/delta
+EVERY ?= 1
 
-# Benches commits not yet in benches/startup/results, then opens the chart.
+# Benches commits from HEAD backward (skipping cached results), then opens the chart.
 bench-startup-chart:
-	open $$(benches/startup/bench-history --delta $(DELTA) | tail -n1)
+	open $$(benches/startup/bench-history --delta $(DELTA) --every $(EVERY) | tail -n1)
 
 upload-binary:
 	gh release view tui-test --repo dandavison/delta-maintenance > /dev/null 2>&1 || \
