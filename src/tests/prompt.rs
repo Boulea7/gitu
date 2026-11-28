@@ -1,4 +1,5 @@
 use super::*;
+use crossterm::event::Event;
 
 fn prompt_after(ctx: TestContext, input: &str) -> String {
     let mut ctx = ctx;
@@ -62,4 +63,38 @@ fn confirm_asks_a_question() {
 #[test]
 fn picker_label_has_a_colon() {
     assert_eq!(picker_line(setup_clone!(), "bb"), " 2/2  Checkout: █");
+}
+
+fn after_paste(ctx: TestContext, input: &str, paste: &str) -> TestContext {
+    let mut ctx = ctx;
+    let mut app = ctx.init_app();
+    let mut events = keys(input);
+    events.push(Event::Paste(paste.into()));
+    ctx.update(&mut app, events);
+    ctx
+}
+
+#[test]
+fn a_paste_goes_into_a_prompt_where_its_cursor_is() {
+    assert_eq!(
+        after_paste(setup_clone!(), "zzab<left>", "pasted ").prompt_line(),
+        prompt_after(setup_clone!(), "zzapasted b<left>"),
+    );
+}
+
+#[test]
+fn a_paste_of_several_lines_goes_into_a_prompt_as_one_line() {
+    assert_eq!(
+        after_paste(setup_clone!(), "zz", "a title\nmore\n").prompt_line(),
+        prompt_after(setup_clone!(), "zza title more"),
+    );
+}
+
+#[test]
+fn a_paste_goes_into_a_pickers_search() {
+    let pasted = after_paste(setup_clone!(), "bb", "main");
+    let mut typed = setup_clone!();
+    let mut app = typed.init_app();
+    typed.update(&mut app, keys("bbmain"));
+    assert_eq!(pasted.redact_buffer(), typed.redact_buffer());
 }
