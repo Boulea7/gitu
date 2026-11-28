@@ -995,12 +995,40 @@ mod tests {
             "",
             "[delta]\n\
              \tstart-folded = true\n\
-             \tfile-header = stat\n\
              \tstash-list-limit = 3\n",
         );
         assert!(config.general.start_folded);
-        assert_eq!(config.general.file_header, super::FileHeader::Stat);
         assert_eq!(config.general.stash_list_limit, 3);
+    }
+
+    /// The word `diffstat` in delta's `file-style` heads each file with its stat row.
+    #[test]
+    fn diffstat_in_file_style_heads_each_file_with_its_stat_row() {
+        let config = configured("", "[delta]\n\tfile-style = diffstat bold blue\n");
+        assert_eq!(config.general.file_header, super::FileHeader::Stat);
+        let config = configured("", "[delta]\n\tfile-style = bold blue\n");
+        assert_eq!(config.general.file_header, super::FileHeader::Delta);
+    }
+
+    /// A theme sets `file-style`, and wins over an earlier feature's, but `diffstat` in any
+    /// feature in force still heads each file with its stat row.
+    #[test]
+    fn diffstat_in_a_features_file_style_survives_a_theme() {
+        let config = configured_with(
+            "",
+            "[delta]\n\tfeatures = tui\n\
+             [delta \"tui\"]\n\tfile-style = diffstat\n\
+             [delta \"my-theme\"]\n\tfile-style = magenta\n",
+            Some("+my-theme"),
+        )
+        .unwrap();
+        assert_eq!(config.general.file_header, super::FileHeader::Stat);
+    }
+
+    /// What heads each file is set by delta's `file-style`, not by a setting of gitu's own.
+    #[test]
+    fn file_header_is_not_a_setting() {
+        assert!(!super::delta_option_names().contains(&"file-header".to_owned()));
     }
 
     /// As git reads booleans and integers.

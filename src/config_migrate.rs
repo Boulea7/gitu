@@ -239,6 +239,18 @@ mod tests {
         assert!(lines[0].contains("hunk_header"), "{lines:?}");
     }
 
+    /// The old `file-header = stat` is now the word `diffstat` in delta's `file-style`.
+    #[test]
+    fn a_stat_file_header_becomes_diffstat_in_file_style() {
+        assert_eq!(
+            lines(&[entry("delta-tui.file-header", "stat")]),
+            ["file-style = diffstat"]
+        );
+        let lines = lines(&[entry("delta-tui.file-header", "delta")]);
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].starts_with("# "), "{lines:?}");
+    }
+
     #[test]
     fn a_value_git_would_read_otherwise_is_quoted() {
         assert_eq!(
