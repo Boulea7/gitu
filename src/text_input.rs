@@ -167,6 +167,19 @@ impl TextInput {
             .collect();
     }
 
+    /// Insert a paste where the cursor is. The value is one line, so the paste's lines are
+    /// joined with spaces.
+    pub(crate) fn insert_str(&mut self, text: &str) {
+        for c in text
+            .trim_end_matches(['\r', '\n'])
+            .replace("\r\n", "\n")
+            .chars()
+        {
+            self.insert(if c == '\n' { ' ' } else { c });
+            self.position += 1;
+        }
+    }
+
     fn insert(&mut self, c: char) {
         if self.position == self.len() {
             self.value.push(c);

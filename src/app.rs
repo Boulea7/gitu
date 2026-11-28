@@ -546,10 +546,17 @@ impl App {
                 Ok(())
             }
             Event::Paste(text) => {
-                if crate::ops::pr::editor_has_focus(self) {
+                if let Some(picker) = self.state.picker.as_mut() {
+                    picker.input_state.insert_str(&text);
+                    picker.update_filter();
+                } else if self.state.prompt.state.focused {
+                    self.state.prompt.state.insert_str(&text);
+                } else if crate::ops::pr::editor_has_focus(self) {
                     crate::ops::pr::paste_into_editor(self, &text);
-                    self.stage_redraw();
+                } else {
+                    return Ok(());
                 }
+                self.stage_redraw();
                 Ok(())
             }
             _ => Ok(()),
