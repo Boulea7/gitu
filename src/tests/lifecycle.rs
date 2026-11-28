@@ -371,7 +371,14 @@ impl GitHub for User {
         self.pr(None).map(Some)
     }
 
-    fn create_pr(&self, _: WriteToken, _head: &str, _base: &str) -> Result<GitHubPr, Error> {
+    fn create_pr(
+        &self,
+        _: WriteToken,
+        _head: &str,
+        _base: &str,
+        _title: &str,
+        _body: &str,
+    ) -> Result<GitHubPr, Error> {
         unreachable!("the PR exists")
     }
 

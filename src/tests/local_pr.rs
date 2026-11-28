@@ -2,7 +2,7 @@
 //! exists only in the repository. Its Viewed checkboxes and review threads are stored in the
 //! repository's git directory, shared by all its worktrees.
 
-use super::pr::FakeGitHub;
+use super::pr::{CreatedPr, FakeGitHub};
 use super::*;
 use crate::review::github::GitHub;
 use std::rc::Rc;
@@ -850,7 +850,12 @@ fn review_sync_creates_a_draft_pr_of_a_branch_on_github_when_there_is_none() {
 
     assert_eq!(
         *github.created.borrow(),
-        vec![("feature".to_owned(), "main".to_owned())]
+        vec![CreatedPr {
+            head: "feature".to_owned(),
+            base: "main".to_owned(),
+            title: "feature".to_owned(),
+            body: String::new(),
+        }]
     );
     assert_eq!(github.posted.borrow().len(), 1);
     let pushed = run(&ctx.remote_dir, &["git", "branch", "--list", "feature"]);
@@ -920,7 +925,7 @@ fn os_on_a_branch_not_on_github_says_to_push_it_without_asking() {
 
     let screen = super::pr::screen_text(&ctx);
     assert!(screen.contains("feature is not on GitHub"), "{screen}");
-    assert!(!screen.contains("create one?"), "{screen}");
+    assert!(!screen.contains("draft PR title"), "{screen}");
 }
 
 /// Sync doesn't move the branch: one behind GitHub's PR is refused, saying how to bring in
@@ -1148,14 +1153,161 @@ fn os_on_a_branch_with_no_github_pr_asks_before_creating_one() {
     ctx.update(&mut app, keys("Os"));
     let screen = ctx.redact_buffer();
     assert!(
-        screen.contains("No PR on GitHub: create one? [y/n]"),
+        screen.contains("No PR on GitHub — draft PR title:"),
         "{screen}"
     );
 
     let mut app = init_app(&mut ctx);
     app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
-    ctx.update(&mut app, keys("Osn"));
+    ctx.update(&mut app, keys("Os<esc>"));
     assert!(github.created.borrow().is_empty());
+    assert!(github.posted.borrow().is_empty());
+}
+
+/// `O s` with no draft comments and no PR on GitHub still offers to create a draft PR:
+/// `O s <enter> <enter>` accepts the default title and empty body.
+#[test]
+fn os_with_no_draft_comments_prompts_for_title_and_body_and_creates_a_draft_pr() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let github = github_at_head(&ctx);
+    *github.has_pr.borrow_mut() = false;
+    let mut app = init_app(&mut ctx);
+    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+
+    ctx.update(&mut app, keys("Os"));
+    let screen = ctx.redact_buffer();
+    assert!(
+        screen.contains("No PR on GitHub — draft PR title:") && screen.contains("feature"),
+        "{screen}"
+    );
+
+    let mut app = init_app(&mut ctx);
+    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+    ctx.update(&mut app, keys("Os<enter>"));
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("Draft PR body:"), "{screen}");
+
+    let mut app = init_app(&mut ctx);
+    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+    ctx.update(&mut app, keys("Os<enter><enter>"));
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("Created draft PR"), "{screen}");
+    assert_eq!(
+        *github.created.borrow(),
+        vec![CreatedPr {
+            head: "feature".to_owned(),
+            base: "main".to_owned(),
+            title: "feature".to_owned(),
+            body: String::new(),
+        }]
+    );
+    assert!(github.posted.borrow().is_empty());
+}
+
+/// The user can edit the prefilled title and enter a body at the `O s` prompts.
+#[test]
+fn os_uses_edited_title_and_body_when_creating_a_draft_pr() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let github = github_at_head(&ctx);
+    *github.has_pr.borrow_mut() = false;
+    let mut app = init_app(&mut ctx);
+    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+
+    ctx.update(
+        &mut app,
+        keys("Os<ctrl+u>My custom title<enter>Some details<enter>"),
+    );
+
+    assert_eq!(
+        *github.created.borrow(),
+        vec![CreatedPr {
+            head: "feature".to_owned(),
+            base: "main".to_owned(),
+            title: "My custom title".to_owned(),
+            body: "Some details".to_owned(),
+        }]
+    );
+}
+
+/// Clearing the PR title and pressing enter refuses to create a PR.
+#[test]
+fn os_rejects_empty_pr_title() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let github = github_at_head(&ctx);
+    *github.has_pr.borrow_mut() = false;
+    let mut app = init_app(&mut ctx);
+    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+
+    ctx.update(&mut app, keys("Os<ctrl+u><enter>"));
+
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("title can't be empty"), "{screen}");
+    assert!(github.created.borrow().is_empty());
+}
+
+/// When a branch has a single commit, `O s` prefills that commit's subject as the PR title.
+#[test]
+fn os_prefills_single_commit_subject_as_default_pr_title() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    run(&ctx.dir, &["git", "checkout", "-b", "single", "main"]);
+    std::fs::write(ctx.dir.join("one.txt"), "one\n").unwrap();
+    run(&ctx.dir, &["git", "add", "one.txt"]);
+    run(&ctx.dir, &["git", "commit", "-m", "Fix blank lines"]);
+    let head = run(&ctx.dir, &["git", "rev-parse", "single"])
+        .trim()
+        .to_owned();
+    let github = Rc::new(FakeGitHub::new(
+        run(&ctx.dir, &["git", "rev-parse", "main"]).trim(),
+        &head,
+    ));
+    github
+        .branches
+        .borrow_mut()
+        .insert("single".to_owned(), head);
+    *github.has_pr.borrow_mut() = false;
+    let mut app = init_app(&mut ctx);
+    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+
+    ctx.update(&mut app, keys("Os"));
+    let screen = ctx.redact_buffer();
+    assert!(
+        screen.contains("No PR on GitHub — draft PR title:") && screen.contains("Fix blank lines"),
+        "{screen}"
+    );
+}
+
+/// Cancelling at the body prompt creates no PR.
+#[test]
+fn os_cancelling_at_body_prompt_creates_no_pr() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let github = github_at_head(&ctx);
+    *github.has_pr.borrow_mut() = false;
+    let mut app = init_app(&mut ctx);
+    app.state.github = Rc::clone(&github) as Rc<dyn GitHub>;
+
+    ctx.update(&mut app, keys("Os<enter><esc>"));
+
+    assert!(github.created.borrow().is_empty());
+}
+
+/// `review sync --create-pr` with no draft comments creates a draft PR.
+#[test]
+fn review_sync_create_pr_with_no_draft_comments_creates_a_draft_pr() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let github = github_at_head(&ctx);
+    *github.has_pr.borrow_mut() = false;
+
+    let out =
+        review_cli_with_github(&ctx.dir, &["sync", "--create-pr"], "", Rc::clone(&github)).unwrap();
+
+    assert!(out.contains("Created draft PR"), "{out}");
+    assert_eq!(github.created.borrow().len(), 1);
     assert!(github.posted.borrow().is_empty());
 }
 

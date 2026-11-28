@@ -14,6 +14,12 @@ use std::{
     rc::Rc,
 };
 
+/// The title and body of a draft PR to create when the branch has none on GitHub.
+pub(crate) struct CreatePr {
+    pub title: String,
+    pub body: String,
+}
+
 /// What [`sync`] did.
 pub(crate) enum Synced {
     /// It posted draft comments into the user's pending review on the PR at `url`, and fetched.
@@ -27,6 +33,8 @@ pub(crate) enum Synced {
     },
     /// There were no draft comments to post, so it only fetched from the PR at `url`.
     Fetched { url: String, kept_local: usize },
+    /// It created a draft PR at `url`, with no draft comments to post.
+    Created { url: String, kept_local: usize },
 }
 
 /// The draft threads sync moved with their lines, as they were written before the PR changed.
@@ -100,6 +108,9 @@ impl Synced {
                 format!("No draft comments to post. Fetched reviews from {url}.")
                     + &kept_note(*kept_local)
             }
+            Synced::Created { url, kept_local } => {
+                format!("Created draft PR {url}.") + &kept_note(*kept_local)
+            }
         }
     }
 }
@@ -133,23 +144,33 @@ fn refuse_blocked_replies(local: &LocalBackend) -> Res<()> {
 /// into the same pending review, the only one the user can have; one GitHub added but whose reply
 /// was lost is found among the user's comments, even once they have submitted it, and not posted
 /// again. Each thread's first comment is posted before its replies.
-pub(crate) fn sync(local: &LocalBackend, github: Rc<dyn GitHub>, create_pr: bool) -> Res<Synced> {
+pub(crate) fn sync(
+    local: &LocalBackend,
+    github: Rc<dyn GitHub>,
+    create_pr: Option<&CreatePr>,
+) -> Res<Synced> {
     let Some(pr) = github.pr_for_branch(local.head())? else {
         refuse_blocked_replies(local)?;
         let kept_local = keep_unpushable_local(local, github.as_ref(), None, &local.to_post()?)?;
         let to_post = local.to_post()?;
-        if to_post.is_empty() {
-            return Err(Error::Gh(format!(
-                "Nothing to sync: there are no draft comments{}, and {} has no PR on GitHub",
-                kept_note(kept_local),
-                local.head()
-            )));
-        }
-        if !create_pr {
+        let Some(new_pr) = create_pr else {
+            if to_post.is_empty() {
+                return Err(Error::Gh(format!(
+                    "Nothing to sync: there are no draft comments{}, and {} has no PR on GitHub",
+                    kept_note(kept_local),
+                    local.head()
+                )));
+            }
             return Err(Error::Gh(format!(
                 "Couldn't post: {} has no GitHub PR, and creating one wasn't asked for",
                 local.head()
             )));
+        };
+        let title = new_pr.title.trim();
+        if title.is_empty() {
+            return Err(Error::Gh(
+                "Couldn't create a PR: title can't be empty".to_owned(),
+            ));
         }
         local
             .compare_with_github(None, Purpose::Post)
@@ -158,8 +179,17 @@ pub(crate) fn sync(local: &LocalBackend, github: Rc<dyn GitHub>, create_pr: bool
         let change = Change::CreatePr {
             head: local.head(),
             base: local.base(),
+            title,
+            body: &new_pr.body,
         };
         let pr = remote::write(github.as_ref(), change, Consent::Publish)?.pr()?;
+        if to_post.is_empty() {
+            local.record_link(&pr)?;
+            return Ok(Synced::Created {
+                url: pr.url,
+                kept_local,
+            });
+        }
         return post(local, github, pr, to_post, Moved::default(), kept_local);
     };
     local

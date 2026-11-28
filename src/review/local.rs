@@ -797,6 +797,32 @@ impl LocalBackend {
         self.branch_commit(&self.head)
     }
 
+    /// The default title for a PR created from this branch: the single commit's subject when the
+    /// branch has one commit, or the branch name otherwise.
+    pub fn default_pr_title(&self) -> Res<String> {
+        let error = |e: git2::Error| Error::LocalPr(format!("Couldn't list commits: {e}"));
+        let mut walk = self.repo.revwalk().map_err(error)?;
+        walk.push(self.head_commit()?).map_err(error)?;
+        walk.hide(self.merge_base()?).map_err(error)?;
+        let mut oids = walk.take(2);
+        let Some(first) = oids.next() else {
+            return Ok(self.head.clone());
+        };
+        if oids.next().is_some() {
+            return Ok(self.head.clone());
+        }
+        let commit = self
+            .repo
+            .find_commit(first.map_err(error)?)
+            .map_err(error)?;
+        let subject = commit.summary().map(str::trim).unwrap_or("");
+        if subject.is_empty() {
+            Ok(self.head.clone())
+        } else {
+            Ok(subject.to_owned())
+        }
+    }
+
     /// The commits the PR's diff is of now.
     pub fn version(&self) -> Res<Version> {
         Ok(Version {

@@ -161,16 +161,38 @@ impl OpTrait for PrSync {
             };
             // Creating a PR makes the branch visible to everyone who can see the repository. What
             // would stop it is said before asking.
-            let create_pr = app.state.github.pr_for_branch(local.head())?.is_none()
-                && !local.to_post()?.is_empty();
-            if create_pr {
+            let create_pr = if app.state.github.pr_for_branch(local.head())?.is_none() {
                 local
                     .compare_with_github(None, Purpose::Post)
                     .map_err(|e| Error::Gh(format!("Couldn't create a PR: {e}")))?;
-                app.confirm(term, "No PR on GitHub: create one? [y/n]")?;
-            }
+                let default_title = local.default_pr_title()?;
+                let title = app.prompt(
+                    term,
+                    &PromptParams {
+                        prompt: "No PR on GitHub — draft PR title".into(),
+                        create_default_value: Box::new(move |_| Some(default_title.clone())),
+                        prefill: true,
+                        ..Default::default()
+                    },
+                )?;
+                if title.trim().is_empty() {
+                    return Err(Error::Gh(
+                        "Couldn't create a PR: title can't be empty".to_owned(),
+                    ));
+                }
+                let body = app.prompt(
+                    term,
+                    &PromptParams {
+                        prompt: "Draft PR body".into(),
+                        ..Default::default()
+                    },
+                )?;
+                Some(review::post::CreatePr { title, body })
+            } else {
+                None
+            };
             let github = Rc::clone(&app.state.github);
-            let synced = review::post::sync(local, github, create_pr);
+            let synced = review::post::sync(local, github, create_pr.as_ref());
             // What sync did is shown, as drafts it moved, even when it posted nothing.
             reread_pr(app)?;
             app.update_screens()?;

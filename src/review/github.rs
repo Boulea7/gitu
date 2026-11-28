@@ -181,8 +181,16 @@ pub(crate) trait GitHub {
     /// The commit the branch `branch` is at in that repository, or `None` if it has no such
     /// branch.
     fn branch_commit(&self, branch: &str) -> Res<Option<String>>;
-    /// Create a draft PR of the branch `head`, already pushed, into the branch `base`.
-    fn create_pr(&self, _: WriteToken, head: &str, base: &str) -> Res<GitHubPr>;
+    /// Create a draft PR of the branch `head`, already pushed, into the branch `base`, with
+    /// `title` and `body`.
+    fn create_pr(
+        &self,
+        _: WriteToken,
+        head: &str,
+        base: &str,
+        title: &str,
+        body: &str,
+    ) -> Res<GitHubPr>;
     /// Add `body` to the pending review `review_id` as a reply to the comment `comment_id`,
     /// which is the first comment of the thread it replies in, returning the reply's id.
     fn add_reply(
@@ -665,9 +673,17 @@ impl GitHub for Gh {
         }
     }
 
-    fn create_pr(&self, _: WriteToken, head: &str, base: &str) -> Res<GitHubPr> {
+    fn create_pr(
+        &self,
+        _: WriteToken,
+        head: &str,
+        base: &str,
+        title: &str,
+        body: &str,
+    ) -> Res<GitHubPr> {
         self.run(&[
-            "pr", "create", "--draft", "--fill", "--head", head, "--base", base,
+            "pr", "create", "--draft", "--head", head, "--base", base, "--title", title, "--body",
+            body,
         ])?;
         self.pr_for_branch(head)?
             .ok_or_else(|| Error::Gh(format!("Couldn't find the PR gh created for {head}")))

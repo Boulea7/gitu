@@ -72,7 +72,14 @@ impl GitHub for NoGitHub {
     fn branch_commit(&self, _branch: &str) -> Res<Option<String>> {
         refused()
     }
-    fn create_pr(&self, _: WriteToken, _head: &str, _base: &str) -> Res<GitHubPr> {
+    fn create_pr(
+        &self,
+        _: WriteToken,
+        _head: &str,
+        _base: &str,
+        _title: &str,
+        _body: &str,
+    ) -> Res<GitHubPr> {
         refused()
     }
     fn set_viewed(&self, _: WriteToken, _pr: &GitHubPr, _path: &str, _viewed: bool) -> Res<()> {

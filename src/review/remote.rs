@@ -44,7 +44,12 @@ pub(crate) enum Change<'a> {
         viewed: bool,
     },
     /// Create a draft PR of `head` into `base`, which everyone who can see the repository sees.
-    CreatePr { head: &'a str, base: &'a str },
+    CreatePr {
+        head: &'a str,
+        base: &'a str,
+        title: &'a str,
+        body: &'a str,
+    },
 }
 
 impl Change<'_> {
@@ -178,9 +183,12 @@ pub(crate) fn write(github: &dyn GitHub, change: Change, consent: Consent) -> Re
             github.set_viewed(WriteToken(()), pr, path, viewed)?;
             Made::Nothing
         }
-        Change::CreatePr { head, base } => {
-            Made::Pr(github.create_pr(WriteToken(()), head, base)?)
-        }
+        Change::CreatePr {
+            head,
+            base,
+            title,
+            body,
+        } => Made::Pr(github.create_pr(WriteToken(()), head, base, title, body)?),
     })
 }
 
@@ -196,6 +204,8 @@ mod tests {
         let change = Change::CreatePr {
             head: "h",
             base: "b",
+            title: "t",
+            body: "",
         };
         let error = write(&NoGitHub, change, Consent::Private)
             .err()

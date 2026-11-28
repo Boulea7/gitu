@@ -19,6 +19,15 @@ const PR_URL: &str = "https://github.com/o/r/pull/7";
 const LINES_TXT_HASH: &str = "123372fddad5407e07b7b77b3add7cd9ed231f91e8a71470a3efca35c13d2128";
 const ADDED_TXT_HASH: &str = "005338a261920beed70d358c421c16850b4a5fb5e6ff7e97466a4a1b4126264b";
 
+/// A PR created via [`FakeGitHub::create_pr`].
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct CreatedPr {
+    pub(super) head: String,
+    pub(super) base: String,
+    pub(super) title: String,
+    pub(super) body: String,
+}
+
 /// GitHub as the tests see it: one PR, the branch `feature` into `main`,
 /// recording what gitu asks of it.
 pub(super) struct FakeGitHub {
@@ -41,8 +50,8 @@ pub(super) struct FakeGitHub {
     pub(super) deleted: RefCell<Vec<String>>,
     /// Whether the branch has a PR on GitHub.
     pub(super) has_pr: RefCell<bool>,
-    /// The PRs created, as (head, base).
-    pub(super) created: RefCell<Vec<(String, String)>>,
+    /// The PRs created.
+    pub(super) created: RefCell<Vec<CreatedPr>>,
     /// The default branch of the repository on GitHub.
     pub(super) default_branch: RefCell<String>,
     /// Whether gh fails, as without the network.
@@ -187,10 +196,20 @@ impl GitHub for FakeGitHub {
         self.pr(Some(head)).map(Some)
     }
 
-    fn create_pr(&self, _: WriteToken, head: &str, base: &str) -> Result<GitHubPr, Error> {
-        self.created
-            .borrow_mut()
-            .push((head.to_owned(), base.to_owned()));
+    fn create_pr(
+        &self,
+        _: WriteToken,
+        head: &str,
+        base: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<GitHubPr, Error> {
+        self.created.borrow_mut().push(CreatedPr {
+            head: head.to_owned(),
+            base: base.to_owned(),
+            title: title.to_owned(),
+            body: body.to_owned(),
+        });
         *self.has_pr.borrow_mut() = true;
         self.pr(None)
     }
@@ -2945,7 +2964,10 @@ fn o_on_the_summary_after_sync_created_the_pr_opens_it() {
             .to_owned(),
     );
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>Osy"));
+    ctx.update(
+        &mut app,
+        keys("OO/new<enter>ihello<ctrl+s>Os<enter><enter>"),
+    );
     assert_eq!(github.created.borrow().len(), 1, "{}", ctx.redact_buffer());
 
     ctx.update(&mut app, keys("ggo"));

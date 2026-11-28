@@ -488,7 +488,15 @@ pub(crate) mod cli {
                         pr.head()
                     )));
                 }
-                let synced = super::post::sync(&pr, github, *create_pr)?;
+                let new_pr = if *create_pr && github.pr_for_branch(pr.head())?.is_none() {
+                    Some(super::post::CreatePr {
+                        title: pr.default_pr_title()?,
+                        body: String::new(),
+                    })
+                } else {
+                    None
+                };
+                let synced = super::post::sync(&pr, github, new_pr.as_ref())?;
                 writeln!(out, "{}", synced.summary())
                     .map_err(|e| Error::LocalPr(format!("Couldn't print what was synced: {e}")))
             }
