@@ -17,7 +17,7 @@ use super::Item;
 use regex::{Regex, RegexBuilder};
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::iter::{self, successors};
 use std::ops::RangeInclusive;
 use std::rc::Rc;
@@ -260,6 +260,17 @@ pub(crate) struct Screen {
     /// Whether to show changes as difftastic sees them, pushed down from the app as the
     /// context is.
     pub(crate) difftastic: bool,
+    /// Whether all files were unfolded at once while `difftastic` is on, so difftastic
+    /// streams across the whole diff instead of running lazily on unfold.
+    difftastic_all: bool,
+    /// Whether this screen defers difftastic until a file is unfolded (true when files start
+    /// folded, as on the status screen or with `start_folded = true`).
+    pub(crate) lazy_difftastic: bool,
+    /// Lazy per-file difftastic hunk items, cached by file `ItemId` until the next refresh.
+    /// `None` means difftastic does not apply to that file (added/deleted/binary/fallback).
+    difftastic_files: HashMap<ItemId, Option<Vec<Item>>>,
+    /// The repository, for lazy per-file difftastic rendering on unfold.
+    pub(crate) repo: Option<Rc<git2::Repository>>,
     streaming: bool,
     /// The command this screen is showing the output of, where it is one gitu
     /// can put again. Shared with the closure that rebuilds the screen, so that
@@ -337,6 +348,10 @@ impl Screen {
             features: params.features,
             context: params.context,
             difftastic: params.difftastic,
+            difftastic_all: params.difftastic_all,
+            lazy_difftastic: false,
+            difftastic_files: HashMap::new(),
+            repo: None,
             streaming: params.streaming,
             git_command: None,
             refresh_items,
@@ -387,6 +402,7 @@ impl Screen {
             features: Rc::clone(&self.features),
             context: self.context.clone(),
             difftastic: self.difftastic,
+            difftastic_all: self.difftastic_all,
             streaming: self.streaming,
             config: Arc::clone(&self.config),
         }
@@ -745,6 +761,14 @@ impl Screen {
             self.cursor = heading;
         }
 
+        if self.renderer_headers && self.difftastic && self.lazy_difftastic && !self.difftastic_all
+        {
+            self.difftastic_all = true;
+            self.lazy_difftastic = false;
+            let _ = self.refresh();
+            return;
+        }
+
         self.invalidate();
         self.update_cursor();
     }
@@ -755,17 +779,25 @@ impl Screen {
 
         if selected.data.is_section() {
             let id = selected.id;
-            if self.collapsed.remove(&id) {
+            let unfolded = if self.collapsed.remove(&id) {
                 self.unfolded.insert(id);
+                true
             } else {
                 self.collapsed.insert(id);
                 self.unfolded.remove(&id);
+                false
+            };
+
+            if unfolded {
+                self.ensure_difftastic_for(id);
             }
 
             // Only the toggled section's own height changes, by gaining or
             // losing its `…`. Everything else lays out from its own content at
             // an unchanged width, so those memoized heights still hold.
-            self.item_heights.get_mut()[self.cursor] = None;
+            if self.cursor < self.item_heights.get_mut().len() {
+                self.item_heights.get_mut()[self.cursor] = None;
+            }
 
             // Collapsing the section the viewport sits in takes it along.
             self.fit_anchor();
@@ -782,6 +814,10 @@ impl Screen {
         // The rebuilt items are a different diff; the lines that were selected
         // are no longer the same lines.
         self.anchor = None;
+        self.difftastic_files.clear();
+        if !self.difftastic {
+            self.difftastic_all = false;
+        }
         // A rebuild before the last one drew the item is still returning to it.
         let was_on = self
             .returning_to
@@ -793,6 +829,7 @@ impl Screen {
         self.rendered_width = self.size.0;
         let Items { now, later } = (self.refresh_items)(self.params())?;
         self.take_items(now);
+        self.ensure_difftastic_for_unfolded();
         self.later = later;
 
         self.invalidate();
@@ -914,6 +951,7 @@ impl Screen {
         }
         let items = items?;
         self.take_items(items);
+        self.ensure_difftastic_for_unfolded();
 
         self.invalidate();
         self.update_cursor();
@@ -1062,7 +1100,10 @@ impl Screen {
     }
 
     /// Make `items`, as built, the screen's, with its decoration added.
-    fn take_items(&mut self, items: Vec<Item>) {
+    fn take_items(&mut self, mut items: Vec<Item>) {
+        if !self.difftastic_files.is_empty() {
+            splice_difftastic_files(&mut items, &self.difftastic_files);
+        }
         let items = match &self.decorate {
             Some(decorate) => {
                 self.undecorated = items.clone();
@@ -1071,6 +1112,104 @@ impl Screen {
             None => items,
         };
         self.install_items(items);
+    }
+
+    /// Render difftastic's view for every currently unfolded file that has not yet been
+    /// rendered with difftastic (when lazy difftastic is active).
+    fn ensure_difftastic_for_unfolded(&mut self) {
+        if !self.difftastic || !self.lazy_difftastic || self.difftastic_all {
+            return;
+        }
+        let unfolded_ids: Vec<ItemId> = self
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(item.data, ItemData::Delta { .. })
+                    && !self.is_collapsed(item)
+                    && !self.difftastic_files.contains_key(&item.id)
+            })
+            .map(|item| item.id)
+            .collect();
+        for id in unfolded_ids {
+            self.ensure_difftastic_for(id);
+        }
+    }
+
+    /// If lazy difftastic is active and `id` is a file not yet rendered with difftastic,
+    /// run difftastic + the diff renderer on just that file and splice its hunk items in.
+    fn ensure_difftastic_for(&mut self, id: ItemId) -> bool {
+        if !self.difftastic
+            || !self.lazy_difftastic
+            || self.difftastic_all
+            || self.difftastic_files.contains_key(&id)
+        {
+            return false;
+        }
+        let Some(repo) = self.repo.clone() else {
+            return false;
+        };
+        let source_items = if self.decorate.is_some() {
+            &self.undecorated
+        } else {
+            &self.items
+        };
+        let Some((diff, file_i, depth)) = source_items.iter().find_map(|item| {
+            if item.id == id
+                && let ItemData::Delta { diff, file_i, .. } = &item.data
+            {
+                Some((Rc::clone(diff), *file_i, item.depth))
+            } else {
+                None
+            }
+        }) else {
+            return false;
+        };
+
+        let params = self.params();
+        let layout = crate::difftastic::Layout::of(&params, &self.config, &repo);
+        let Some((single_text, stands_for)) = crate::difftastic::display_file(
+            &repo,
+            &diff.text,
+            &diff.file_diffs[file_i],
+            file_i,
+            &self.config.general.difftastic.command,
+            layout,
+        ) else {
+            self.difftastic_files.insert(id, None);
+            return false;
+        };
+
+        let rendered = match crate::diff_renderer::run(
+            &self.config.general.diff_renderer.command,
+            Some(&single_text),
+            &params,
+            None,
+        ) {
+            Ok(Some(rendered)) => rendered,
+            _ => {
+                self.difftastic_files.insert(id, None);
+                return false;
+            }
+        };
+
+        let hunk_items = crate::items::rendered_file_hunk_items(
+            &diff,
+            file_i,
+            stands_for,
+            &rendered,
+            depth,
+            self.config.general.visit_context_lines,
+        );
+        self.difftastic_files.insert(id, Some(hunk_items));
+
+        if self.decorate.is_some() {
+            splice_difftastic_files(&mut self.undecorated, &self.difftastic_files);
+            self.redecorate();
+        } else {
+            splice_difftastic_files(&mut self.items, &self.difftastic_files);
+            self.invalidate();
+        }
+        true
     }
 
     /// Make `items` the screen's, each folded as the user left it or, one the
@@ -1789,11 +1928,15 @@ impl Screen {
 
     /// Whether a match was found, in which case the cursor is on it.
     fn move_to_match(&mut self, matcher: &Regex, direction: SearchDirection) -> bool {
-        let Some(item_i) = self.find_match(matcher, direction) else {
+        let Some(mut item_i) = self.find_match(matcher, direction) else {
             return false;
         };
 
-        self.reveal(item_i);
+        if self.reveal(item_i) {
+            item_i = self
+                .find_match(matcher, direction)
+                .unwrap_or(item_i.min(self.items.len().saturating_sub(1)));
+        }
         self.cursor = self.selected_by_match(item_i);
         self.scroll_to_cursor();
         true
@@ -1821,15 +1964,24 @@ impl Screen {
         item_i
     }
 
-    fn reveal(&mut self, item_i: usize) {
+    fn reveal(&mut self, item_i: usize) -> bool {
+        let mut unfolded = Vec::new();
         while let Some(section) = self.hidden_by(item_i, 0) {
-            self.collapsed.remove(&self.items[section].id);
+            let id = self.items[section].id;
+            self.collapsed.remove(&id);
+            unfolded.push(id);
 
             // Only the opened section's own height changes, by losing its `…`.
             self.item_heights.get_mut()[section] = None;
         }
 
+        let mut spliced = false;
+        for id in unfolded {
+            spliced |= self.ensure_difftastic_for(id);
+        }
+
         self.clamp_scroll();
+        spliced
     }
 
     /// The nearest match from the cursor, wrapping around the ends.
@@ -1965,6 +2117,37 @@ impl Screen {
 /// A view is legitimately empty — nothing staged, the last hunk staged away, a
 /// branch with no commits — and a screen still has to answer what is selected.
 /// So it gets a row, which nothing can act on.
+/// Replace the hunk subtrees of any files in `items` that have cached difftastic hunk items.
+fn splice_difftastic_files(items: &mut Vec<Item>, files: &HashMap<ItemId, Option<Vec<Item>>>) {
+    let mut i = 0;
+    while i < items.len() {
+        let replace = if matches!(items[i].data, ItemData::Delta { .. }) {
+            files.get(&items[i].id).and_then(|opt| opt.as_ref())
+        } else {
+            None
+        };
+        let Some(hunk_items) = replace else {
+            i += 1;
+            continue;
+        };
+        let delta_depth = items[i].depth;
+        // Skip any renderer header decoration rows nested immediately below the file header.
+        let mut hunks_start = i + 1;
+        while hunks_start < items.len()
+            && items[hunks_start].depth > delta_depth
+            && items[hunks_start].decorates_previous
+        {
+            hunks_start += 1;
+        }
+        let mut end = hunks_start;
+        while end < items.len() && items[end].depth > delta_depth {
+            end += 1;
+        }
+        items.splice(hunks_start..end, hunk_items.iter().cloned());
+        i = hunks_start + hunk_items.len();
+    }
+}
+
 fn fill_empty(mut items: Vec<Item>) -> Vec<Item> {
     if items.is_empty() {
         items.push(Item {
@@ -2175,6 +2358,7 @@ mod tests {
                 features: Rc::from([]),
                 context: None,
                 difftastic: false,
+                difftastic_all: false,
                 streaming: false,
                 config: Default::default(),
             },
@@ -2204,6 +2388,7 @@ mod tests {
                 features: Rc::from([]),
                 context: None,
                 difftastic: false,
+                difftastic_all: false,
                 streaming: false,
                 config: Default::default(),
             },
@@ -2389,6 +2574,7 @@ mod tests {
                 features: Rc::from([]),
                 context: None,
                 difftastic: false,
+                difftastic_all: false,
                 streaming: false,
                 config: Default::default(),
             },

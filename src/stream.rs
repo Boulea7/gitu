@@ -2,6 +2,7 @@
 //! pipeline would: what the renderer has drawn can be shown while the rest of
 //! it is still being written and drawn.
 
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io::{self, Read, Write};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
@@ -45,6 +46,9 @@ pub(crate) struct Snapshot {
     pub refused: Option<String>,
     /// What to tell the user when the renderer exited unsuccessfully.
     pub renderer_failed: Option<String>,
+    /// For a stream transformed by difftastic, lines drawn as unchanged that stand for
+    /// a removed and an added line: `(file_i, new_line) -> old_line`.
+    pub stands_for: HashMap<(usize, u32), u32>,
 }
 
 struct Shared {
@@ -64,6 +68,7 @@ struct State {
     rendered_rows: usize,
     rendered_done: bool,
     renderer_failed: Option<String>,
+    stands_for: HashMap<(usize, u32), u32>,
     /// How many bytes of the input have been written to the renderer.
     fed: usize,
     abandoned: bool,
@@ -126,7 +131,19 @@ impl Stream {
     /// Start `input` writing into `renderer`, reading at most `limit` bytes of
     /// it. Without a renderer, or with one that cannot be started (which is
     /// said, as a renderer failing is), the input is only read.
+    #[cfg(test)]
     pub(crate) fn start(input: Input, renderer: Option<Command>, limit: u64) -> io::Result<Self> {
+        Self::start_with_difftastic(input, renderer, limit, None)
+    }
+
+    /// [`Self::start`], transforming each file's hunks with difftastic as it streams
+    /// into `renderer` when `difftastic` is `Some`.
+    pub(crate) fn start_with_difftastic(
+        input: Input,
+        renderer: Option<Command>,
+        limit: u64,
+        difftastic: Option<crate::difftastic::Options>,
+    ) -> io::Result<Self> {
         let shared = Arc::new(Shared {
             state: Mutex::new(State::default()),
             changed: Condvar::new(),
@@ -193,7 +210,7 @@ impl Stream {
                     let _ = command.kill();
                 }
             });
-            read(&reader, source, sink, stderr, limit);
+            read(&reader, source, sink, stderr, limit, difftastic);
         });
 
         Ok(Self { shared })
@@ -262,6 +279,7 @@ impl Stream {
             done,
             refused: state.refused.clone(),
             renderer_failed: state.renderer_failed.clone(),
+            stands_for: state.stands_for.clone(),
         }
     }
 }
@@ -339,9 +357,10 @@ impl Drop for Stream {
 fn read(
     shared: &Arc<Shared>,
     mut source: Box<dyn Read + Send>,
-    sink: Option<ChildStdin>,
+    mut sink: Option<ChildStdin>,
     stderr: Option<ChildStderr>,
     limit: u64,
+    difftastic: Option<crate::difftastic::Options>,
 ) {
     // Read stderr on its own thread: a command filling that pipe while gitu is
     // reading stdout would otherwise deadlock.
@@ -353,7 +372,12 @@ fn read(
         })
     });
 
-    let feeder = sink.map(|stdin| {
+    if let Some(options) = difftastic {
+        read_with_difftastic(shared, source, sink, complaint, limit, options);
+        return;
+    }
+
+    let feeder = sink.take().map(|stdin| {
         let (sender, chunks) = mpsc::channel();
         let shared = Arc::clone(shared);
         thread::spawn(move || feed(&shared, stdin, chunks));
@@ -420,6 +444,122 @@ fn read(
         state.refused = refused;
         state.input_done = true;
     });
+}
+
+/// Read `source` into memory, then transform each file's hunks with difftastic in parallel
+/// and stream them into `sink` in file order so the renderer can draw the first files while
+/// later files are still running difftastic.
+fn read_with_difftastic(
+    shared: &Arc<Shared>,
+    mut source: Box<dyn Read + Send>,
+    sink: Option<ChildStdin>,
+    complaint: Option<thread::JoinHandle<String>>,
+    limit: u64,
+    options: crate::difftastic::Options,
+) {
+    let mut raw = Vec::new();
+    let mut buffer = vec![0; 64 * 1024];
+    let mut total = 0u64;
+    let mut stopped = false;
+    loop {
+        let read = match source.read(&mut buffer) {
+            Ok(0) | Err(_) => break,
+            Ok(read) => read,
+        };
+        let keep = read.min(
+            limit
+                .saturating_add(1)
+                .saturating_sub(total)
+                .try_into()
+                .unwrap_or(usize::MAX),
+        );
+        total += keep as u64;
+        raw.extend_from_slice(&buffer[..keep]);
+        if total > limit || shared.lock().abandoned {
+            stopped = total > limit;
+            break;
+        }
+    }
+
+    let mut refused = None;
+    let mut command = None;
+    shared.update(|state| command = state.command.take());
+    if let Some(mut child) = command {
+        if stopped {
+            let _ = child.kill();
+        }
+        let succeeded = child.wait().is_ok_and(|status| status.success());
+        let said = complaint.and_then(|thread| thread.join().ok());
+        if !succeeded && total == 0 {
+            refused = said.map(|said| said.lines().next().unwrap_or_default().to_owned());
+        }
+    }
+
+    let Some(mut stdin) = sink else {
+        shared.update(|state| {
+            state.input_rows = raw.iter().filter(|&&b| b == b'\n').count();
+            state.input = raw;
+            state.truncated = stopped;
+            state.refused = refused;
+            state.input_done = true;
+        });
+        return;
+    };
+
+    let raw_text = String::from_utf8_lossy(&raw);
+    let raw_whole = if stopped {
+        crate::capped_input::whole(&raw_text)
+    } else {
+        &raw_text
+    };
+    let plain = crate::diff_renderer::strip_ansi(raw_whole);
+    let file_diffs = crate::gitu_diff::Parser::new(&plain)
+        .parse_patches()
+        .unwrap_or_default();
+
+    if file_diffs.is_empty() || crate::items::patches_of(&plain, &file_diffs).len() > 1 {
+        let len = raw.len();
+        shared.update(|state| {
+            state.input_rows = raw.iter().filter(|&&b| b == b'\n').count();
+            state.input = raw;
+            state.truncated = stopped;
+            state.refused = refused;
+            state.fed = len;
+            state.input_done = true;
+        });
+        let _ = stdin.write_all(&shared.lock().input.clone());
+        return;
+    }
+
+    shared.update(|state| {
+        state.input_rows = plain.bytes().filter(|&b| b == b'\n').count();
+        state.input = plain.as_bytes().to_vec();
+        state.truncated = stopped;
+        state.refused = refused;
+        state.input_done = true;
+    });
+
+    crate::difftastic::stream_display(
+        &options,
+        &plain,
+        &file_diffs,
+        || shared.lock().abandoned,
+        |chunk, fed, stands_for| {
+            {
+                let mut state = shared.lock();
+                if state.abandoned {
+                    return false;
+                }
+                state.stands_for.extend(stands_for);
+                state.fed = fed;
+            }
+            if stdin.write_all(chunk).is_err() || stdin.flush().is_err() {
+                return false;
+            }
+            !shared.lock().abandoned
+        },
+    );
+    drop(stdin);
 }
 
 /// Write `chunks` to the renderer as they arrive, until it stops taking them.

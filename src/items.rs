@@ -42,6 +42,9 @@ pub(crate) struct RenderParams {
     /// Whether to show changes as difftastic sees them ([`crate::difftastic`]) rather than as
     /// git does.
     pub difftastic: bool,
+    /// When `difftastic` is on and files start folded, whether all files have been unfolded
+    /// (so difftastic should stream across the whole diff instead of running lazily on unfold).
+    pub difftastic_all: bool,
     /// Whether rows may be shown before they are all drawn, the rest following
     /// when they are. Off in tests, which want a screen all there at once.
     pub streaming: bool,
@@ -443,6 +446,167 @@ fn reached_files(mut items: Vec<Item>) -> Vec<Item> {
         |item| matches!(&item.data, ItemData::Delta { file_i, .. } if !reached.contains(file_i)),
     ) {
         items.truncate(unreached);
+    }
+    items
+}
+
+/// Build the hunk and content-line items for a single file `file_i` of `diff` from
+/// renderer output drawn for just that file, using `stands_for` from difftastic.
+pub(crate) fn rendered_file_hunk_items(
+    diff: &Rc<Diff>,
+    file_i: usize,
+    stands_for: HashMap<(usize, u32), u32>,
+    rendered: &str,
+    depth: usize,
+    visit_context_lines: bool,
+) -> Vec<Item> {
+    use crate::diff_renderer::LineKind;
+
+    let parsed = crate::diff_renderer::parse_ansi_lines(rendered);
+    let index = crate::diff_renderer::DiffIndex::of_file(diff, file_i, stands_for);
+    let mut headers_by_hunk: HashMap<(usize, usize), Vec<RenderedRow>> = HashMap::new();
+    let mut content_by_hunk: HashMap<(usize, usize), Vec<Item>> = HashMap::new();
+    let mut hunk_lines = HashMap::new();
+    let mut last_content: Option<(usize, usize, usize)> = None;
+    let mut last_hunk: Option<(usize, usize)> = None;
+    let mut decoration: Vec<RenderedRow> = Vec::new();
+
+    for line in &parsed.lines {
+        let Some(first) = line.records.first() else {
+            last_content = None;
+            if last_hunk.is_some() && !line.text.trim().is_empty() {
+                decoration.push(rendered_spans(line));
+            }
+            continue;
+        };
+        if !matches!(
+            first.kind,
+            LineKind::Context | LineKind::Added | LineKind::Deleted
+        ) {
+            last_hunk = None;
+            decoration.clear();
+        }
+        match first.kind {
+            LineKind::Commit | LineKind::FileHeader => last_content = None,
+            LineKind::HunkHeader => {
+                last_content = None;
+                if line.text.trim().is_empty() {
+                    continue;
+                }
+                last_hunk = index.hunk(first);
+                if let Some(key) = last_hunk {
+                    headers_by_hunk
+                        .entry(key)
+                        .or_default()
+                        .push(rendered_spans(line));
+                }
+            }
+            LineKind::Context | LineKind::Added | LineKind::Deleted => {
+                let Some((f, hunk_i, line_i)) = index.line(first) else {
+                    continue;
+                };
+                if f != file_i {
+                    continue;
+                }
+                let line_indices = line
+                    .records
+                    .iter()
+                    .flat_map(|meta| index.lines(meta))
+                    .filter(|(fi, h, _)| (*fi, *h) == (file_i, hunk_i))
+                    .map(|(_, _, li)| li)
+                    .collect();
+                let (hunk_hash, line_ranges) =
+                    hunk_lines.entry((file_i, hunk_i)).or_insert_with(|| {
+                        let lines = line_range_iterator(diff.hunk_content(file_i, hunk_i))
+                            .map(|(range, _)| range)
+                            .collect::<Vec<_>>();
+                        (
+                            hash([diff.file_diff_header(file_i), diff.hunk(file_i, hunk_i)]),
+                            lines,
+                        )
+                    });
+                let hunk_hash = *hunk_hash;
+                let line_range = line_ranges.get(line_i).cloned().unwrap_or_default();
+                let rows = content_by_hunk.entry((file_i, hunk_i)).or_default();
+
+                if last_hunk.replace((file_i, hunk_i)) == Some((file_i, hunk_i)) {
+                    rows.extend(decoration.drain(..).map(|row| Item {
+                        id: hunk_hash,
+                        depth: depth + 2,
+                        unselectable: true,
+                        rendered: Some(Rc::new(row)),
+                        ..Default::default()
+                    }));
+                } else {
+                    decoration.clear();
+                }
+
+                let continues_previous = last_content
+                    .replace((file_i, hunk_i, line_i))
+                    .is_some_and(|previous| previous == (file_i, hunk_i, line_i));
+                if continues_previous {
+                    rows.push(Item {
+                        id: hunk_hash,
+                        depth: depth + 3,
+                        unselectable: true,
+                        rendered: Some(Rc::new(rendered_spans(line))),
+                        ..Default::default()
+                    });
+                    continue;
+                }
+
+                rows.push(Item {
+                    id: hunk_hash,
+                    depth: depth + 2,
+                    unselectable: !visit_context_lines && !index.is_change(first),
+                    data: ItemData::HunkLine {
+                        diff: Rc::clone(diff),
+                        file_i,
+                        hunk_i,
+                        line_i,
+                        line_range,
+                        line_indices,
+                        record_columns: line.record_columns.clone(),
+                    },
+                    rendered: Some(Rc::new(rendered_spans(line))),
+                    ..Default::default()
+                });
+            }
+        }
+    }
+
+    let mut items = Vec::new();
+    let file_diff = &diff.file_diffs[file_i];
+    for hunk_i in 0..file_diff.hunks.len() {
+        let hunk_hash = hash([diff.file_diff_header(file_i), diff.hunk(file_i, hunk_i)]);
+        let hunk = ItemData::Hunk {
+            diff: Rc::clone(diff),
+            file_i,
+            hunk_i,
+        };
+        let mut header_rows = headers_by_hunk
+            .remove(&(file_i, hunk_i))
+            .unwrap_or_default()
+            .into_iter();
+        items.push(Item {
+            id: hunk_hash,
+            depth: depth + 1,
+            data: hunk,
+            rendered: header_rows.next().map(Rc::new),
+            ..Default::default()
+        });
+        for extra in header_rows {
+            items.push(Item {
+                id: hunk_hash,
+                depth: depth + 2,
+                unselectable: true,
+                rendered: Some(Rc::new(extra)),
+                ..Default::default()
+            });
+        }
+        if let Some(rows) = content_by_hunk.remove(&(file_i, hunk_i)) {
+            items.extend(rows);
+        }
     }
     items
 }

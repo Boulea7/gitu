@@ -140,6 +140,7 @@ impl App {
                 .get(repo.workdir().unwrap_or(repo.path()))
                 .iter()
                 .any(|feature| feature == crate::ops::editor::DIFFTASTIC),
+            difftastic_all: false,
             streaming: enable_async_cmds,
             config: Arc::clone(&config),
         };
@@ -829,6 +830,7 @@ impl App {
             features: self.overlay(),
             context: self.state.context.clone(),
             difftastic: self.state.difftastic(),
+            difftastic_all: false,
             streaming: self.state.enable_async_cmds,
             config: Arc::clone(&self.state.config),
         }

@@ -85,6 +85,7 @@ fn of_source(
     decorate: Option<Decorate>,
 ) -> Res<Screen> {
     let git_command = source.git_command();
+    let screen_repo = Rc::clone(&repo);
 
     let mut screen = Screen::streamed(
         Arc::clone(&config),
@@ -103,6 +104,12 @@ fn of_source(
         screen.set_decorate(decorate);
     }
     screen.git_command = git_command;
+    screen.repo = Some(screen_repo);
+    screen.lazy_difftastic = config.general.start_folded
+        || screen
+            .git_command
+            .as_ref()
+            .is_some_and(|git| git.borrow().stat() == Stat::Folded);
     // With its files folded there is no hunk to start on; the first file is
     // where the one wanted is chosen from.
     if !matches!(screen.get_selected_item().data, ItemData::Hunk { .. }) {
@@ -349,7 +356,7 @@ impl Source {
         repo: &Repository,
         params: &RenderParams,
     ) -> Res<(Stream, Shape)> {
-        let (input, shape) = match self {
+        let (input, shape, difftastic) = match self {
             Source::Live { git } => {
                 let git = git.borrow();
                 let stat = git.stat();
@@ -365,21 +372,26 @@ impl Source {
                 };
                 let workdir = repo.workdir().ok_or(Error::NoRepoWorkdir)?;
                 command.current_dir(workdir.join(git.prefix()));
-                let (input, difftastic) = if params.difftastic && stat == Stat::No {
-                    let layout = crate::difftastic::Layout::of(params, config, repo);
-                    as_difftastic_sees_it(config, repo, &mut command, layout)?
+                let difftastic = if params.difftastic
+                    && stat == Stat::No
+                    && (!config.general.start_folded || params.difftastic_all)
+                {
+                    Some(crate::difftastic::Options {
+                        repo_path: repo.path().to_owned(),
+                        command: config.general.difftastic.command.clone(),
+                        layout: crate::difftastic::Layout::of(params, config, repo),
+                    })
                 } else {
-                    (Input::Command(command), None)
+                    None
                 };
                 let shape = Shape::Diff {
                     diff_type: git.diff_type(),
                     named_commit: true,
                     stat,
                     truncated: false,
-                    difftastic,
                     whole_file: false,
                 };
-                (input, shape)
+                (Input::Command(command), shape, difftastic)
             }
             Source::Patch { text, truncated } => {
                 let shape = Shape::Diff {
@@ -387,10 +399,9 @@ impl Source {
                     named_commit: false,
                     stat: Stat::No,
                     truncated: *truncated,
-                    difftastic: None,
                     whole_file: false,
                 };
-                (Input::Text(text.clone()), shape)
+                (Input::Text(text.clone()), shape, None)
             }
             Source::File { path, commit } => {
                 let shape = Shape::Diff {
@@ -398,16 +409,16 @@ impl Source {
                     named_commit: false,
                     stat: Stat::No,
                     truncated: false,
-                    difftastic: None,
                     whole_file: true,
                 };
-                (Input::Text(whole_file(repo, commit()?, path)?), shape)
+                (Input::Text(whole_file(repo, commit()?, path)?), shape, None)
             }
             Source::Unstructured { text, truncated } => (
                 Input::Text(text.clone()),
                 Shape::Rows {
                     truncated: *truncated,
                 },
+                None,
             ),
         };
 
@@ -420,51 +431,15 @@ impl Source {
                 )
             })
             .flatten();
-        let stream = Stream::start(input, renderer, config.general.max_input_bytes)
-            .map_err(Error::GitDiff)?;
+        let stream = Stream::start_with_difftastic(
+            input,
+            renderer,
+            config.general.max_input_bytes,
+            difftastic,
+        )
+        .map_err(Error::GitDiff)?;
         Ok((stream, shape))
     }
-}
-
-/// The output of `command`, a git command that prints a patch, for the renderer to draw as
-/// difftastic sees the change ([`crate::difftastic`]), with git's patch, which gitu parses and
-/// stages from, and what the renderer draws in its place. gitu waits for the whole of the output,
-/// rather than showing it as it arrives. Output with more than one patch in it, such as a log of
-/// patches, is drawn as git printed it.
-fn as_difftastic_sees_it(
-    config: &Config,
-    repo: &Repository,
-    command: &mut std::process::Command,
-    layout: crate::difftastic::Layout,
-) -> Res<(Input, Option<Rc<Difftastic>>)> {
-    let output = command.output().map_err(Error::GitDiff)?;
-    let colored_by_git = String::from_utf8_lossy(&output.stdout).into_owned();
-    // gitu asks git for color; the colors are dropped along with git's hunks.
-    let text = crate::diff_renderer::strip_ansi(&colored_by_git);
-    let file_diffs = gitu_diff::Parser::new(&text)
-        .parse_patches()
-        .unwrap_or_default();
-    if file_diffs.is_empty() || items::patches_of(&text, &file_diffs).len() > 1 {
-        return Ok((Input::Text(colored_by_git), None));
-    }
-    let display = crate::difftastic::display(
-        repo,
-        &text,
-        &file_diffs,
-        &config.general.difftastic.command,
-        layout,
-    );
-    Ok((
-        Input::Text(display.text.clone()),
-        Some(Rc::new(Difftastic { git: text, display })),
-    ))
-}
-
-/// A patch drawn as difftastic sees it: the patch git printed, which gitu parses and stages from,
-/// and what the renderer draws in its place.
-struct Difftastic {
-    git: String,
-    display: Display,
 }
 
 /// What the output is taken to be, and what is said about it besides.
@@ -480,8 +455,6 @@ enum Shape {
         stat: Stat,
         /// Whether the input it came from was already cut short.
         truncated: bool,
-        /// For a patch drawn as difftastic sees it, git's patch and what is drawn in its place.
-        difftastic: Option<Rc<Difftastic>>,
         /// Whether it is a file whole (see [`Source::File`]), which is never folded or headed by
         /// a stat row, as it is the one file, and has no changes.
         whole_file: bool,
@@ -516,7 +489,6 @@ fn built(
             named_commit,
             stat,
             truncated,
-            difftastic,
             whole_file,
         } => {
             let mut items = Vec::new();
@@ -534,10 +506,7 @@ fn built(
             };
             // The output arrives coloured; the parser reads none of it through
             // the escapes.
-            let text = match difftastic {
-                Some(difftastic) => difftastic.git.clone(),
-                None => crate::diff_renderer::strip_ansi(input),
-            };
+            let text = crate::diff_renderer::strip_ansi(input);
             let file_diffs = gitu_diff::Parser::new(&text)
                 .parse_patches()
                 .unwrap_or_default();
@@ -577,9 +546,10 @@ fn built(
                     file_diffs,
                     diff_type: diff_type.clone(),
                     commit: named_commit.then(|| commit_named_by(&text)).flatten(),
-                    display: difftastic
-                        .as_ref()
-                        .map(|difftastic| difftastic.display.clone()),
+                    display: (!snapshot.stands_for.is_empty()).then(|| Display {
+                        text: String::new(),
+                        stands_for: snapshot.stands_for,
+                    }),
                     text,
                 });
                 let folded_to_stat_rows = fold && headed_by_stat;
@@ -746,6 +716,7 @@ mod tests {
                 features: Rc::from([]),
                 context: None,
                 difftastic: false,
+                difftastic_all: false,
                 streaming: false,
                 config: Default::default(),
             },
@@ -1139,6 +1110,7 @@ mod tests {
                 features: Rc::from([]),
                 context: None,
                 difftastic: false,
+                difftastic_all: false,
                 streaming: false,
                 config: Default::default(),
             },

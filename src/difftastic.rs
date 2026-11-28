@@ -26,17 +26,16 @@
 //! styles to draw each color in.
 
 use crate::config::Config;
-use crate::git::diff::{Diff, Display};
 use crate::gitu_diff::FileDiff;
 use crate::items::RenderParams;
 use git2::{ObjectType, Oid, Repository};
 use std::collections::HashMap;
 use std::fs;
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, mpsc};
 use std::thread;
 
 /// How a changed line, or part of one, is to be drawn. Each is marked in [`Shown::text`] by a
@@ -131,63 +130,165 @@ pub(crate) struct Shown {
     pub stands_for: HashMap<usize, usize>,
 }
 
-/// `diff`, git's diff, with what the renderer draws ([`Diff::display`]) its files as difftastic
-/// sees them: those whose two versions gitu can read, from `repo`, or for a version not in it, from
-/// the work tree. `command` runs difftastic. A file that difftastic fails on, or whose output gitu
-/// does not understand, is drawn as git has it, as is an added or deleted file.
-pub(crate) fn with_display(
-    repo: &Repository,
-    diff: Diff,
-    command: &[String],
-    layout: Layout,
-) -> Diff {
-    let display = display(repo, &diff.text, &diff.file_diffs, command, layout);
-    Diff {
-        display: Some(display),
-        ..diff
-    }
+/// Lines drawn as unchanged that stand for a removed and an added line:
+/// `(file_i, new_line) -> old_line`.
+pub(crate) type StandsFor = HashMap<(usize, u32), u32>;
+
+/// Configuration for running difftastic on a background thread.
+#[derive(Clone)]
+pub(crate) struct Options {
+    pub repo_path: PathBuf,
+    pub command: Vec<String>,
+    pub layout: Layout,
 }
 
-/// What the renderer draws for `text`, a diff whose files are `file_diffs`: see [`with_display`].
-pub(crate) fn display(
+/// What the renderer draws for one file of `text`, `file_diff` at index `file_i`:
+/// the file's header followed by difftastic's view of its hunks, and the `stands_for`
+/// map for that file. Returns `None` if difftastic does not apply or fails (in which case
+/// git's hunks are already what should be drawn).
+pub(crate) fn display_file(
     repo: &Repository,
     text: &str,
-    file_diffs: &[FileDiff],
+    file_diff: &FileDiff,
+    file_i: usize,
     command: &[String],
     layout: Layout,
-) -> Display {
+) -> Option<(String, StandsFor)> {
+    let job = Job::of(repo, text, file_diff)?;
+    let (first, last) = (file_diff.hunks.first()?, file_diff.hunks.last()?);
+    let json = output(command, &job)?;
+    let git_hunks = &text[first.range.start..last.range.end];
+    let shown = view(&job.old, &job.new, &json, git_hunks, layout)?;
+    let header = &text[file_diff.header.range.clone()];
+    let mut single = String::with_capacity(header.len() + shown.text.len());
+    single.push_str(header);
+    single.push_str(&shown.text);
+    let stands_for = shown
+        .stands_for
+        .into_iter()
+        .map(|(new, old)| ((file_i, new as u32), old as u32))
+        .collect();
+    Some((single, stands_for))
+}
+
+/// Runs difftastic in parallel on the modified files of `plain` (already ANSI-stripped)
+/// and feeds each file's renderer input to `emit` in file order as soon as it is ready.
+/// `emit` receives `(chunk, fed_bytes_in_plain, new_stands_for)` and returns `false` if
+/// the stream was abandoned or the renderer stopped reading.
+pub(crate) fn stream_display(
+    options: &Options,
+    plain: &str,
+    file_diffs: &[FileDiff],
+    is_abandoned: impl Fn() -> bool + Sync,
+    mut emit: impl FnMut(&[u8], usize, HashMap<(usize, u32), u32>) -> bool,
+) {
+    let Ok(repo) = Repository::open(&options.repo_path) else {
+        let _ = emit(plain.as_bytes(), plain.len(), HashMap::new());
+        return;
+    };
     let jobs: Vec<Option<Job>> = file_diffs
         .iter()
-        .map(|file_diff| Job::of(repo, text, file_diff))
+        .map(|file_diff| Job::of(&repo, plain, file_diff))
         .collect();
-    let outputs = run_all(command, &jobs);
+    let job_indices: Vec<usize> = jobs
+        .iter()
+        .enumerate()
+        .filter_map(|(i, job)| job.is_some().then_some(i))
+        .collect();
 
-    let mut display = Display::default();
-    let mut copied = 0;
-    for (file_i, ((file_diff, job), json)) in file_diffs.iter().zip(&jobs).zip(outputs).enumerate()
-    {
-        let (Some(job), Some(json)) = (job, json) else {
-            continue;
-        };
-        let (Some(first), Some(last)) = (file_diff.hunks.first(), file_diff.hunks.last()) else {
-            continue;
-        };
-        let git_hunks = &text[first.range.start..last.range.end];
-        let Some(shown) = view(&job.old, &job.new, &json, git_hunks, layout) else {
-            continue;
-        };
-        display.text.push_str(&text[copied..first.range.start]);
-        display.text.push_str(&shown.text);
-        display.stands_for.extend(
-            shown
-                .stands_for
-                .into_iter()
-                .map(|(new, old)| ((file_i, new as u32), old as u32)),
-        );
-        copied = last.range.end;
+    let mut senders: Vec<Option<mpsc::SyncSender<Option<String>>>> =
+        (0..file_diffs.len()).map(|_| None).collect();
+    let mut receivers: Vec<Option<mpsc::Receiver<Option<String>>>> =
+        (0..file_diffs.len()).map(|_| None).collect();
+    for &i in &job_indices {
+        let (tx, rx) = mpsc::sync_channel(1);
+        senders[i] = Some(tx);
+        receivers[i] = Some(rx);
     }
-    display.text.push_str(&text[copied..]);
-    display
+    let senders: Vec<Mutex<Option<mpsc::SyncSender<Option<String>>>>> =
+        senders.into_iter().map(Mutex::new).collect();
+
+    let next = AtomicUsize::new(0);
+    let threads = thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .min(job_indices.len());
+
+    thread::scope(|scope| {
+        for _ in 0..threads {
+            let jobs = &jobs;
+            let job_indices = &job_indices;
+            let senders = &senders;
+            let next = &next;
+            let is_abandoned = &is_abandoned;
+            let command = &options.command;
+            scope.spawn(move || {
+                loop {
+                    if is_abandoned() {
+                        break;
+                    }
+                    let slot = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&file_i) = job_indices.get(slot) else {
+                        break;
+                    };
+                    let Some(job) = jobs[file_i].as_ref() else {
+                        continue;
+                    };
+                    let json = output(command, job);
+                    if let Some(tx) = senders[file_i].lock().unwrap().take() {
+                        let _ = tx.send(json);
+                    }
+                }
+            });
+        }
+
+        let mut copied = 0;
+        if let Some(first_file) = file_diffs.first()
+            && first_file.header.range.start > 0
+        {
+            let end = first_file.header.range.start;
+            if !emit(&plain.as_bytes()[..end], end, HashMap::new()) {
+                return;
+            }
+            copied = end;
+        }
+
+        for (file_i, file_diff) in file_diffs.iter().enumerate() {
+            if is_abandoned() {
+                return;
+            }
+            if let (Some(job), Some(rx)) = (jobs[file_i].as_ref(), receivers[file_i].take())
+                && let Ok(Some(json)) = rx.recv()
+                && let (Some(first), Some(last)) = (file_diff.hunks.first(), file_diff.hunks.last())
+            {
+                let git_hunks = &plain[first.range.start..last.range.end];
+                if let Some(shown) = view(&job.old, &job.new, &json, git_hunks, options.layout) {
+                    let stands_for = shown
+                        .stands_for
+                        .into_iter()
+                        .map(|(new, old)| ((file_i, new as u32), old as u32))
+                        .collect();
+                    let mut chunk =
+                        String::with_capacity((first.range.start - copied) + shown.text.len());
+                    chunk.push_str(&plain[copied..first.range.start]);
+                    chunk.push_str(&shown.text);
+                    copied = last.range.end;
+                    if !emit(chunk.as_bytes(), copied, stands_for) {
+                        return;
+                    }
+                    continue;
+                }
+            }
+            let end = file_diff.range.end;
+            if !emit(&plain.as_bytes()[copied..end], end, HashMap::new()) {
+                return;
+            }
+            copied = end;
+        }
+
+        if copied < plain.len() {
+            let _ = emit(&plain.as_bytes()[copied..], plain.len(), HashMap::new());
+        }
+    });
 }
 
 /// Whether difftastic runs as `command` says: if not, what to tell the user.
@@ -266,30 +367,6 @@ fn work_tree_file(repo: &Repository, path: &str, id: &str) -> Option<(Oid, Strin
         return None;
     }
     Some((oid, String::from_utf8(bytes).ok()?))
-}
-
-/// difftastic's output for each job, run on as many at once as there are processors.
-fn run_all(command: &[String], jobs: &[Option<Job>]) -> Vec<Option<String>> {
-    let outputs: Vec<Mutex<Option<String>>> = jobs.iter().map(|_| Mutex::new(None)).collect();
-    let next = AtomicUsize::new(0);
-    let threads = thread::available_parallelism().map_or(4, |n| n.get());
-    thread::scope(|scope| {
-        for _ in 0..threads.min(jobs.len()) {
-            scope.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(job) = jobs.get(i) else { break };
-                    if let Some(job) = job {
-                        *outputs[i].lock().unwrap() = output(command, job);
-                    }
-                }
-            });
-        }
-    });
-    outputs
-        .into_iter()
-        .map(|output| output.into_inner().unwrap())
-        .collect()
 }
 
 /// difftastic's output for `job`. A file's versions are run once a session: the outputs are kept,

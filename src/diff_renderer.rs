@@ -183,52 +183,75 @@ impl DiffIndex {
         };
 
         for (file_index, file_diff) in diff.file_diffs.iter().enumerate() {
-            for path in [&file_diff.header.new_file, &file_diff.header.old_file] {
-                for label in path.labels(&diff.text) {
-                    index.files.entry(label.into_owned()).or_insert(file_index);
-                }
-            }
-
-            for (hunk_index, hunk) in file_diff.hunks.iter().enumerate() {
-                index
-                    .hunks
-                    .entry((file_index, hunk.header.new_line_start))
-                    .or_insert(hunk_index);
-
-                // A line is placed by its new-file line, or if it is not in the new
-                // file, by its line in the first parent that had it. In a combined
-                // diff, two parents can lose different lines with the same number;
-                // the first takes the place.
-                let content = &diff.text[hunk.content.range.clone()];
-                let mut new_num = hunk.header.new_line_start;
-                let mut old_nums = hunk.header.old_line_starts.clone();
-                for (line_index, line) in content.split_inclusive('\n').enumerate() {
-                    let Some(content_line) = hunk.header.content_line(line) else {
-                        continue;
-                    };
-                    let key = match content_line {
-                        ContentLine::Added => (LineKind::Added, new_num),
-                        ContentLine::Removed { parent } => (LineKind::Deleted, old_nums[parent]),
-                        ContentLine::Unchanged => (LineKind::Context, new_num),
-                    };
-                    index
-                        .lines
-                        .entry((file_index, key.0, key.1))
-                        .or_insert((hunk_index, line_index));
-
-                    for (parent, num) in old_nums.iter_mut().enumerate() {
-                        if content_line.in_parent(parent, line) {
-                            *num += 1;
-                        }
-                    }
-                    if content_line.in_new() {
-                        new_num += 1;
-                    }
-                }
-            }
+            index.index_file(diff, file_index, file_diff);
         }
 
         index
+    }
+
+    /// Index a single file of `diff`, with its own `stands_for` mapping.
+    pub(crate) fn of_file(
+        diff: &Diff,
+        file_index: usize,
+        stands_for: HashMap<(usize, u32), u32>,
+    ) -> Self {
+        let mut index = Self {
+            files: HashMap::new(),
+            lines: HashMap::new(),
+            hunks: HashMap::new(),
+            stands_for,
+        };
+        index.index_file(diff, file_index, &diff.file_diffs[file_index]);
+        index
+    }
+
+    fn index_file(
+        &mut self,
+        diff: &Diff,
+        file_index: usize,
+        file_diff: &crate::gitu_diff::FileDiff,
+    ) {
+        for path in [&file_diff.header.new_file, &file_diff.header.old_file] {
+            for label in path.labels(&diff.text) {
+                self.files.entry(label.into_owned()).or_insert(file_index);
+            }
+        }
+
+        for (hunk_index, hunk) in file_diff.hunks.iter().enumerate() {
+            self.hunks
+                .entry((file_index, hunk.header.new_line_start))
+                .or_insert(hunk_index);
+
+            // A line is placed by its new-file line, or if it is not in the new
+            // file, by its line in the first parent that had it. In a combined
+            // diff, two parents can lose different lines with the same number;
+            // the first takes the place.
+            let content = &diff.text[hunk.content.range.clone()];
+            let mut new_num = hunk.header.new_line_start;
+            let mut old_nums = hunk.header.old_line_starts.clone();
+            for (line_index, line) in content.split_inclusive('\n').enumerate() {
+                let Some(content_line) = hunk.header.content_line(line) else {
+                    continue;
+                };
+                let key = match content_line {
+                    ContentLine::Added => (LineKind::Added, new_num),
+                    ContentLine::Removed { parent } => (LineKind::Deleted, old_nums[parent]),
+                    ContentLine::Unchanged => (LineKind::Context, new_num),
+                };
+                self.lines
+                    .entry((file_index, key.0, key.1))
+                    .or_insert((hunk_index, line_index));
+
+                for (parent, num) in old_nums.iter_mut().enumerate() {
+                    if content_line.in_parent(parent, line) {
+                        *num += 1;
+                    }
+                }
+                if content_line.in_new() {
+                    new_num += 1;
+                }
+            }
+        }
     }
 
     /// A content line's position: `(file_index, hunk_index, line_index)`.

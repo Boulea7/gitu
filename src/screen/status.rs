@@ -56,6 +56,7 @@ pub(crate) fn create(
     repo: Rc<Repository>,
     params: RenderParams,
 ) -> Res<Screen> {
+    let screen_repo = Rc::clone(&repo);
     let mut screen = Screen::streamed(
         Arc::clone(&config),
         params,
@@ -140,19 +141,7 @@ pub(crate) fn create(
             ]
             .into_iter()
             .filter(|(_, diff)| !diff.file_diffs.is_empty())
-            .map(|(section, diff)| {
-                let diff = if params.difftastic {
-                    crate::difftastic::with_display(
-                        repo.as_ref(),
-                        diff,
-                        &config.general.difftastic.command,
-                        crate::difftastic::Layout::of(&params, &config, repo.as_ref()),
-                    )
-                } else {
-                    diff
-                };
-                (section, Rc::new(diff))
-            })
+            .map(|(section, diff)| (section, Rc::new(diff)))
             .collect::<Vec<_>>();
 
             let tail =
@@ -166,7 +155,7 @@ pub(crate) fn create(
             let streams = Streams(
                 sections
                     .iter()
-                    .map(|(_, diff)| rendering(&config, &params, diff))
+                    .map(|(_, diff)| rendering(&config, &params, repo.as_ref(), diff))
                     .collect::<Res<_>>()?,
             );
             let (config, built_params) = (Arc::clone(&config), params.clone());
@@ -184,6 +173,8 @@ pub(crate) fn create(
     )?;
 
     screen.is_status = true;
+    screen.repo = Some(screen_repo);
+    screen.lazy_difftastic = true;
     // Unstaged files come before staged ones, and are the only other files here.
     if screen.config.general.status_cursor_on_changes
         && let Some(file) = screen.find_item(|item| matches!(item.data, ItemData::Delta { .. }))
@@ -324,13 +315,28 @@ fn parted_from(repo: &Repository, upstream: &str, status: &BranchStatus) -> Res<
 }
 
 /// `diff` drawn by the renderer as it is drawn.
-fn rendering(config: &Config, params: &RenderParams, diff: &Diff) -> Res<Stream> {
+fn rendering(
+    config: &Config,
+    params: &RenderParams,
+    repo: &Repository,
+    diff: &Diff,
+) -> Res<Stream> {
     let renderer =
         crate::diff_renderer::renderer_command(&config.general.diff_renderer.command, params, None);
-    Stream::start(
+    let difftastic = if params.difftastic && params.difftastic_all {
+        Some(crate::difftastic::Options {
+            repo_path: repo.path().to_owned(),
+            command: config.general.difftastic.command.clone(),
+            layout: crate::difftastic::Layout::of(params, config, repo),
+        })
+    } else {
+        None
+    };
+    Stream::start_with_difftastic(
         Input::Text(diff.renderer_input().to_owned()),
         renderer,
         u64::MAX,
+        difftastic,
     )
     .map_err(Error::GitDiff)
 }
@@ -380,9 +386,20 @@ fn create_status_section_items(
         _ => unreachable!("no other status section should be created"),
     };
     let folded_to_stat_rows = config.general.file_header == FileHeader::Stat;
+    let diff = if snapshot.stands_for.is_empty() {
+        Rc::clone(diff)
+    } else {
+        Rc::new(Diff {
+            display: Some(crate::git::diff::Display {
+                text: String::new(),
+                stands_for: snapshot.stands_for.clone(),
+            }),
+            ..(**diff).clone()
+        })
+    };
     let drawn = items::drawn_diff_items(
         config,
-        diff,
+        &diff,
         snapshot.rendered.as_deref(),
         !snapshot.done && !folded_to_stat_rows,
         1,

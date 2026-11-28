@@ -236,10 +236,13 @@ fn difftastic_streams_first_files_before_later_files_finish() {
     let mut ctx = setup_clone!();
     let old = include_str!("fixtures/difftastic/optional-field/old.rs");
     let new = include_str!("fixtures/difftastic/optional-field/new.rs");
-    for name in ["a1.rs", "a2.rs", "a3.rs", "a4.rs", "a5.rs", "z.rs"] {
-        commit(&ctx.dir, name, old);
-        fs::write(ctx.dir.join(name), new).unwrap();
+    for i in 1..=15 {
+        let name = format!("a{i:02}.rs");
+        commit(&ctx.dir, &name, old);
+        fs::write(ctx.dir.join(&name), new).unwrap();
     }
+    commit(&ctx.dir, "z.rs", old);
+    fs::write(ctx.dir.join("z.rs"), new).unwrap();
     let json = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("src/tests/fixtures/difftastic/optional-field/difft.json");
     ctx.config().general.difftastic.command = [
@@ -253,6 +256,10 @@ fn difftastic_streams_first_files_before_later_files_finish() {
     ]
     .map(String::from)
     .to_vec();
+    ctx.config().general.diff_renderer.command = super::pager::annotating_renderer()
+        .into_iter()
+        .map(|arg| arg.replace("file_header()}", "file_header(); fflush()}"))
+        .collect();
     ctx.config().general.diff_renderer.enabled_features =
         crate::config::EnabledFeatures::new(|_| vec!["difftastic".to_owned()]);
 
@@ -265,7 +272,7 @@ fn difftastic_streams_first_files_before_later_files_finish() {
         started.elapsed()
     );
     let screen = ctx.redact_buffer();
-    assert!(screen.contains("a1.rs"), "{screen}");
+    assert!(screen.contains("a01.rs"), "{screen}");
     assert!(screen.contains("pub lhs_name: Option<String>,"), "{screen}");
     assert!(!screen.contains("pub lhs_name: String,"), "{screen}");
 
@@ -341,6 +348,39 @@ fn status_does_not_run_difftastic_on_folded_files_until_unfolded() {
     ctx.update(&mut app, keys("jj<tab>"));
     let ran_after_unfold = fs::read_to_string(&log).unwrap_or_default();
     assert_eq!(ran_after_unfold.lines().collect::<Vec<_>>(), vec!["a.rs"]);
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("pub lhs_name: Option<String>,"), "{screen}");
+    assert!(!screen.contains("pub lhs_name: String,"), "{screen}");
+}
+
+/// Unfolding all folded files with shift+tab switches to difftastic for every file.
+#[test]
+fn unfolding_all_files_runs_difftastic_for_all_of_them() {
+    let mut ctx = setup_clone!();
+    let old = include_str!("fixtures/difftastic/optional-field/old.rs");
+    let new = include_str!("fixtures/difftastic/optional-field/new.rs");
+    commit(&ctx.dir, "a.rs", old);
+    commit(&ctx.dir, "b.rs", old);
+    fs::write(ctx.dir.join("a.rs"), new).unwrap();
+    fs::write(ctx.dir.join("b.rs"), new).unwrap();
+
+    let log = ctx.dir.join(".git/difft.log");
+    ctx.config().general.start_folded = true;
+    ctx.config().general.difftastic.command = logging_difftastic("optional-field", &log);
+    ctx.config().general.diff_renderer.enabled_features =
+        crate::config::EnabledFeatures::new(|_| vec!["difftastic".to_owned()]);
+
+    let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
+    assert!(fs::read_to_string(&log).unwrap_or_default().is_empty());
+
+    ctx.update(&mut app, keys("<backtab>"));
+    let mut ran: Vec<String> = fs::read_to_string(&log)
+        .unwrap_or_default()
+        .lines()
+        .map(String::from)
+        .collect();
+    ran.sort();
+    assert_eq!(ran, vec!["a.rs", "b.rs"]);
     let screen = ctx.redact_buffer();
     assert!(screen.contains("pub lhs_name: Option<String>,"), "{screen}");
     assert!(!screen.contains("pub lhs_name: String,"), "{screen}");
