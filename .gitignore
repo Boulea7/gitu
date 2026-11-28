@@ -4,3 +4,4 @@
 .direnv
 result
 /testfiles
+/benches/startup/results
