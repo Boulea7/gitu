@@ -12,6 +12,7 @@ use super::{
 };
 use crate::{Res, error::Error};
 use git2::{Oid, Repository};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{
     cell::RefCell,
@@ -19,7 +20,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -844,7 +845,7 @@ impl LocalBackend {
     }
 
     /// The default title for a PR created from this branch: the single commit's subject when the
-    /// branch has one commit, or the branch name otherwise.
+    /// branch has one commit, or a title derived from the branch name otherwise.
     pub fn default_pr_title(&self) -> Res<String> {
         let error = |e: git2::Error| Error::LocalPr(format!("Couldn't list commits: {e}"));
         let mut walk = self.repo.revwalk().map_err(error)?;
@@ -852,10 +853,10 @@ impl LocalBackend {
         walk.hide(self.merge_base()?).map_err(error)?;
         let mut oids = walk.take(2);
         let Some(first) = oids.next() else {
-            return Ok(self.head.clone());
+            return Ok(title_from_branch(&self.head));
         };
         if oids.next().is_some() {
-            return Ok(self.head.clone());
+            return Ok(title_from_branch(&self.head));
         }
         let commit = self
             .repo
@@ -863,7 +864,7 @@ impl LocalBackend {
             .map_err(error)?;
         let subject = commit.summary().map(str::trim).unwrap_or("");
         if subject.is_empty() {
-            Ok(self.head.clone())
+            Ok(title_from_branch(&self.head))
         } else {
             Ok(subject.to_owned())
         }
@@ -3282,9 +3283,44 @@ impl Drop for Lock {
     }
 }
 
+/// Turn a branch name into a readable PR title: strip leading path prefixes (`user/foo` -> `foo`),
+/// replace runs of `-`, `_`, and whitespace with a single space while keeping uppercase issue keys
+/// like `ENG-123` intact, and capitalize the first letter.
+fn title_from_branch(branch: &str) -> String {
+    static PREFIX: OnceLock<Regex> = OnceLock::new();
+    static SEPARATORS: OnceLock<Regex> = OnceLock::new();
+
+    let prefix = PREFIX.get_or_init(|| Regex::new(r"^.*/").unwrap());
+    let separators =
+        SEPARATORS.get_or_init(|| Regex::new(r"([A-Z][A-Z0-9]+-\d+)|[-_\s]+").unwrap());
+
+    let stripped = prefix.replace(branch, "");
+    let spaced = separators.replace_all(&stripped, |caps: &regex::Captures| {
+        if let Some(ticket) = caps.get(1) {
+            ticket.as_str().to_owned()
+        } else {
+            " ".to_owned()
+        }
+    });
+    let trimmed = spaced.trim();
+    if trimmed.is_empty() {
+        return branch.to_owned();
+    }
+    let mut chars = trimmed.chars();
+    let first = chars.next().expect("non-empty").to_uppercase();
+    format!("{first}{}", chars.as_str())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn title_from_branch_handles_edge_cases() {
+        assert_eq!(title_from_branch("___"), "___");
+        assert_eq!(title_from_branch("dan/fix_ENG-123_bug"), "Fix ENG-123 bug");
+        assert_eq!(title_from_branch("über-feature"), "Über feature");
+    }
 
     #[test]
     fn concurrent_writers_do_not_lose_each_others_changes() {

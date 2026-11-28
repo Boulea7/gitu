@@ -853,7 +853,7 @@ fn review_sync_creates_a_draft_pr_of_a_branch_on_github_when_there_is_none() {
         vec![CreatedPr {
             head: "feature".to_owned(),
             base: "main".to_owned(),
-            title: "feature".to_owned(),
+            title: "Feature".to_owned(),
             body: String::new(),
         }]
     );
@@ -1178,7 +1178,7 @@ fn os_with_no_draft_comments_prompts_for_title_and_body_and_creates_a_draft_pr()
     ctx.update(&mut app, keys("Os"));
     let screen = ctx.redact_buffer();
     assert!(
-        screen.contains("No PR on GitHub — draft PR title:") && screen.contains("feature"),
+        screen.contains("No PR on GitHub — draft PR title:") && screen.contains("Feature"),
         "{screen}"
     );
 
@@ -1198,7 +1198,7 @@ fn os_with_no_draft_comments_prompts_for_title_and_body_and_creates_a_draft_pr()
         vec![CreatedPr {
             head: "feature".to_owned(),
             base: "main".to_owned(),
-            title: "feature".to_owned(),
+            title: "Feature".to_owned(),
             body: String::new(),
         }]
     );
@@ -1287,6 +1287,62 @@ fn os_prefills_single_commit_subject_as_default_pr_title() {
         .branches
         .borrow_mut()
         .insert("single".to_owned(), head);
+    *github.has_pr.borrow_mut() = false;
+    let mut app = init_app(&mut ctx);
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
+
+    ctx.update(&mut app, keys("Os"));
+    let screen = ctx.redact_buffer();
+    assert!(
+        screen.contains("No PR on GitHub — draft PR title:") && screen.contains("Fix blank lines"),
+        "{screen}"
+    );
+}
+
+/// When proposing a PR title from a multi-commit branch name, path prefixes are stripped,
+/// separators become spaces (preserving issue keys like `ENG-123`), and the first letter is
+/// capitalized.
+#[test]
+fn os_formats_branch_name_as_default_pr_title() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let cases = [
+        ("dan/fix-blank-lines", "Fix blank lines"),
+        ("dandavison/feat/fix_blank_lines", "Fix blank lines"),
+        ("fix--blank__lines", "Fix blank lines"),
+        ("dan/ENG-123-fix-GitHub-PR", "ENG-123 fix GitHub PR"),
+        ("ENG-123", "ENG-123"),
+        ("_leading_and_trailing_", "Leading and trailing"),
+    ];
+    let repo = std::rc::Rc::new(git2::Repository::open(&ctx.dir).unwrap());
+    let base_oid = run(&ctx.dir, &["git", "rev-parse", "main"])
+        .trim()
+        .to_owned();
+    let feature_oid = run(&ctx.dir, &["git", "rev-parse", "feature"])
+        .trim()
+        .to_owned();
+
+    for (branch, expected) in cases {
+        run(&ctx.dir, &["git", "branch", "-f", branch, "feature"]);
+        let github = Arc::new(FakeGitHub::new(&base_oid, &feature_oid));
+        *github.has_pr.borrow_mut() = false;
+        let local = crate::review::local::LocalBackend::new(
+            std::rc::Rc::clone(&repo),
+            github as Arc<dyn GitHub>,
+            Some(branch.to_owned()),
+            Some("main".to_owned()),
+        )
+        .unwrap();
+        assert_eq!(local.default_pr_title().unwrap(), expected, "branch: {branch}");
+    }
+
+    // Also verify the formatted title appears prefilled in the `O s` prompt.
+    run(&ctx.dir, &["git", "checkout", "dan/fix-blank-lines"]);
+    let github = Arc::new(FakeGitHub::new(&base_oid, &feature_oid));
+    github
+        .branches
+        .borrow_mut()
+        .insert("dan/fix-blank-lines".to_owned(), feature_oid);
     *github.has_pr.borrow_mut() = false;
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
