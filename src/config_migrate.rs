@@ -77,6 +77,10 @@ fn line(name: &str, value: Option<&str>) -> String {
     };
     let named = |setting: &str| format!("{setting} = {}", quoted(&format!("{variable} {value}")));
     match subsection.as_deref() {
+        None if variable == "file-header" && value == "stat" => "file-style = diffstat".to_owned(),
+        None if variable == "file-header" => {
+            format!("# {name} = {value} is the default, so it is left out.")
+        }
         None => format!("{variable} = {}", quoted(value)),
         Some("general-commands") => named("command"),
         Some("general-views") => named("view"),

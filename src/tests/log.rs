@@ -338,7 +338,7 @@ fn selected_summary(app: &crate::app::App) -> String {
     }
 }
 
-/// `file_header = "stat"` heads each file of `git log -p` with its stat row, as
+/// `diffstat` in `file-style` heads each file of `git log -p` with its stat row, as
 /// it heads each file of `git diff`.
 #[test]
 fn a_log_of_patches_heads_each_file_with_its_stat_row() {

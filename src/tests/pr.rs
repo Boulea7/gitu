@@ -1392,7 +1392,7 @@ fn a_comments_time_is_shown_in_the_timestamp_format() {
 }
 
 /// [`setup`], with the files folded to their lines of a diffstat, as
-/// `file-header = stat` and `start-folded` show them, and the PR adding
+/// `diffstat` in `file-style` and `start-folded` show them, and the PR adding
 /// `big.txt`, whose line of the diffstat takes the whole width.
 fn setup_folded_to_stat(ctx: &mut TestContext) -> Rc<FakeGitHub> {
     ctx.config().general.file_header = crate::config::FileHeader::Stat;

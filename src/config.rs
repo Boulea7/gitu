@@ -104,7 +104,10 @@ pub struct GeneralConfig {
     /// Arguments given to the `git show` gitu runs for a commit it opens.
     #[serde(default)]
     pub show_args: Vec<String>,
-    #[serde(default)]
+    /// What heads each file of a patch: the file's diffstat row when the word `diffstat` is in
+    /// delta's `file-style`, in `[delta]` or in any feature in force (see
+    /// [`config_git::file_header`]). Set by [`Config::resolved`].
+    #[serde(skip)]
     pub file_header: FileHeader,
     /// Whether a patch starts with its files folded: `git diff`, `git show`,
     /// `git log -p`, and a commit opened from the log.
@@ -184,13 +187,14 @@ impl<'de> Deserialize<'de> for ReadOnly {
 }
 
 /// What heads each file of a patch, folded or not.
-#[derive(Default, Debug, Deserialize, PartialEq, Eq, Clone, Copy)]
-#[serde(rename_all = "lowercase")]
+#[derive(Default, Debug, PartialEq, Eq, Clone, Copy)]
 pub enum FileHeader {
     /// The renderer's file header.
     #[default]
     Delta,
-    /// The file's line of a diffstat, counted by gitu from the patch.
+    /// The file's line of a diffstat. gitu counts it from the patch rather than asking git for
+    /// one, which would delay the first screen of a large diff. Its columns are laid out to fit
+    /// the files drawn so far, so they can shift once the rest of a long diff has arrived.
     Stat,
 }
 
@@ -663,6 +667,7 @@ impl Config {
         let defaults = Figment::from(Toml::string(DEFAULT_CONFIG));
         let git = config_git::read(&renderer.options, dir, features, &defaults)?;
         let mut config = build(self.file.clone(), Figment::from(Serialized::defaults(git)))?;
+        config.general.file_header = config_git::file_header(&renderer.options, dir, features);
         let resolved = &mut config.general.diff_renderer;
         resolved.command = renderer.command.clone();
         resolved.color_mode = renderer.color_mode;

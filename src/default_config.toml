@@ -111,13 +111,6 @@ log_args = []
 # (`format.pretty`).
 show_args = []
 
-# What heads each file of a patch, folded or not: the renderer's file header
-# ("delta"), or the file's line of a diffstat ("stat"). Gitu counts the stat from the patch rather than asking
-# git for one, which would delay the first screen of a large diff. Its columns
-# are laid out to fit the files drawn so far, so they can shift once the rest of
-# a long diff has arrived.
-file_header = "delta"
-
 # The command Gitu runs difftastic with, to show changes as difftastic sees
 # them while the delta feature named difftastic is enabled: Gitu adds `--display=json` and the two versions
 # of a file. difftastic's JSON output is unstable, and may change in any

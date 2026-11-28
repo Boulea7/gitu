@@ -30,7 +30,7 @@ use figment::{
 
 use crate::{
     Res,
-    config::RendererOptions,
+    config::{FileHeader, RendererOptions},
     error::Error,
     style::{Color, Modifier, Style},
 };
@@ -238,6 +238,29 @@ pub(crate) fn read(
         }
     }
     Ok(config)
+}
+
+/// What heads each file, from delta's own `file-style` in the renderer's git config in the
+/// repository at `dir`, with `features` in force as `DELTA_FEATURES` gives them: the diffstat row
+/// when the word `diffstat` is in the `file-style` of `[delta]` or of any feature in force. This
+/// is not how delta resolves an option, where only the winning value counts: a theme sets
+/// `file-style`, and turning one on would otherwise drop `diffstat` set in an earlier feature.
+pub(crate) fn file_header(
+    options: &RendererOptions,
+    dir: &Path,
+    features: Option<&str>,
+) -> FileHeader {
+    let styles = options.get_all(dir, features, &["file-style"]);
+    let diffstat = styles.iter().flatten().any(|style| {
+        style
+            .split_whitespace()
+            .any(|word| word.eq_ignore_ascii_case("diffstat"))
+    });
+    if diffstat {
+        FileHeader::Stat
+    } else {
+        FileHeader::Delta
+    }
 }
 
 /// An item of a table or of the bindings: its name, and the rest after the space.
