@@ -43,7 +43,7 @@ pub(crate) const ADDED_TO_DRAFT: &str = "Comment added to your draft review";
 pub(crate) trait Backend {
     /// What to give `git diff` for the PR's diff: from where its head branched from its base,
     /// `<base>...<head>`.
-    fn diff_range(&self) -> String;
+    fn diff_range(&self) -> Res<String>;
     /// Whether HEAD is not the commit the PR's lines are numbered against, for a PR reviewed
     /// checked out, so that its diff, comments and links may not match.
     fn head_mismatch(&self, repo: &Repository) -> bool;
@@ -384,9 +384,9 @@ impl OpenPr {
     }
 
     /// What to give `git diff` for the PR's diff: a local PR's in the commits it was last read in.
-    pub fn diff_range(&self) -> String {
+    pub fn diff_range(&self) -> Res<String> {
         match self.version.get() {
-            Some(version) => version.range(),
+            Some(version) => Ok(version.range()),
             None => self.backend.diff_range(),
         }
     }

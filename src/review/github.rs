@@ -81,8 +81,8 @@ fn written_locally() -> Error {
 
 impl Backend for GitHubBackend {
     /// The PR is checked out, and its diff taken to HEAD.
-    fn diff_range(&self) -> String {
-        format!("{}...HEAD", self.pr.base_oid)
+    fn diff_range(&self) -> Res<String> {
+        Ok(format!("{}...HEAD", self.pr.base_oid))
     }
 
     fn head_mismatch(&self, repo: &git2::Repository) -> bool {

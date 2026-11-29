@@ -376,7 +376,7 @@ fn show_pr(app: &mut App, term: &mut Term, backend: Rc<dyn Backend>) -> Res<Rc<O
         Arc::clone(&app.state.config),
         Rc::clone(&app.state.repo),
         app.render_params((width.saturating_sub(review::FILE_PREFIX_WIDTH), height)),
-        vec!["git".into(), "diff".into(), pr.diff_range()],
+        vec!["git".into(), "diff".into(), pr.diff_range()?],
         Rc::new(move |params, items| {
             let config = &params.config;
             let dir = repo.workdir().unwrap_or(repo.path());
