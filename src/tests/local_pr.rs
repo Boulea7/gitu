@@ -1027,8 +1027,42 @@ fn oo_on_a_branch_rebased_since_its_pr_says_so() {
     );
 }
 
+/// A branch rebased onto a newer base since its PR was pushed opens with only the branch's
+/// commits, as GitHub will show it once the branch is pushed, rather than with the base's new
+/// commits: GitHub's saved base goes with GitHub's head, not the branch's.
+#[test]
+fn oo_on_a_branch_rebased_onto_a_newer_base_has_only_the_branchs_commits() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    run(&ctx.dir, &["git", "checkout", "main"]);
+    run(
+        &ctx.dir,
+        &[
+            "git",
+            "commit",
+            "--amend",
+            "--no-edit",
+            "--author",
+            "Other Person <other@example.com>",
+        ],
+    );
+    run(&ctx.dir, &["git", "checkout", "feature"]);
+    let githubs_base = run(&ctx.dir, &["git", "rev-parse", "main~1"]);
+    let githubs_head = run(&ctx.dir, &["git", "rev-parse", "feature"]);
+    run(&ctx.dir, &["git", "rebase", "-q", "main"]);
+    let mut app = init_app(&mut ctx);
+    app.state.github = Arc::new(FakeGitHub::new(githubs_base.trim(), githubs_head.trim()));
+
+    ctx.update(&mut app, keys("OOy"));
+
+    let screen = ctx.redact_buffer();
+    assert!(!screen.contains("Other Person"), "{screen}");
+    assert!(screen.contains("added: added.txt"), "{screen}");
+    assert!(!screen.contains("main-only.txt"), "{screen}");
+}
+
 /// A branch and its GitHub PR that have each moved on are refused, saying how they stand, with no
-/// command: the branch may have been rewritten, as by a rebase, or both may have new work.
+/// command:the branch may have been rewritten, as by a rebase, or both may have new work.
 #[test]
 fn review_sync_on_a_branch_diverged_from_its_pr_suggests_no_command() {
     let mut ctx = setup_clone!();
@@ -1333,7 +1367,11 @@ fn os_formats_branch_name_as_default_pr_title() {
             Some("main".to_owned()),
         )
         .unwrap();
-        assert_eq!(local.default_pr_title().unwrap(), expected, "branch: {branch}");
+        assert_eq!(
+            local.default_pr_title().unwrap(),
+            expected,
+            "branch: {branch}"
+        );
     }
 
     // Also verify the formatted title appears prefilled in the `O s` prompt.
