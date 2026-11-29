@@ -25,7 +25,7 @@ enum MenuValue<'a> {
 fn is_pr_op(op: &Op, data: &crate::item_data::ItemData) -> bool {
     use crate::item_data::ItemData;
     match op {
-        Op::ToggleViewed | Op::ShowOnGithub | Op::WriteComment => true,
+        Op::ToggleViewed | Op::ShowOnGithub | Op::WriteComment | Op::EditComment => true,
         Op::Discard => matches!(
             data,
             ItemData::ReviewThread { .. } | ItemData::ReviewComment { .. }
@@ -34,15 +34,17 @@ fn is_pr_op(op: &Op, data: &crate::item_data::ItemData) -> bool {
     }
 }
 
-/// For a row of a comment on a PR's screen, whether the user can change the comment (it is
-/// theirs), and so `i` edits it rather than replying; `None` for any other row.
-fn on_comment(state: &State, data: &crate::item_data::ItemData) -> Option<bool> {
-    let (thread_id, comment_id) = crate::ops::pr::comment_of(data)?;
-    let pr = state.screens.last()?.pr.as_ref()?;
-    Some(
-        pr.comment(&thread_id, &comment_id)
-            .is_some_and(|comment| comment.editable),
-    )
+/// Whether the row is a comment on a PR's screen that the user can change: one of their own.
+fn my_comment(state: &State, data: &crate::item_data::ItemData) -> bool {
+    let Some((thread_id, comment_id)) = crate::ops::pr::comment_of(data) else {
+        return false;
+    };
+    state
+        .screens
+        .last()
+        .and_then(|screen| screen.pr.as_ref())
+        .and_then(|pr| pr.comment(&thread_id, &comment_id))
+        .is_some_and(|comment| comment.editable)
 }
 
 pub(crate) fn layout_menu<'a>(layout: &mut UiTree<'a>, state: &'a State, size: (u16, u16)) {
@@ -84,6 +86,7 @@ pub(crate) fn layout_menu<'a>(layout: &mut UiTree<'a>, state: &'a State, size: (
                 .is_some()
         })
         .filter(|keybind| on_pr || !is_pr_op(&keybind.op, &item.data))
+        .filter(|keybind| keybind.op != Op::EditComment || my_comment(state, &item.data))
         .partition(|keybind| is_pr_op(&keybind.op, &item.data));
     let (menu_binds, non_menu_binds): (Vec<_>, Vec<_>) = non_target_binds
         .into_iter()
@@ -208,11 +211,11 @@ pub(crate) fn layout_menu<'a>(layout: &mut UiTree<'a>, state: &'a State, size: (
                 .map(|bind| {
                     let display = match bind.op {
                         Op::Discard => "Delete comment".to_owned(),
-                        Op::WriteComment => match on_comment(state, &item.data) {
-                            Some(true) => "Edit comment".to_owned(),
-                            Some(false) => "Reply".to_owned(),
+                        Op::WriteComment => match crate::ops::pr::comment_of(&item.data) {
+                            Some(_) => "Reply".to_owned(),
                             None => "Write a comment".to_owned(),
                         },
+                        Op::EditComment => "Edit comment".to_owned(),
                         _ => bind.op.clone().implementation().display(state),
                     };
                     (bind.raw.as_str().into(), MenuValue::Text(display.into()))

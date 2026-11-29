@@ -2417,7 +2417,12 @@ fn the_help_on_my_comment_says_i_replies_and_e_edits() {
             .find(|row| row.trim_start().starts_with(&format!("{key} ")))
             .map(|row| row.trim_start()[key.len()..].trim().to_owned())
     };
-    assert_eq!(label("i").as_deref(), Some("Reply"), "{}", ctx.redact_buffer());
+    assert_eq!(
+        label("i").as_deref(),
+        Some("Reply"),
+        "{}",
+        ctx.redact_buffer()
+    );
     assert_eq!(
         label("e").as_deref(),
         Some("Edit comment"),
