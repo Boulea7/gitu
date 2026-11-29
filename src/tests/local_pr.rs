@@ -3186,6 +3186,25 @@ fn review_listen_waits_for_a_message() {
     assert!(printed.contains("please respond"), "{printed}");
 }
 
+/// A `review listen` started on a branch with no commits since its base, as on a branch just
+/// created, prints the messages sent to its PR once it has commits.
+#[test]
+fn review_listen_started_before_the_branch_has_commits_prints_its_messages() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    run(&ctx.dir, &["git", "checkout", "-b", "new", "main"]);
+    let listen = listen_in_background(&ctx.dir);
+    assert!(still_listening(&listen));
+    commit(&ctx.dir, "new.txt", "new\n");
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("OOgg"));
+
+    ctx.update(&mut app, keys("@please respond<enter>"));
+
+    let printed = listened(listen);
+    assert!(printed.contains("please respond"), "{printed}");
+}
+
 /// Each message is printed once: by the first `review listen` after it is sent, with any others
 /// waiting.
 #[test]
