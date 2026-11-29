@@ -2401,6 +2401,32 @@ fn the_help_lists_deleting_a_comment_under_pr_on_a_comment() {
 }
 
 #[test]
+fn the_help_on_my_comment_says_i_replies_and_e_edits() {
+    let mut ctx = setup_clone!();
+    let github = setup(&ctx);
+    *github.threads.borrow_mut() = vec![pending_thread()];
+    let mut app = init_app(&mut ctx, &github);
+    ctx.update(&mut app, keys("OO/Why new<enter>"));
+    ctx.resize(&mut app, &[HELP_FITS]);
+
+    ctx.update(&mut app, keys(HELP));
+
+    let pr = help_section(&ctx, "PR");
+    let label = |key: &str| {
+        pr.iter()
+            .find(|row| row.trim_start().starts_with(&format!("{key} ")))
+            .map(|row| row.trim_start()[key.len()..].trim().to_owned())
+    };
+    assert_eq!(label("i").as_deref(), Some("Reply"), "{}", ctx.redact_buffer());
+    assert_eq!(
+        label("e").as_deref(),
+        Some("Edit comment"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
+#[test]
 fn the_help_lists_no_pr_keys_outside_a_pr() {
     let mut ctx = setup_clone!();
     ctx.debug = false;
