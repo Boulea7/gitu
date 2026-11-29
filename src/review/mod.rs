@@ -591,20 +591,25 @@ pub(crate) mod cli {
             ReviewCommand::Listen { head, base } => {
                 let repo = Rc::new(repo);
                 // The branch's files review, and its PR if it has one, unless --base says which.
+                // The PR is listened to though the branch has no commits yet.
+                let files =
+                    LocalBackend::for_files(Rc::clone(&repo), Arc::clone(&github), head.clone())?;
+                let pr = || {
+                    LocalBackend::for_messages(
+                        repo,
+                        Arc::clone(&github),
+                        head.clone(),
+                        base.clone(),
+                    )
+                };
                 let reviews = match base {
-                    Some(_) => vec![review_of(repo, Arc::clone(&github), head, base)?],
-                    None => {
-                        let files = LocalBackend::for_files(
-                            Rc::clone(&repo),
-                            Arc::clone(&github),
-                            head.clone(),
-                        )?;
-                        match LocalBackend::new(repo, Arc::clone(&github), head.clone(), None) {
-                            Ok(pr) => vec![files, pr],
-                            Err(Error::NoPrToReview(_)) => vec![files],
-                            Err(e) => return Err(e),
-                        }
-                    }
+                    Some(base) if base == files.head() => vec![files],
+                    Some(_) => vec![pr()?],
+                    None => match pr() {
+                        Ok(pr) => vec![files, pr],
+                        Err(Error::NoPrToReview(_)) => vec![files],
+                        Err(e) => return Err(e),
+                    },
                 };
                 let messages = super::local::wait_for_messages(&reviews)?;
                 // Made waiting again if they can't be printed, so that none is lost.

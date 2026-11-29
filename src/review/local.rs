@@ -70,6 +70,28 @@ impl LocalBackend {
         head: Option<String>,
         base: Option<String>,
     ) -> Res<Self> {
+        Self::open(repo, github, head, base, true)
+    }
+
+    /// The PR that [`LocalBackend::new`] opens, also when the branch has no commits since its
+    /// base, as on a branch just created, so that the messages sent to it once it has commits
+    /// can be listened for.
+    pub fn for_messages(
+        repo: Rc<Repository>,
+        github: Arc<dyn GitHub>,
+        head: Option<String>,
+        base: Option<String>,
+    ) -> Res<Self> {
+        Self::open(repo, github, head, base, false)
+    }
+
+    fn open(
+        repo: Rc<Repository>,
+        github: Arc<dyn GitHub>,
+        head: Option<String>,
+        base: Option<String>,
+        require_commits: bool,
+    ) -> Res<Self> {
         let head = match head {
             Some(head) => head,
             None => current_branch(&repo)?,
@@ -87,6 +109,7 @@ impl LocalBackend {
             reviewer,
             github_pr.clone(),
             unchecked,
+            require_commits,
         )?;
         if let Some(github_pr) = github_pr {
             pr.record_link(&github_pr)?;
@@ -112,10 +135,12 @@ impl LocalBackend {
             Some(Some(pr)) if file.github_viewed.is_some() => Some(pr),
             Some(_) => return Ok(None),
         };
-        Self::build(repo, github, head, base, reviewer, github_pr, None).map(Some)
+        Self::build(repo, github, head, base, reviewer, github_pr, None, true).map(Some)
     }
 
-    /// The branch `head` as a local PR into `base`, linked to `github_pr` if given.
+    /// The branch `head` as a local PR into `base`, linked to `github_pr` if given. With
+    /// `require_commits`, a branch with no commits since `base` is an error.
+    #[allow(clippy::too_many_arguments)]
     fn build(
         repo: Rc<Repository>,
         github: Arc<dyn GitHub>,
@@ -124,6 +149,7 @@ impl LocalBackend {
         reviewer: String,
         github_pr: Option<GitHubPr>,
         unchecked: Option<String>,
+        require_commits: bool,
     ) -> Res<Self> {
         if head == base {
             return Err(no_pr(&format!("{base} is the base branch")));
@@ -143,7 +169,9 @@ impl LocalBackend {
             linked: RefCell::new(None),
             unchecked,
         };
-        pr.check_commits()?;
+        if require_commits {
+            pr.check_commits()?;
+        }
         let Some(github_pr) = github_pr else {
             return Ok(pr);
         };
