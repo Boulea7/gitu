@@ -3205,6 +3205,27 @@ fn review_listen_started_before_the_branch_has_commits_prints_its_messages() {
     assert!(printed.contains("please respond"), "{printed}");
 }
 
+/// The same, with the base given.
+#[test]
+fn review_listen_with_base_started_before_the_branch_has_commits_prints_its_messages() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    run(&ctx.dir, &["git", "checkout", "-b", "new", "main"]);
+    let dir = ctx.dir.clone();
+    let listen = std::thread::spawn(move || {
+        review_cli_with_input(&dir, &["listen", "--base", "main"], "").map_err(|e| e.to_string())
+    });
+    assert!(still_listening(&listen));
+    commit(&ctx.dir, "new.txt", "new\n");
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("OOgg"));
+
+    ctx.update(&mut app, keys("@please respond<enter>"));
+
+    let printed = listened(listen);
+    assert!(printed.contains("please respond"), "{printed}");
+}
+
 /// Each message is printed once: by the first `review listen` after it is sent, with any others
 /// waiting.
 #[test]
