@@ -404,6 +404,11 @@ fn required_id(response: &str, pointer: &str, what: &str) -> Res<String> {
 }
 
 impl Gh {
+    /// What to give `gh pr view` to find the PR of the branch `head`.
+    fn pr_view_selector<'a>(&self, head: &'a str) -> Option<&'a str> {
+        Some(head)
+    }
+
     /// Who reacted to the comments in `threads` that have reactions, which [`THREADS_QUERY`]
     /// only counts.
     fn add_reactors(&self, threads: &mut [Thread]) -> Res<()> {
@@ -664,9 +669,9 @@ impl GitHub for Gh {
         }
     }
 
-    /// gh's own PR for the branch, as `gh pr view <branch>` finds it, which handles forks.
+    /// gh's own PR for the branch, as `gh pr view` finds it.
     fn pr_for_branch(&self, head: &str) -> Res<Option<GitHubPr>> {
-        match self.pr(Some(head)) {
+        match self.pr(self.pr_view_selector(head)) {
             Ok(pr) => Ok(Some(pr)),
             Err(Error::Gh(message)) if message.contains("no pull requests found") => Ok(None),
             Err(e) => Err(e),
@@ -1094,6 +1099,46 @@ fn parse_viewed(output: &str) -> Result<HashMap<String, ViewedState>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A repository with the branches `main` and `feature`, and `feature` checked out.
+    fn repo_on_feature() -> temp_dir::TempDir {
+        let dir = temp_dir::TempDir::new().unwrap();
+        let git = |args: &[&str]| {
+            let output = Command::new("git")
+                .args(args)
+                .current_dir(dir.path())
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "git {args:?}: {output:?}");
+        };
+        git(&["init", "-b", "main"]);
+        git(&[
+            "-c",
+            "user.name=a",
+            "-c",
+            "user.email=a@a",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "a",
+        ]);
+        git(&["checkout", "-b", "feature"]);
+        dir
+    }
+
+    /// For the checked-out branch, gh is given no branch, so that it finds the PR from the
+    /// branch's upstream, which for a fork's PR is the fork's branch: given the branch's name, gh
+    /// looks for a branch of that name only in this repository.
+    #[test]
+    fn gh_finds_the_checked_out_branchs_pr_from_its_upstream() {
+        let dir = repo_on_feature();
+        let gh = Gh {
+            workdir: dir.path().to_owned(),
+        };
+
+        assert_eq!(gh.pr_view_selector("feature"), None);
+        assert_eq!(gh.pr_view_selector("main"), Some("main"));
+    }
 
     /// GitHub replies with a thread of null, and no error, when it adds no thread, as for a line
     /// it can't place in the PR's diff.
