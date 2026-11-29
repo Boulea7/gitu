@@ -1291,7 +1291,16 @@ fn a_comment_style_that_is_not_a_style_is_reported() {
 
 /// Two comments on the added line, drawn with `comment-decoration-style` set
 /// to `decoration`.
-fn with_decoration(mut ctx: TestContext, decoration: &'static str, resolved: bool) -> TestContext {
+fn with_decoration(ctx: TestContext, decoration: &'static str, resolved: bool) -> TestContext {
+    with_decoration_app(ctx, decoration, resolved).0
+}
+
+/// [`with_decoration`], with its app.
+fn with_decoration_app(
+    mut ctx: TestContext,
+    decoration: &'static str,
+    resolved: bool,
+) -> (TestContext, App) {
     let options: &'static [(&str, &str)] =
         Box::leak(Box::new([("comment-decoration-style", decoration)]));
     with_options(&mut ctx, options);
@@ -1304,7 +1313,7 @@ fn with_decoration(mut ctx: TestContext, decoration: &'static str, resolved: boo
     )];
     let mut app = init_app(&mut ctx, &github);
     ctx.update(&mut app, keys("OO"));
-    ctx
+    (ctx, app)
 }
 
 /// The line of the screen before the one that shows `text`.
@@ -1916,10 +1925,74 @@ fn i_on_a_thread_opens_a_reply_box_after_it() {
 
     ctx.update(&mut app, keys("isure"));
 
-    let after = lines_after(&ctx, "Why new?", 2);
+    // After a blank row, as between one comment and the next.
+    let after = lines_after(&ctx, "Why new?", 3);
     let screen = ctx.redact_buffer();
-    assert!(after[0].contains("Reply"), "{screen}");
-    assert!(after[1].contains("sure"), "{screen}");
+    assert!(after[1].contains("Reply"), "{screen}");
+    assert!(after[2].contains("sure"), "{screen}");
+}
+
+/// The reply is written in the thread's box, where it will be once saved, not in a box of its own.
+#[test]
+fn i_on_a_boxed_thread_writes_the_reply_in_the_threads_box() {
+    let (mut ctx, mut app) = with_decoration_app(setup_clone!(), "box", false);
+    ctx.update(&mut app, keys("/Because<enter>"));
+
+    ctx.update(&mut app, keys("isure"));
+
+    let screen = ctx.redact_buffer();
+    assert_eq!(screen.matches('┌').count(), 1, "{screen}");
+    let after = lines_after(&ctx, "Because", 4);
+    assert!(
+        after[0].contains('│') && !after[0].contains('└'),
+        "{screen}"
+    );
+    assert!(after[1].contains("Reply"), "{screen}");
+    assert!(after[2].contains("sure"), "{screen}");
+    assert!(after[3].contains('└'), "{screen}");
+}
+
+/// A comment is edited in its place in the thread's box.
+#[test]
+fn e_on_my_comment_edits_it_in_its_place_in_the_threads_box() {
+    let mut ctx = setup_clone!();
+    with_options(&mut ctx, &[("comment-decoration-style", "box")]);
+    let github = setup(&ctx);
+    let mut mine = thread(
+        "t1",
+        Some((Side::New, 2)),
+        false,
+        &[("alice", "Why new?"), ("me", "Because"), ("bob", "Agreed")],
+    );
+    mine.comments[1].draft = true;
+    mine.comments[1].editable = true;
+    *github.threads.borrow_mut() = vec![mine];
+    let mut app = init_app(&mut ctx, &github);
+    ctx.update(&mut app, keys("OO/Because<enter>"));
+
+    ctx.update(&mut app, keys("e"));
+
+    let screen = ctx.redact_buffer();
+    assert_eq!(screen.matches('┌').count(), 1, "{screen}");
+    let lines: Vec<&str> = screen.lines().collect();
+    let at = |text: &str| lines.iter().position(|line| line.contains(text)).unwrap();
+    assert!(at("Why new?") < at("Edit comment"), "{screen}");
+    assert!(at("Edit comment") < at("Because"), "{screen}");
+    assert!(at("Because") < at("Agreed"), "{screen}");
+}
+
+/// Replying to a folded thread unfolds it, as the box is in it.
+#[test]
+fn i_on_a_folded_thread_unfolds_it_to_show_the_reply() {
+    let (mut ctx, mut app) = with_decoration_app(setup_clone!(), "box", true);
+    ctx.update(&mut app, keys("/alice<enter>"));
+
+    ctx.update(&mut app, keys("isure"));
+
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("Because"), "{screen}");
+    assert!(line_with(&ctx, "Reply").contains('│'), "{screen}");
+    assert!(screen.contains("sure"), "{screen}");
 }
 
 /// While the box has focus, keys are text: `j` is not a move, nor `q` a quit.
