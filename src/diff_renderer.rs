@@ -426,6 +426,50 @@ pub(crate) fn run(
     run_with_env(command, input, params, dir, &[])
 }
 
+/// A renderer invocation prepared on the main thread so worker threads can run it without
+/// touching non-`Send` screen state.
+#[derive(Clone)]
+pub(crate) struct RendererSpec {
+    command: Vec<String>,
+    config_parameters: String,
+    drawing_env: Vec<(&'static str, String)>,
+    dir: Option<std::path::PathBuf>,
+}
+
+impl RendererSpec {
+    pub(crate) fn new(
+        command: &[String],
+        params: &crate::items::RenderParams,
+        dir: Option<&Path>,
+    ) -> Option<Self> {
+        if command.is_empty() {
+            return None;
+        }
+        Some(Self {
+            command: command.to_vec(),
+            config_parameters: renderer_config_parameters(params, dir),
+            drawing_env: drawing_env(params),
+            dir: dir.map(Path::to_path_buf),
+        })
+    }
+
+    pub(crate) fn run(&self, input: &str) -> Result<Option<String>, String> {
+        let Some((program, args)) = self.command.split_first() else {
+            return Ok(None);
+        };
+        let mut command = Command::new(program);
+        command
+            .args(args)
+            .env("OSC1717", OSC1717_ADVERTISED)
+            .env("GIT_CONFIG_PARAMETERS", &self.config_parameters)
+            .envs(self.drawing_env.iter().map(|(k, v)| (*k, v.as_str())));
+        if let Some(dir) = &self.dir {
+            command.current_dir(dir);
+        }
+        run_command(program, command, Some(input))
+    }
+}
+
 /// [`run`], with `env` set for the renderer besides.
 pub(crate) fn run_with_env(
     command: &[String],
@@ -441,6 +485,14 @@ pub(crate) fn run_with_env(
         return Ok(None);
     };
     command.envs(env.iter().map(|(name, value)| (name, value)));
+    run_command(program, command, input)
+}
+
+fn run_command(
+    program: &str,
+    mut command: Command,
+    input: Option<&str>,
+) -> Result<Option<String>, String> {
     command
         .stdin(if input.is_some() {
             Stdio::piped()

@@ -104,12 +104,16 @@ fn of_source(
         screen.set_decorate(decorate);
     }
     screen.git_command = git_command;
-    screen.repo = Some(screen_repo);
-    screen.lazy_difftastic = config.general.start_folded
+    let lazy_difftastic = config.general.start_folded
         || screen
             .git_command
             .as_ref()
             .is_some_and(|git| git.borrow().stat() == Stat::Folded);
+    if lazy_difftastic {
+        screen.enable_lazy_difftastic(screen_repo);
+    } else {
+        screen.repo = Some(screen_repo);
+    }
     // With its files folded there is no hunk to start on; the first file is
     // where the one wanted is chosen from.
     if !matches!(screen.get_selected_item().data, ItemData::Hunk { .. }) {

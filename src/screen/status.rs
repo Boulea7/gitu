@@ -173,8 +173,7 @@ pub(crate) fn create(
     )?;
 
     screen.is_status = true;
-    screen.repo = Some(screen_repo);
-    screen.lazy_difftastic = true;
+    screen.enable_lazy_difftastic(screen_repo);
     // Unstaged files come before staged ones, and are the only other files here.
     if screen.config.general.status_cursor_on_changes
         && let Some(file) = screen.find_item(|item| matches!(item.data, ItemData::Delta { .. }))

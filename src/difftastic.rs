@@ -27,15 +27,15 @@
 
 use crate::config::Config;
 use crate::gitu_diff::FileDiff;
-use crate::items::RenderParams;
+use crate::items::{ItemId, RenderParams};
 use git2::{ObjectType, Oid, Repository};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{LazyLock, Mutex, mpsc};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, mpsc};
 use std::thread;
 
 /// How a changed line, or part of one, is to be drawn. Each is marked in [`Shown::text`] by a
@@ -142,6 +142,31 @@ pub(crate) struct Options {
     pub layout: Layout,
 }
 
+/// The per-file slice of a git diff needed to run difftastic and the diff renderer on one file
+/// on a background thread.
+pub(crate) struct FileInput {
+    file_i: usize,
+    header: String,
+    git_hunks: String,
+    new_file_path: String,
+}
+
+impl FileInput {
+    /// Returns `None` when the file has no hunks or is added/deleted (no two blob versions to
+    /// compare).
+    pub(crate) fn of(text: &str, file_diff: &FileDiff, file_i: usize) -> Option<Self> {
+        let (first, last) = (file_diff.hunks.first()?, file_diff.hunks.last()?);
+        let header = &text[file_diff.header.range.clone()];
+        index_blob_ids(header)?;
+        Some(Self {
+            file_i,
+            header: header.to_owned(),
+            git_hunks: text[first.range.start..last.range.end].to_owned(),
+            new_file_path: file_diff.header.new_file.fmt(text).into_owned(),
+        })
+    }
+}
+
 /// What the renderer draws for one file of `text`, `file_diff` at index `file_i`:
 /// the file's header followed by difftastic's view of its hunks, and the `stands_for`
 /// map for that file. Returns `None` if difftastic does not apply or fails (in which case
@@ -154,21 +179,223 @@ pub(crate) fn display_file(
     command: &[String],
     layout: Layout,
 ) -> Option<(String, StandsFor)> {
-    let job = Job::of(repo, text, file_diff)?;
-    let (first, last) = (file_diff.hunks.first()?, file_diff.hunks.last()?);
+    let input = FileInput::of(text, file_diff, file_i)?;
+    display_file_input(repo, &input, command, layout)
+}
+
+fn display_file_input(
+    repo: &Repository,
+    input: &FileInput,
+    command: &[String],
+    layout: Layout,
+) -> Option<(String, StandsFor)> {
+    let job = Job::from_header(repo, &input.header, &input.new_file_path)?;
     let json = output(command, &job)?;
-    let git_hunks = &text[first.range.start..last.range.end];
-    let shown = view(&job.old, &job.new, &json, git_hunks, layout)?;
-    let header = &text[file_diff.header.range.clone()];
-    let mut single = String::with_capacity(header.len() + shown.text.len());
-    single.push_str(header);
+    let shown = view(&job.old, &job.new, &json, &input.git_hunks, layout)?;
+    let mut single = String::with_capacity(input.header.len() + shown.text.len());
+    single.push_str(&input.header);
     single.push_str(&shown.text);
     let stands_for = shown
         .stands_for
         .into_iter()
-        .map(|(new, old)| ((file_i, new as u32), old as u32))
+        .map(|(new, old)| ((input.file_i, new as u32), old as u32))
         .collect();
     Some((single, stands_for))
+}
+
+fn render_file_input(
+    repo: &Repository,
+    input: &FileInput,
+    options: &Options,
+    renderer: &crate::diff_renderer::RendererSpec,
+) -> Option<(StandsFor, String)> {
+    let (single_text, stands_for) =
+        display_file_input(repo, input, &options.command, options.layout)?;
+    let rendered = renderer.run(&single_text).ok()??;
+    Some((stands_for, rendered))
+}
+
+/// Background worker pool that pre-renders folded files with difftastic + the diff renderer so
+/// unfolding is instantaneous when ready, and blocks on (or prioritizes) a file unfolded before
+/// its background job finishes.
+pub(crate) struct Prefetch {
+    options: Arc<Options>,
+    renderer: Arc<crate::diff_renderer::RendererSpec>,
+    shared: Arc<PrefetchShared>,
+}
+
+struct PrefetchShared {
+    state: Mutex<PrefetchState>,
+    cv: Condvar,
+}
+
+#[derive(Default)]
+struct PrefetchState {
+    abandoned: bool,
+    active_workers: usize,
+    queue: VecDeque<ItemId>,
+    pending: HashMap<ItemId, FileInput>,
+    in_flight: HashSet<ItemId>,
+    done: HashMap<ItemId, Option<(StandsFor, String)>>,
+}
+
+impl Prefetch {
+    pub(crate) fn new(options: Options, renderer: crate::diff_renderer::RendererSpec) -> Self {
+        Self {
+            options: Arc::new(options),
+            renderer: Arc::new(renderer),
+            shared: Arc::new(PrefetchShared {
+                state: Mutex::new(PrefetchState::default()),
+                cv: Condvar::new(),
+            }),
+        }
+    }
+
+    pub(crate) fn enqueue(&self, files: Vec<(ItemId, Option<FileInput>)>) {
+        let spawn = {
+            let mut state = self.shared.state.lock().unwrap();
+            if state.abandoned {
+                return;
+            }
+            for (id, input) in files {
+                if state.pending.contains_key(&id)
+                    || state.in_flight.contains(&id)
+                    || state.done.contains_key(&id)
+                {
+                    continue;
+                }
+                match input {
+                    Some(input) => {
+                        state.queue.push_back(id);
+                        state.pending.insert(id, input);
+                    }
+                    None => {
+                        state.done.insert(id, None);
+                    }
+                }
+            }
+            let max_workers = thread::available_parallelism().map_or(4, |n| n.get());
+            let needed = state
+                .pending
+                .len()
+                .min(max_workers)
+                .saturating_sub(state.active_workers);
+            state.active_workers += needed;
+            needed
+        };
+
+        for _ in 0..spawn {
+            let options = Arc::clone(&self.options);
+            let renderer = Arc::clone(&self.renderer);
+            let shared = Arc::clone(&self.shared);
+            thread::spawn(move || prefetch_worker(options, renderer, shared));
+        }
+    }
+
+    /// Returns `Some(result)` if `id` is tracked by this prefetch (waiting if in flight, or
+    /// claiming and running it immediately if still queued), or `None` if `id` was never queued.
+    pub(crate) fn take_or_wait(
+        &self,
+        id: ItemId,
+        repo: &Repository,
+    ) -> Option<Option<(StandsFor, String)>> {
+        enum Action {
+            Ready(Option<(StandsFor, String)>),
+            RunNow(FileInput),
+            Wait,
+            Unknown,
+        }
+
+        let action = {
+            let mut state = self.shared.state.lock().unwrap();
+            if let Some(result) = state.done.remove(&id) {
+                Action::Ready(result)
+            } else if let Some(input) = state.pending.remove(&id) {
+                state.in_flight.insert(id);
+                Action::RunNow(input)
+            } else if state.in_flight.contains(&id) {
+                Action::Wait
+            } else {
+                Action::Unknown
+            }
+        };
+
+        match action {
+            Action::Ready(result) => Some(result),
+            Action::RunNow(input) => {
+                let result = render_file_input(repo, &input, &self.options, &self.renderer);
+                let mut state = self.shared.state.lock().unwrap();
+                state.in_flight.remove(&id);
+                self.shared.cv.notify_all();
+                Some(result)
+            }
+            Action::Wait => {
+                let mut state = self.shared.state.lock().unwrap();
+                while state.in_flight.contains(&id)
+                    && !state.done.contains_key(&id)
+                    && !state.abandoned
+                {
+                    state = self.shared.cv.wait(state).unwrap();
+                }
+                Some(state.done.remove(&id).flatten())
+            }
+            Action::Unknown => None,
+        }
+    }
+}
+
+impl Drop for Prefetch {
+    fn drop(&mut self) {
+        let mut state = self.shared.state.lock().unwrap();
+        state.abandoned = true;
+        state.queue.clear();
+        state.pending.clear();
+        self.shared.cv.notify_all();
+    }
+}
+
+fn prefetch_worker(
+    options: Arc<Options>,
+    renderer: Arc<crate::diff_renderer::RendererSpec>,
+    shared: Arc<PrefetchShared>,
+) {
+    let repo = Repository::open(&options.repo_path).ok();
+    loop {
+        let next = {
+            let mut state = shared.state.lock().unwrap();
+            if state.abandoned {
+                state.active_workers -= 1;
+                shared.cv.notify_all();
+                return;
+            }
+            let mut claimed = None;
+            while let Some(id) = state.queue.pop_front() {
+                if let Some(input) = state.pending.remove(&id) {
+                    state.in_flight.insert(id);
+                    claimed = Some((id, input));
+                    break;
+                }
+            }
+            let Some(claimed) = claimed else {
+                state.active_workers -= 1;
+                shared.cv.notify_all();
+                return;
+            };
+            claimed
+        };
+
+        let (id, input) = next;
+        let result = repo
+            .as_ref()
+            .and_then(|repo| render_file_input(repo, &input, &options, &renderer));
+
+        let mut state = shared.state.lock().unwrap();
+        state.in_flight.remove(&id);
+        if !state.abandoned {
+            state.done.insert(id, result);
+        }
+        shared.cv.notify_all();
+    }
 }
 
 /// Runs difftastic in parallel on the modified files of `plain` (already ANSI-stripped)
@@ -317,30 +544,37 @@ struct Job {
     ids: (Oid, Oid),
 }
 
+/// The two non-zero blob id prefixes from a file header's `index old..new` line.
+fn index_blob_ids(header: &str) -> Option<(&str, &str)> {
+    let ids = header
+        .lines()
+        .find_map(|line| line.strip_prefix("index "))?;
+    let (old_id, new_id) = ids.split(' ').next()?.split_once("..")?;
+    // An id of zeros says the version does not exist: the file is added or deleted.
+    if [old_id, new_id]
+        .iter()
+        .any(|id| id.bytes().all(|byte| byte == b'0'))
+    {
+        return None;
+    }
+    Some((old_id, new_id))
+}
+
 impl Job {
-    /// The versions of the file `file_diff` of `text` is a diff of, as its `index` line names
+    /// The versions of the file `file_diff` of `text` is a diff of, as its `index` line gives
     /// them: `None` if either does not exist, cannot be read, or is not UTF-8.
     fn of(repo: &Repository, text: &str, file_diff: &FileDiff) -> Option<Self> {
         let header = &text[file_diff.header.range.clone()];
-        let ids = header
-            .lines()
-            .find_map(|line| line.strip_prefix("index "))?;
-        let (old_id, new_id) = ids.split(' ').next()?.split_once("..")?;
-        // An id of zeros says the version does not exist: the file is added or deleted.
-        if [old_id, new_id]
-            .iter()
-            .any(|id| id.bytes().all(|byte| byte == b'0'))
-        {
-            return None;
-        }
         let path = file_diff.header.new_file.fmt(text);
+        Self::from_header(repo, header, &path)
+    }
+
+    fn from_header(repo: &Repository, header: &str, path: &str) -> Option<Self> {
+        let (old_id, new_id) = index_blob_ids(header)?;
         let (old_oid, old) = blob(repo, old_id)?;
-        let (new_oid, new) = blob(repo, new_id).or_else(|| work_tree_file(repo, &path, new_id))?;
+        let (new_oid, new) = blob(repo, new_id).or_else(|| work_tree_file(repo, path, new_id))?;
         Some(Self {
-            name: Path::new(&*path)
-                .file_name()?
-                .to_string_lossy()
-                .into_owned(),
+            name: Path::new(path).file_name()?.to_string_lossy().into_owned(),
             old,
             new,
             ids: (old_oid, new_oid),
