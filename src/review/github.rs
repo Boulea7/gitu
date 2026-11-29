@@ -404,9 +404,18 @@ fn required_id(response: &str, pointer: &str, what: &str) -> Res<String> {
 }
 
 impl Gh {
-    /// What to give `gh pr view` to find the PR of the branch `head`.
+    /// What to give `gh pr view` to find the PR of the branch `head`: nothing for the branch
+    /// checked out in the working directory, so that gh finds the PR from the branch's upstream,
+    /// which for a fork's PR is the fork's branch. Given a branch's name, gh looks for a branch of
+    /// that name only in this repository.
     fn pr_view_selector<'a>(&self, head: &'a str) -> Option<&'a str> {
-        Some(head)
+        let checked_out = git2::Repository::open(&self.workdir).ok().and_then(|repo| {
+            let head_ref = repo.head().ok()?;
+            head_ref
+                .is_branch()
+                .then(|| head_ref.shorthand().map(str::to_owned))?
+        });
+        (checked_out.as_deref() != Some(head)).then_some(head)
     }
 
     /// Who reacted to the comments in `threads` that have reactions, which [`THREADS_QUERY`]
