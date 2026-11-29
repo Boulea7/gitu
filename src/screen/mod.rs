@@ -1837,17 +1837,20 @@ impl Screen {
         &self.items[self.cursor]
     }
 
-    /// Put the cursor on the first selectable item `predicate` holds for, scrolling only as far as
-    /// keeps it in view, as a cursor moved by line does, rather than centering on it.
-    pub(crate) fn select_matching_in_view<F: Fn(&ItemData) -> bool>(
+    /// Put the cursor on the first selectable item `predicate` holds for, unfolding the sections
+    /// it is in, and scrolling only as far as keeps it in view, as a cursor moved by line does,
+    /// rather than centering on it.
+    pub(crate) fn select_revealing_in_view<F: Fn(&ItemData) -> bool>(
         &mut self,
         predicate: F,
     ) -> bool {
-        let Some(item_i) = self.find_item(|item| !item.unselectable && predicate(&item.data))
+        let Some(item_i) = (0..self.items.len())
+            .find(|&i| !self.items[i].unselectable && predicate(&self.items[i].data))
         else {
             return false;
         };
 
+        self.reveal(item_i);
         self.cursor = item_i;
         self.scroll_fit_end();
         self.scroll_fit_start();

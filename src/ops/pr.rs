@@ -1320,7 +1320,7 @@ fn show_editor(app: &mut App) {
         Some(editor) if editor.focused => editor.text.cursor_at(editor.width).0,
         _ => return,
     };
-    screen.select_matching_in_view(
+    screen.select_revealing_in_view(
         |data| matches!(data, ItemData::CommentEditor { row: r } if *r == row),
     );
 }

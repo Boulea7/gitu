@@ -157,7 +157,7 @@ pub(crate) fn with_threads(
         }
     }
     // A new comment goes under its line, after the line's threads, or under its file's header
-    // if the line is not among the rows; a reply goes after its thread.
+    // if the line is not among the rows; a reply or an edit goes in its thread's box.
     let editor_under = match editor.as_ref().map(|editor| &editor.target) {
         Some(EditorTarget::Line { path, line }) => lines
             .get(&(path.clone(), line.0, line.1))
@@ -218,44 +218,22 @@ pub(crate) fn with_threads(
         for thread in threads {
             let side = thread.line.filter(|_| on_line).map(|(side, _)| side);
             let panel = layout.panel(side, split);
-            // A comment being changed is shown only in the box, which goes after its thread, as
-            // a reply's does.
-            let (in_box, edited) = match editor.as_ref().map(|editor| &editor.target) {
-                Some(EditorTarget::Reply { thread_id }) => (*thread_id == thread.id, None),
-                Some(EditorTarget::Edit {
-                    thread_id,
-                    comment_id,
-                }) if *thread_id == thread.id => (true, Some(comment_id.clone())),
-                _ => (false, None),
-            };
-            match edited {
-                Some(comment_id) => {
-                    let mut thread = thread.clone();
-                    thread.comments.retain(|comment| comment.id != comment_id);
-                    let decoration = decoration(&thread);
-                    out.extend(thread_rows(
-                        &thread,
-                        depth,
-                        on_line,
-                        pr.unpushable.borrow().contains(&thread.id),
-                        panel,
-                        options,
-                        &decoration,
-                    ));
+            let in_thread = editor.as_mut().filter(|editor| match &editor.target {
+                EditorTarget::Reply { thread_id } | EditorTarget::Edit { thread_id, .. } => {
+                    *thread_id == thread.id
                 }
-                None => out.extend(thread_rows(
-                    thread,
-                    depth,
-                    on_line,
-                    pr.unpushable.borrow().contains(&thread.id),
-                    panel,
-                    options,
-                    &decoration(thread),
-                )),
-            }
-            if let (true, Some(editor)) = (in_box, editor.as_mut()) {
-                out.extend(editor_rows(editor, depth, panel, options));
-            }
+                EditorTarget::Line { .. } => false,
+            });
+            out.extend(thread_rows(
+                thread,
+                depth,
+                on_line,
+                pr.unpushable.borrow().contains(&thread.id),
+                panel,
+                options,
+                &decoration(thread),
+                in_thread,
+            ));
         }
         if let (Some((_, side)), Some(editor)) =
             (editor_under.filter(|(at, _)| *at == i), &mut *editor)
@@ -692,6 +670,9 @@ const MIN_TEXT_WIDTH: usize = 20;
 /// and the next. The first row is the first comment's first, and folds the rest; a box, or lines over and under, stay around it while it is folded.
 /// The thread's first row says whether the thread is resolved or outdated, and when it is not
 /// `on_line` though it has a line, which line. A comment in a draft review, or local-only, says so.
+/// `editor`, a box replying to the thread or editing one of its comments, goes in the box: a
+/// reply after the last comment, an edit in place of the comment it changes.
+#[allow(clippy::too_many_arguments)]
 fn thread_rows(
     thread: &Thread,
     depth: usize,
@@ -700,10 +681,11 @@ fn thread_rows(
     panel: Panel,
     options: &CommentOptions,
     decoration: &DecorationStyle,
+    mut editor: Option<&mut CommentEditor>,
 ) -> Vec<Item> {
-    let Some(first) = thread.comments.first() else {
+    if thread.comments.is_empty() {
         return vec![];
-    };
+    }
     let mut notes = vec![];
     match thread.line {
         None if thread.subject == review::Subject::File => notes.push("file".to_owned()),
@@ -720,15 +702,37 @@ fn thread_rows(
     if thread.deleted_on_github {
         notes.push("thread deleted on GitHub".to_owned());
     }
+    // The comment being edited, whose place in the box the editor takes.
+    let edited = match editor.as_ref().map(|editor| &editor.target) {
+        Some(EditorTarget::Edit { comment_id, .. }) => Some(comment_id.clone()),
+        _ => None,
+    };
 
     let frame = Frame::new(panel, decoration);
-    let mut rows: Vec<(usize, usize, Row)> = vec![];
+    let blank = || frame.row(vec![(" ".repeat(frame.text_width), options.text)]);
+    let mut items = vec![];
+    items.extend(frame.top(hash(("review_thread_top", &thread.id)), depth));
+    // The first row of the first comment shown is the thread's row, which the rows after it are
+    // under; the editor, when it takes the first comment's place, goes before it.
+    let mut headed = false;
+    let mut first = true;
+    let row_depth = |headed: bool| if headed { depth + 1 } else { depth };
     for (comment_i, comment) in thread.comments.iter().enumerate() {
-        let mut notes = if comment_i == 0 {
-            notes.clone()
-        } else {
-            vec![]
-        };
+        if edited.as_deref() == Some(comment.id.as_str())
+            && let Some(editor) = editor.as_deref_mut()
+        {
+            if !first {
+                items.push(blank_item(
+                    hash(("review_draft_blank", &thread.id)),
+                    row_depth(headed),
+                    blank(),
+                ));
+            }
+            items.extend(editor_body(editor, &frame, row_depth(headed), options));
+            first = false;
+            continue;
+        }
+        let mut notes = if headed { vec![] } else { notes.clone() };
         if comment.pending {
             notes.push("pending".to_owned());
         } else if comment.draft {
@@ -743,57 +747,75 @@ fn thread_rows(
             notes.push("local-only".to_owned());
         }
         let notes = (!notes.is_empty()).then(|| format!("({})", notes.join(", ")));
-        if comment_i > 0 {
+        let comment_item = |row_i: usize, depth: usize, row: Row| Item {
+            id: hash(("review_comment", &thread.id, comment_i, row_i)),
+            depth,
+            data: ItemData::ReviewComment {
+                url: comment.url.clone(),
+                thread_id: thread.id.clone(),
+                comment_id: comment.id.clone(),
+            },
+            rendered: Some(Rc::new(row)),
+            ..Default::default()
+        };
+        if !first {
             // A blank row, in the comment style, between one comment and the next.
-            let blank = vec![(" ".repeat(frame.text_width), options.text)];
-            rows.push((comment_i, BLANK_ROW, frame.row(blank)));
+            items.push(comment_item(BLANK_ROW, row_depth(headed), blank()));
         }
+        first = false;
         for (row_i, row) in comment_rows(comment, notes.as_deref(), frame.text_width, options)
             .into_iter()
             .enumerate()
         {
-            rows.push((comment_i, row_i, frame.row(row)));
+            let row = frame.row(row);
+            if headed {
+                items.push(comment_item(row_i, depth + 1, row));
+                continue;
+            }
+            headed = true;
+            let header = Rc::new(row);
+            items.push(Item {
+                id: hash(("review_thread", &thread.id)),
+                depth,
+                default_collapsed: thread.resolved,
+                data: ItemData::ReviewThread {
+                    url: comment.url.clone(),
+                    thread_id: thread.id.clone(),
+                    comment_id: comment.id.clone(),
+                },
+                rendered: Some(Rc::clone(&header)),
+                // Folded, the row stands in for the thread, rather than being followed by the
+                // ellipsis that a folded section is, after the decoration's right edge.
+                folded: Some(header),
+                ..Default::default()
+            });
         }
     }
-
-    let mut items = vec![];
-    items.extend(frame.top(hash(("review_thread_top", &thread.id)), depth));
-    let mut rows = rows.into_iter();
-    if let Some((_, _, header)) = rows.next() {
-        let header = Rc::new(header);
-        items.push(Item {
-            id: hash(("review_thread", &thread.id)),
-            depth,
-            default_collapsed: thread.resolved,
-            data: ItemData::ReviewThread {
-                url: first.url.clone(),
-                thread_id: thread.id.clone(),
-                comment_id: first.id.clone(),
-            },
-            rendered: Some(Rc::clone(&header)),
-            // Folded, the row stands in for the thread, rather than being followed by the
-            // ellipsis that a folded section is, after the decoration's right edge.
-            folded: Some(header),
-            ..Default::default()
-        });
-    }
-    for (comment_i, row_i, row) in rows {
-        items.push(Item {
-            id: hash(("review_comment", &thread.id, comment_i, row_i)),
-            depth: depth + 1,
-            data: ItemData::ReviewComment {
-                url: thread.comments[comment_i].url.clone(),
-                thread_id: thread.id.clone(),
-                comment_id: thread.comments[comment_i].id.clone(),
-            },
-            rendered: Some(Rc::new(row)),
-            ..Default::default()
-        });
+    if let Some(editor) =
+        editor.filter(|editor| matches!(editor.target, EditorTarget::Reply { .. }))
+    {
+        items.push(blank_item(
+            hash(("review_draft_blank", &thread.id)),
+            row_depth(headed),
+            blank(),
+        ));
+        items.extend(editor_body(editor, &frame, row_depth(headed), options));
     }
     // Beside the first row rather than under it, so that it stays while the thread is folded,
     // as the decoration above it does.
     items.extend(frame.bottom(hash(("review_thread_bottom", &thread.id)), depth));
     items
+}
+
+/// A row, `row`, that the cursor does not stop on.
+fn blank_item(id: ItemId, depth: usize, row: Row) -> Item {
+    Item {
+        id,
+        depth,
+        unselectable: true,
+        rendered: Some(Rc::new(row)),
+        ..Default::default()
+    }
 }
 
 /// The thread view: each of `pr`'s threads whose text has each of `pattern`'s words, ignoring case
@@ -841,6 +863,7 @@ pub(crate) fn thread_view(
             panel,
             options,
             &options.decoration,
+            None,
         ));
     }
     if items.is_empty() {
@@ -1001,6 +1024,21 @@ fn editor_rows(
     options: &CommentOptions,
 ) -> Vec<Item> {
     let frame = Frame::new(panel, &options.editor_decoration);
+    let mut items = vec![];
+    items.extend(frame.top(hash("review_draft_top"), depth));
+    items.extend(editor_body(editor, &frame, depth, options));
+    items.extend(frame.bottom(hash("review_draft_bottom"), depth));
+    items
+}
+
+/// The rows of the comment box, without what is drawn above and below them, in `frame`: a row
+/// saying what it is, then the text being written.
+fn editor_body(
+    editor: &mut CommentEditor,
+    frame: &Frame,
+    depth: usize,
+    options: &CommentOptions,
+) -> Vec<Item> {
     let width = frame.text_width;
     editor.width = width;
     let text = options.editor_text;
@@ -1068,7 +1106,6 @@ fn editor_rows(
     }
 
     let mut items = vec![];
-    items.extend(frame.top(hash("review_draft_top"), depth));
     for (row, rendered) in rows {
         items.push(Item {
             id: hash(("review_draft", row)),
@@ -1078,7 +1115,6 @@ fn editor_rows(
             ..Default::default()
         });
     }
-    items.extend(frame.bottom(hash("review_draft_bottom"), depth));
     items
 }
 
