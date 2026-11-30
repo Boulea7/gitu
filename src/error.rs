@@ -25,6 +25,7 @@ pub enum Error {
     GitShowMeta(git2::Error),
     NotOnBranch,
     PatchOfMergeConflict,
+    PatchWithoutPrefixes,
     GetHead(git2::Error),
     CurrentBranchName(git2::Error),
     GetCurrentBranchUpstream(git2::Error),
@@ -145,6 +146,9 @@ impl Display for Error {
             Error::PatchOfMergeConflict => f.write_str(
                 "Git cannot apply a merge conflict's diff: edit the file, then stage it",
             ),
+            Error::PatchWithoutPrefixes => {
+                f.write_str("This patch's paths have no a/ and b/ prefixes, so git cannot apply it")
+            }
             Error::GetHead(e) => f.write_fmt(format_args!("Couldn't get HEAD: {e}")),
             Error::CurrentBranchName(e) => {
                 f.write_fmt(format_args!("Couldn't get current branch name: {e}"))

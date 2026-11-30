@@ -49,6 +49,9 @@ pub struct DiffHeader {
     pub old_file: FilePath,
     pub new_file: FilePath,
     pub status: Status,
+    /// Whether the paths on the `diff --git` line have no prefixes such as
+    /// `a/`, as with `diff.noprefix`.
+    pub lacks_prefixes: bool,
 }
 
 impl FilePath {
@@ -82,6 +85,9 @@ impl FilePath {
 pub struct FilePath {
     pub range: Range<usize>,
     pub is_quoted: bool,
+    /// Whether the path started with a prefix such as `a/`, which `range`
+    /// leaves out.
+    pub has_prefix: bool,
 }
 
 #[allow(dead_code)]
@@ -355,6 +361,7 @@ impl<'a> Parser<'a> {
         let (mut old_file, mut new_file, is_conflicted) = self
             .conflicted_file()
             .or_else(|_| self.old_new_file_header())?;
+        let lacks_prefixes = !old_file.has_prefix || !new_file.has_prefix;
 
         if is_conflicted {
             diff_type = Status::Unmerged;
@@ -424,6 +431,7 @@ impl<'a> Parser<'a> {
             old_file,
             new_file,
             status: diff_type,
+            lacks_prefixes,
         })
     }
 
@@ -438,6 +446,7 @@ impl<'a> Parser<'a> {
             old_file: file.clone(),
             new_file: file,
             status: Status::Unmerged,
+            lacks_prefixes: false,
         })
     }
 
@@ -484,18 +493,20 @@ impl<'a> Parser<'a> {
     ) -> ThinResult<FilePath> {
         log::trace!("Parser::diff_header_path\n{:?}", self);
         if self.consume("\"").ok().is_some() {
-            self.diff_header_path_prefix().ok();
+            let has_prefix = self.diff_header_path_prefix().is_ok();
             let quoted = self.quoted()?;
             Ok(FilePath {
                 range: quoted,
                 is_quoted: true,
+                has_prefix,
             })
         } else {
-            self.diff_header_path_prefix().ok();
+            let has_prefix = self.diff_header_path_prefix().is_ok();
             let consumed = self.consume_until_before(stop_lookahead)?;
             Ok(FilePath {
                 range: consumed,
                 is_quoted: false,
+                has_prefix,
             })
         }
     }

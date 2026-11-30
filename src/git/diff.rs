@@ -128,6 +128,15 @@ impl Diff {
             .any(|hunk| hunk.header.old_line_starts.len() > 1)
     }
 
+    /// Whether a file's header has paths without prefixes such as `a/`, as
+    /// with `diff.noprefix`. `git apply` would strip the path's first
+    /// directory instead. A path in a directory with a one-letter name is
+    /// taken for one with a prefix: a diff gitu runs has prefixes, so only a
+    /// piped patch can be mistaken.
+    pub(crate) fn lacks_prefixes(&self, file_i: usize) -> bool {
+        self.file_diffs[file_i].header.lacks_prefixes
+    }
+
     /// Each line of a hunk's content, with what it is (`None` for a line that is
     /// no line of a file).
     fn content_lines(

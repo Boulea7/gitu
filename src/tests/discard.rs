@@ -138,3 +138,24 @@ fn unmerged_branch_selected_unmerged_confirm() {
 fn unmerged_branch_selected() {
     snapshot!(setup(setup_clone!()), "YjjjKyy");
 }
+
+/// `K` on a hunk discards it from its own file when git's diffs have no `a/`
+/// and `b/` prefixes (`diff.noprefix`).
+#[test]
+fn discard_unstaged_hunk_with_noprefix() {
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "fruit.txt", "apple 1\napple 2\n");
+    fs::create_dir(ctx.dir.join("basket")).unwrap();
+    commit(&ctx.dir, "basket/fruit.txt", "apple 1\napple 2\n");
+    run(&ctx.dir, &["git", "config", "diff.noprefix", "true"]);
+    fs::write(ctx.dir.join("fruit.txt"), "apple 1\nmango 2\n").unwrap();
+    fs::write(ctx.dir.join("basket/fruit.txt"), "apple 1\nmango 2\n").unwrap();
+
+    let mut app = ctx.init_app();
+    ctx.update(&mut app, keys("jj<tab>jKy"));
+
+    assert_eq!(
+        run(&ctx.dir, &["git", "diff", "--name-only"]),
+        "fruit.txt\n"
+    );
+}

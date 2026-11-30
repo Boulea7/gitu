@@ -15,6 +15,9 @@ impl OpTrait for Reverse {
             target if super::is_patch_of_merge_conflict(target, true) => {
                 super::refuse_patch_of_merge_conflict()
             }
+            target if super::is_patch_without_prefixes(target) => {
+                super::refuse_patch_without_prefixes()
+            }
             ItemData::Delta { diff, file_i, .. } => reverse_patch(diff.format_file_patch(*file_i)),
             ItemData::Hunk {
                 diff,

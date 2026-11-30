@@ -2484,3 +2484,62 @@ fn changing_the_context_keeps_the_cursor_on_its_line() {
         );
     }
 }
+
+/// As git's pager, `s` on a hunk stages it into its own file when git's diffs
+/// have no `a/` and `b/` prefixes (`diff.noprefix`).
+#[test]
+fn staging_a_hunk_with_noprefix_stages_its_own_file() {
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "fruit.txt", "apple 1\napple 2\n");
+    fs::create_dir(ctx.dir.join("basket")).unwrap();
+    commit(&ctx.dir, "basket/fruit.txt", "apple 1\napple 2\n");
+    run(&ctx.dir, &["git", "config", "diff.noprefix", "true"]);
+    fs::write(ctx.dir.join("basket/fruit.txt"), "apple 1\nmango 2\n").unwrap();
+
+    let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
+    ctx.update(&mut app, keys("<ctrl+j>s"));
+
+    assert_eq!(
+        run(&ctx.dir, &["git", "diff", "--cached", "--name-only"]),
+        "basket/fruit.txt\n"
+    );
+}
+
+/// As the pager of `git diff --no-prefix`, `s` on a hunk stages it into its
+/// own file.
+#[test]
+fn staging_a_hunk_of_git_diff_no_prefix_stages_its_own_file() {
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "fruit.txt", "apple 1\napple 2\n");
+    fs::create_dir(ctx.dir.join("basket")).unwrap();
+    commit(&ctx.dir, "basket/fruit.txt", "apple 1\napple 2\n");
+    fs::write(ctx.dir.join("basket/fruit.txt"), "apple 1\nmango 2\n").unwrap();
+
+    let mut app = ctx.init_app_as_pager_of(&["git", "diff", "--no-prefix"]);
+    ctx.update(&mut app, keys("<ctrl+j>s"));
+
+    assert_eq!(
+        run(&ctx.dir, &["git", "diff", "--cached", "--name-only"]),
+        "basket/fruit.txt\n"
+    );
+}
+
+/// A piped patch without `a/` and `b/` prefixes cannot be applied: `git apply`
+/// would strip the file's first directory and apply it to another file.
+#[test]
+fn a_piped_patch_without_prefixes_is_not_applied() {
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "fruit.txt", "apple 1\napple 2\n");
+    fs::create_dir(ctx.dir.join("basket")).unwrap();
+    commit(&ctx.dir, "basket/fruit.txt", "apple 1\napple 2\n");
+    fs::write(ctx.dir.join("basket/fruit.txt"), "apple 1\nmango 2\n").unwrap();
+    let patch = run(&ctx.dir, &["git", "diff", "--no-prefix"]);
+    run(&ctx.dir, &["git", "checkout", "basket/fruit.txt"]);
+
+    let mut app = ctx.init_app_with_patch(patch);
+    ctx.update(&mut app, keys("<ctrl+j>a"));
+
+    assert_eq!(run(&ctx.dir, &["git", "status", "--porcelain"]), "");
+    let buffer = ctx.redact_buffer();
+    assert!(buffer.contains("no a/ and b/ prefixes"), "{buffer}");
+}

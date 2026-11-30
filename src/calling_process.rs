@@ -10,6 +10,7 @@
 
 use crate::Res;
 use crate::error::Error;
+use crate::git::DEFAULT_PREFIXES;
 use crate::git::diff::DiffType;
 use std::iter;
 use std::path::Path;
@@ -198,10 +199,26 @@ impl GitCommand {
         // (`%C(blue)`) are the user's: they reach the renderer as they would
         // in a terminal, and gitu strips them before parsing what comes back.
         command.args(["-c", "color.ui=always"]);
-        command.args(&words[1..=self.subcommand]);
+        command.args(&words[1..self.subcommand]);
+        // After the user's own `-c`, so that gitu's win.
+        command.args(DEFAULT_PREFIXES);
+        command.arg(words[self.subcommand]);
         // An external differ must not stand in for the patch gitu parses.
         command.arg("--no-ext-diff");
-        command.args(&words[self.subcommand + 1..]);
+        let arguments = &words[self.subcommand + 1..];
+        if SUBCOMMANDS.contains(&words[self.subcommand]) {
+            // After the user's own options, so as to override a `--no-prefix`
+            // or `--src-prefix` typed in the command.
+            let end = arguments
+                .iter()
+                .position(|&arg| arg == "--")
+                .unwrap_or(arguments.len());
+            command.args(&arguments[..end]);
+            command.args(["--src-prefix=a/", "--dst-prefix=b/"]);
+            command.args(&arguments[end..]);
+        } else {
+            command.args(arguments);
+        }
         command
     }
 
@@ -557,12 +574,67 @@ mod tests {
         GitCommand::of(args.iter().map(|arg| (*arg).to_owned()).collect()).unwrap()
     }
 
-    fn rerun(args: &[&str], context: Option<&str>) -> Vec<String> {
-        let command = git(args).command(context);
+    fn argv(command: &Command) -> Vec<String> {
         std::iter::once(command.get_program())
             .chain(command.get_args())
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect()
+    }
+
+    /// The command gitu runs, less the options forcing `a/` and `b/` prefixes.
+    fn rerun(args: &[&str], context: Option<&str>) -> Vec<String> {
+        let mut argv = argv(&git(args).command(context));
+        let at = argv
+            .windows(DEFAULT_PREFIXES.len())
+            .position(|w| w.iter().map(String::as_str).eq(DEFAULT_PREFIXES))
+            .unwrap();
+        argv.drain(at..at + DEFAULT_PREFIXES.len());
+        argv.retain(|arg| arg != "--src-prefix=a/" && arg != "--dst-prefix=b/");
+        argv
+    }
+
+    /// gitu's prefixes come after the user's, so as to override them.
+    #[test]
+    fn asking_again_forces_a_and_b_prefixes() {
+        let argv = argv(
+            &git(&[
+                "git",
+                "-c",
+                "diff.noprefix=true",
+                "diff",
+                "--no-prefix",
+                "main",
+                "--",
+                "src",
+            ])
+            .command(None),
+        );
+        assert_eq!(
+            argv,
+            [
+                "git",
+                "-c",
+                "color.ui=always",
+                "-c",
+                "diff.noprefix=true",
+                "-c",
+                "diff.noprefix=false",
+                "-c",
+                "diff.mnemonicPrefix=false",
+                "-c",
+                "diff.srcPrefix=a/",
+                "-c",
+                "diff.dstPrefix=b/",
+                "diff",
+                "--no-ext-diff",
+                "--no-prefix",
+                "main",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                "--",
+                "src"
+            ]
+        );
     }
 
     #[test]

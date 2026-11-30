@@ -26,6 +26,23 @@ pub(crate) mod rebase_status;
 pub(crate) mod remote;
 pub(crate) mod status;
 
+/// git options that make a diff's paths start `a/` and `b/` whatever the
+/// user's config says (`diff.noprefix`, `diff.mnemonicPrefix`,
+/// `diff.srcPrefix`, `diff.dstPrefix`). The patches gitu builds from a diff
+/// copy its file headers, and `git apply` strips one leading path component
+/// from them. They go before the subcommand. `--default-prefix` does the same
+/// but needs git 2.41.
+pub(crate) const DEFAULT_PREFIXES: [&str; 8] = [
+    "-c",
+    "diff.noprefix=false",
+    "-c",
+    "diff.mnemonicPrefix=false",
+    "-c",
+    "diff.srcPrefix=a/",
+    "-c",
+    "diff.dstPrefix=b/",
+];
+
 pub(crate) fn rebase_status(repo: &Repository) -> Res<Option<RebaseStatus>> {
     let dir = repo.workdir().expect("No workdir");
     let mut rebase_onto_file = dir.to_path_buf();
@@ -159,6 +176,7 @@ pub(crate) fn diff_unstaged(repo: &Repository, context: Option<&str>) -> Res<Dif
             .current_dir(repo.workdir().expect("Bare repos unhandled"))
             // Stops git rewriting the index, which would trigger the file watcher.
             .args(["-c", "diff.autoRefreshIndex=false"])
+            .args(DEFAULT_PREFIXES)
             .args(["diff", "--no-ext-diff"])
             .args(context)
             .output()
@@ -180,6 +198,7 @@ pub(crate) fn diff_staged(repo: &Repository, context: Option<&str>) -> Res<Diff>
     let text = String::from_utf8_lossy(
         &Command::new("git")
             .current_dir(repo.workdir().expect("Bare repos unhandled"))
+            .args(DEFAULT_PREFIXES)
             .args(["diff", "--no-ext-diff", "--staged"])
             .args(context)
             .output()
@@ -232,6 +251,7 @@ pub(crate) fn stash_diffs(repo: &Repository, stash_ref: &str) -> Res<StashDiffs>
     let diff = |from: &str, to: &str, paths: &[std::ffi::OsString]| -> Res<Diff> {
         let mut cmd = Command::new("git");
         cmd.current_dir(dir);
+        cmd.args(DEFAULT_PREFIXES);
         cmd.args(["diff", "--no-ext-diff"]);
         cmd.args([from, to]);
         if !paths.is_empty() {
@@ -255,6 +275,7 @@ pub(crate) fn stash_diffs(repo: &Repository, stash_ref: &str) -> Res<StashDiffs>
         let text = String::from_utf8_lossy(
             &Command::new("git")
                 .current_dir(dir)
+                .args(DEFAULT_PREFIXES)
                 .args(["stash", "show", "-p", stash_ref])
                 .output()
                 .map_err(Error::GitShow)?

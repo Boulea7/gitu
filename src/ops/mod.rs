@@ -59,6 +59,21 @@ pub(crate) fn refuse_patch_of_merge_conflict() -> Action {
     Rc::new(|_, _| Err(crate::error::Error::PatchOfMergeConflict))
 }
 
+/// Whether `target` is in a patch whose paths have no `a/` and `b/` prefixes.
+pub(crate) fn is_patch_without_prefixes(target: &ItemData) -> bool {
+    match target {
+        ItemData::Delta { diff, file_i, .. }
+        | ItemData::Hunk { diff, file_i, .. }
+        | ItemData::HunkLine { diff, file_i, .. } => diff.lacks_prefixes(*file_i),
+        _ => false,
+    }
+}
+
+/// The action for an op that would apply a patch without prefixes.
+pub(crate) fn refuse_patch_without_prefixes() -> Action {
+    Rc::new(|_, _| Err(crate::error::Error::PatchWithoutPrefixes))
+}
+
 pub(crate) trait OpTrait {
     /// Get the implementation (which may or may not exist) of the Op given some TargetData.
     /// This indirection allows Gitu to show a contextual menu of applicable actions.

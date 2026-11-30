@@ -212,3 +212,43 @@ fn stage_file_with_spaces_in_name() {
     run(&ctx.dir, &["touch", "file with space.txt"]);
     snapshot!(ctx, "js");
 }
+
+/// `s` on a hunk stages it into its own file when git's diffs have no `a/`
+/// and `b/` prefixes (`diff.noprefix`).
+#[test]
+fn stage_hunk_with_noprefix() {
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "fruit.txt", "apple 1\napple 2\n");
+    fs::create_dir(ctx.dir.join("basket")).unwrap();
+    commit(&ctx.dir, "basket/fruit.txt", "apple 1\napple 2\n");
+    run(&ctx.dir, &["git", "config", "diff.noprefix", "true"]);
+    fs::write(ctx.dir.join("basket/fruit.txt"), "apple 1\nmango 2\n").unwrap();
+
+    let mut app = ctx.init_app();
+    ctx.update(&mut app, keys("jj<tab>js"));
+
+    assert_eq!(
+        run(&ctx.dir, &["git", "diff", "--cached", "--name-only"]),
+        "basket/fruit.txt\n"
+    );
+}
+
+/// With `diff.noprefix`, a file in a directory with a one-letter name is not
+/// mistaken for a file at the top level whose `a/` prefix is that directory.
+#[test]
+fn stage_file_in_one_letter_directory_with_noprefix() {
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "fruit.txt", "apple 1\napple 2\n");
+    fs::create_dir(ctx.dir.join("x")).unwrap();
+    commit(&ctx.dir, "x/fruit.txt", "apple 1\napple 2\n");
+    run(&ctx.dir, &["git", "config", "diff.noprefix", "true"]);
+    fs::write(ctx.dir.join("x/fruit.txt"), "apple 1\nmango 2\n").unwrap();
+
+    let mut app = ctx.init_app();
+    ctx.update(&mut app, keys("jjs"));
+
+    assert_eq!(
+        run(&ctx.dir, &["git", "diff", "--cached", "--name-only"]),
+        "x/fruit.txt\n"
+    );
+}
