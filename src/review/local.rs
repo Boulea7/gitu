@@ -2177,20 +2177,17 @@ fn is_local(drafts: &HashSet<String>, comment: &StoredComment) -> bool {
 /// How many lines before and after a comment's line its anchor records.
 const CONTEXT: usize = 3;
 
-/// Put `comment` in `thread` in place of its agent's unfinished comment there, keeping that
-/// comment's id, or after the thread's comments if it has none.
+/// Put `comment` after `thread`'s comments, in place of its agent's unfinished comment there, if
+/// it has one, keeping that comment's id: it goes after the comments written since.
 fn replace_unfinished(thread: &mut StoredThread, mut comment: StoredComment) {
     let unfinished = thread
         .comments
-        .iter_mut()
-        .find(|c| c.unfinished && comment.agent.is_some() && c.agent == comment.agent);
-    match unfinished {
-        Some(unfinished) => {
-            comment.id = std::mem::take(&mut unfinished.id);
-            *unfinished = comment;
-        }
-        None => thread.comments.push(comment),
+        .iter()
+        .position(|c| c.unfinished && comment.agent.is_some() && c.agent == comment.agent);
+    if let Some(i) = unfinished {
+        comment.id = thread.comments.remove(i).id;
     }
+    thread.comments.push(comment);
 }
 
 /// An id for a new review, thread or comment, unique in all likelihood.
