@@ -121,11 +121,122 @@ fn spin(
 }
 
 pub fn backend() -> TermBackend {
-    TermBackend::Crossterm(stdout())
+    TermBackend::Crossterm(CrosstermWriter::new(stdout()))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct EffectiveStyle {
+    fg: Color,
+    bg: Color,
+    modifiers: Modifier,
+}
+
+impl From<&Style> for EffectiveStyle {
+    fn from(style: &Style) -> Self {
+        Self {
+            fg: style.fg.unwrap_or(Color::Reset),
+            bg: style.bg.unwrap_or(Color::Reset),
+            modifiers: style.add_modifier,
+        }
+    }
+}
+
+/// Buffers terminal output for a frame, eliding redundant cursor moves and unchanged style codes,
+/// and writes the whole buffer in one `write_all` on `flush`.
+pub struct CrosstermWriter<W = Stdout> {
+    out: W,
+    buf: Vec<u8>,
+    last_style: Option<EffectiveStyle>,
+    cursor: Option<(u16, u16)>,
+}
+
+impl<W: Write> CrosstermWriter<W> {
+    fn new(out: W) -> Self {
+        Self {
+            out,
+            buf: Vec::with_capacity(64 * 1024),
+            last_style: None,
+            cursor: None,
+        }
+    }
+
+    fn move_cursor(&mut self, x: u16, y: u16) -> io::Result<()> {
+        if self.cursor == Some((x, y)) {
+            return Ok(());
+        }
+        crossterm::queue!(&mut self.buf, MoveTo(x, y))?;
+        self.cursor = Some((x, y));
+        Ok(())
+    }
+
+    fn link(&mut self, uri: Option<&str>) {
+        self.buf.extend_from_slice(b"\x1b]8;;");
+        if let Some(uri) = uri {
+            self.buf.extend_from_slice(uri.as_bytes());
+        }
+        self.buf.extend_from_slice(b"\x1b\\");
+    }
+
+    fn newline(&mut self) -> io::Result<()> {
+        crossterm::queue!(
+            &mut self.buf,
+            ResetColor,
+            SetAttribute(Attribute::Reset),
+            Print("\n")
+        )?;
+        self.cursor = None;
+        self.last_style = None;
+        Ok(())
+    }
+
+    fn print(&mut self, text: &str, style: &Style) -> io::Result<()> {
+        let effective = EffectiveStyle::from(style);
+        if self.last_style != Some(effective) {
+            emit_style(&effective, &mut self.buf)?;
+            self.last_style = Some(effective);
+        }
+        self.buf.extend_from_slice(text.as_bytes());
+        if text.bytes().all(|b| (0x20..0x7f).contains(&b)) {
+            if let Some((x, y)) = self.cursor {
+                self.cursor = u16::try_from(text.len())
+                    .ok()
+                    .and_then(|n| x.checked_add(n))
+                    .map(|nx| (nx, y));
+            }
+        } else {
+            self.cursor = None;
+        }
+        Ok(())
+    }
+
+    fn begin_sync_update(&mut self) {
+        self.buf.extend_from_slice(b"\x1b[?2026h");
+    }
+
+    fn end_sync_update(&mut self) {
+        self.buf.extend_from_slice(b"\x1b[?2026l");
+    }
+
+    fn clear(&mut self) -> io::Result<()> {
+        crossterm::queue!(&mut self.buf, Clear(ClearType::All))?;
+        self.cursor = None;
+        Ok(())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if !self.buf.is_empty() {
+            self.out.write_all(&self.buf)?;
+            self.buf.clear();
+        }
+        self.out.flush()?;
+        self.cursor = None;
+        self.last_style = None;
+        Ok(())
+    }
 }
 
 pub enum TermBackend {
-    Crossterm(Stdout),
+    Crossterm(CrosstermWriter),
     #[allow(dead_code)]
     Test {
         buffer: TestBuffer,
@@ -263,7 +374,7 @@ impl TestBuffer {
 impl TermBackend {
     pub(crate) fn queue_move_cursor(&mut self, x: u16, y: u16) -> Res<()> {
         match self {
-            TermBackend::Crossterm(t) => crossterm::queue!(t, MoveTo(x, y)).map_err(Error::Term),
+            TermBackend::Crossterm(t) => t.move_cursor(x, y).map_err(Error::Term),
             TermBackend::Test { buffer, .. } => {
                 buffer.cursor = (x, y);
                 Ok(())
@@ -277,8 +388,8 @@ impl TermBackend {
     pub(crate) fn queue_link(&mut self, uri: Option<&str>) -> Res<()> {
         match self {
             TermBackend::Crossterm(t) => {
-                let uri = uri.unwrap_or("");
-                crossterm::queue!(t, Print(format!("\x1b]8;;{uri}\x1b\\"))).map_err(Error::Term)
+                t.link(uri);
+                Ok(())
             }
             TermBackend::Test { buffer, .. } => {
                 buffer.link = uri.map(str::to_owned);
@@ -289,10 +400,7 @@ impl TermBackend {
 
     pub(crate) fn queue_newline(&mut self) -> Res<()> {
         match self {
-            TermBackend::Crossterm(t) => {
-                crossterm::queue!(t, ResetColor, SetAttribute(Attribute::Reset), Print("\n"))
-                    .map_err(Error::Term)
-            }
+            TermBackend::Crossterm(t) => t.newline().map_err(Error::Term),
             TermBackend::Test { buffer, .. } => {
                 buffer.cursor = (0, buffer.cursor.1 + 1);
                 Ok(())
@@ -302,15 +410,23 @@ impl TermBackend {
 
     pub fn queue_print(&mut self, text: &str, style: &Style) -> Res<()> {
         match self {
-            TermBackend::Crossterm(t) => {
-                print_crossterm_span(text, style, t).map_err(Error::Term)?;
-
-                Ok(())
-            }
+            TermBackend::Crossterm(t) => t.print(text, style).map_err(Error::Term),
             TermBackend::Test { buffer, .. } => {
                 buffer.print(text, style);
                 Ok(())
             }
+        }
+    }
+
+    pub(crate) fn begin_sync_update(&mut self) {
+        if let TermBackend::Crossterm(t) = self {
+            t.begin_sync_update();
+        }
+    }
+
+    pub(crate) fn end_sync_update(&mut self) {
+        if let TermBackend::Crossterm(t) = self {
+            t.end_sync_update();
         }
     }
 }
@@ -327,19 +443,21 @@ const ATTRS: &[(Modifier, Attribute)] = &[
     (Modifier::CROSSED_OUT, Attribute::CrossedOut),
 ];
 
-fn print_crossterm_span(text: &str, style: &Style, t: &mut impl Write) -> Result<(), io::Error> {
-    let fg = style.fg.unwrap_or(Color::Reset);
-    let bg = style.bg.unwrap_or(Color::Reset);
-
+fn emit_style(style: &EffectiveStyle, t: &mut impl Write) -> Result<(), io::Error> {
     crossterm::queue!(t, SetAttribute(Attribute::Reset))?;
 
     for (modifier, attribute) in ATTRS {
-        if style.add_modifier.contains(*modifier) {
+        if style.modifiers.contains(*modifier) {
             crossterm::queue!(t, SetAttribute(*attribute))?;
         }
     }
 
-    crossterm::queue!(t, SetColors(Colors::new(fg.into(), bg.into())))?;
+    crossterm::queue!(t, SetColors(Colors::new(style.fg.into(), style.bg.into())))?;
+    Ok(())
+}
+
+fn print_crossterm_span(text: &str, style: &Style, t: &mut impl Write) -> Result<(), io::Error> {
+    emit_style(&EffectiveStyle::from(style), t)?;
     crossterm::queue!(t, Print(text))?;
     Ok(())
 }
@@ -364,7 +482,7 @@ impl TermBackend {
 
     pub(crate) fn clear(&mut self) -> io::Result<()> {
         match self {
-            TermBackend::Crossterm(t) => crossterm::queue!(t, Clear(ClearType::All)),
+            TermBackend::Crossterm(t) => t.clear(),
             TermBackend::Test { buffer, .. } => {
                 buffer.clear();
                 Ok(())
@@ -420,13 +538,13 @@ impl TermBackend {
         match self {
             TermBackend::Crossterm(crossterm_backend) => {
                 enable_raw_mode()?;
-                crossterm_backend.queue(EnterAlternateScreen)?;
-                crossterm_backend.queue(cursor::Hide)?;
+                crossterm_backend.buf.queue(EnterAlternateScreen)?;
+                crossterm_backend.buf.queue(cursor::Hide)?;
                 if config.general.mouse_support {
-                    crossterm_backend.queue(EnableMouseCapture)?;
+                    crossterm_backend.buf.queue(EnableMouseCapture)?;
                 }
                 // A paste arrives whole rather than as keys, for a comment box to take.
-                crossterm_backend.queue(EnableBracketedPaste)?;
+                crossterm_backend.buf.queue(EnableBracketedPaste)?;
             }
             TermBackend::Test { .. } => {}
         }
@@ -449,11 +567,11 @@ impl TermBackend {
         match self {
             TermBackend::Crossterm(crossterm_backend) => {
                 if config.general.mouse_support {
-                    crossterm_backend.queue(DisableMouseCapture)?;
+                    crossterm_backend.buf.queue(DisableMouseCapture)?;
                 }
-                crossterm_backend.queue(DisableBracketedPaste)?;
-                crossterm_backend.queue(cursor::Show)?;
-                crossterm_backend.queue(LeaveAlternateScreen)?;
+                crossterm_backend.buf.queue(DisableBracketedPaste)?;
+                crossterm_backend.buf.queue(cursor::Show)?;
+                crossterm_backend.buf.queue(LeaveAlternateScreen)?;
                 disable_raw_mode()?;
             }
             TermBackend::Test { .. } => {}
@@ -507,10 +625,10 @@ impl TermBackend {
         match self {
             TermBackend::Crossterm(crossterm_backend) => {
                 if config.general.mouse_support {
-                    crossterm_backend.queue(DisableMouseCapture)?;
+                    crossterm_backend.buf.queue(DisableMouseCapture)?;
                 }
-                crossterm_backend.queue(DisableBracketedPaste)?;
-                crossterm_backend.queue(cursor::Show)?;
+                crossterm_backend.buf.queue(DisableBracketedPaste)?;
+                crossterm_backend.buf.queue(cursor::Show)?;
                 disable_raw_mode()?;
             }
             TermBackend::Test { .. } => {}
@@ -545,7 +663,7 @@ impl TermBackend {
     pub fn hung_up(&self) -> bool {
         match self {
             #[cfg(unix)]
-            TermBackend::Crossterm(t) => hung_up(std::os::fd::AsFd::as_fd(t)),
+            TermBackend::Crossterm(t) => hung_up(std::os::fd::AsFd::as_fd(&t.out)),
             #[cfg(not(unix))]
             TermBackend::Crossterm(_) => false,
             TermBackend::Test { .. } => false,
@@ -615,5 +733,87 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(hung_up(slave.as_fd()));
+    }
+}
+
+#[cfg(test)]
+mod writer_tests {
+    use super::CrosstermWriter;
+    use crate::style::{Color, Modifier, Style};
+    use std::io::{self, Write};
+
+    #[derive(Default)]
+    struct CountingWriter {
+        bytes: Vec<u8>,
+        writes: usize,
+    }
+
+    impl Write for CountingWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.writes += 1;
+            self.bytes.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn contiguous_ascii_spans_with_same_style_elide_moves_and_sgr_and_flush_once() {
+        let mut w = CrosstermWriter::new(CountingWriter::default());
+        let style = Style {
+            fg: Some(Color::Red),
+            ..Style::new()
+        };
+        w.begin_sync_update();
+        w.move_cursor(0, 0).unwrap();
+        w.print("hello", &style).unwrap();
+        w.move_cursor(5, 0).unwrap();
+        w.print(" ", &style).unwrap();
+        w.move_cursor(6, 0).unwrap();
+        w.print("world", &style).unwrap();
+        w.end_sync_update();
+        assert_eq!(w.out.writes, 0);
+
+        w.flush().unwrap();
+
+        assert_eq!(w.out.writes, 1);
+        let out = String::from_utf8(w.out.bytes).unwrap();
+        assert!(out.starts_with("\x1b[?2026h"), "{out:?}");
+        assert!(out.ends_with("\x1b[?2026l"), "{out:?}");
+        // Only one MoveTo (1;1H) and one SGR reset (0m) for all three spans.
+        assert_eq!(out.matches("\x1b[1;1H").count(), 1, "{out:?}");
+        assert!(!out.contains("\x1b[1;6H"), "{out:?}");
+        assert!(!out.contains("\x1b[1;7H"), "{out:?}");
+        assert_eq!(out.matches("\x1b[0m").count(), 1, "{out:?}");
+        assert!(out.contains("hello world"), "{out:?}");
+    }
+
+    #[test]
+    fn non_ascii_resets_cursor_tracking_and_flush_resets_state() {
+        let mut w = CrosstermWriter::new(CountingWriter::default());
+        let style = Style {
+            add_modifier: Modifier::BOLD,
+            ..Style::new()
+        };
+        w.move_cursor(0, 0).unwrap();
+        w.print("▸ ", &style).unwrap();
+        w.move_cursor(2, 0).unwrap();
+        w.print("ok", &style).unwrap();
+        w.flush().unwrap();
+
+        let frame1 = String::from_utf8(std::mem::take(&mut w.out.bytes)).unwrap();
+        assert!(frame1.contains("\x1b[1;3H"), "{frame1:?}");
+
+        // Next frame re-emits MoveTo and style even at the same position/style.
+        w.move_cursor(0, 0).unwrap();
+        w.print("a", &style).unwrap();
+        w.flush().unwrap();
+
+        let frame2 = String::from_utf8(w.out.bytes).unwrap();
+        assert!(frame2.contains("\x1b[1;1H"), "{frame2:?}");
+        assert!(frame2.contains("\x1b[0m"), "{frame2:?}");
     }
 }

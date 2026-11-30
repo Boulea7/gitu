@@ -82,7 +82,10 @@ pub(crate) fn ui(term: &mut TermBackend, state: &mut State) -> Res<()> {
     let mut items = computed.iter().collect::<Vec<_>>();
     items.sort_by_key(|item| [item.pos[1], item.pos[0]]);
 
-    print_spans(term, size, items, &highlight)?;
+    term.begin_sync_update();
+    let res = print_spans(term, size, items, &highlight);
+    term.end_sync_update();
+    res?;
 
     term.flush().map_err(Error::Term)?;
 
