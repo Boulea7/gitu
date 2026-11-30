@@ -342,17 +342,10 @@ fn a_branch_diverged_from_its_upstream_says_where_they_part() {
     let screen = super::pr::screen_text(&ctx);
     assert!(
         screen.contains(&format!(
-            "Your branch and origin/main are the same until commit {}, which is on main",
+            "Your branch and origin/main diverged after {} (1 commit here vs 1 there; 1 makes the \
+             same changes, as after amending or rebasing).",
             parted.trim()
         )),
-        "{screen}"
-    );
-    assert!(
-        screen.contains(
-            "after that point, yours has 1 commit and origin/main has 1, 1 of which make the \
-             same changes as some of yours. This is consistent with your branch having been \
-             rebased."
-        ),
         "{screen}"
     );
 }

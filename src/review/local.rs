@@ -8,7 +8,7 @@ use super::{
     github::{GitHub, GitHubBackend, GitHubPr, GitHubReview, GitHubReviewState, PrState},
     missing_commit,
     remote::{self, Change, Consent},
-    standing::{OutOfStep, Shortfall, Theirs},
+    standing::{Divergence, OutOfStep, Shortfall, Theirs},
 };
 use crate::{Res, error::Error};
 use git2::{Oid, Repository};
@@ -318,7 +318,7 @@ impl LocalBackend {
         Ok(Some(OutOfStep {
             shortfall,
             purpose: Purpose::Post,
-            theirs: Theirs::Pr(pr.number),
+            theirs: Theirs::Pr(pr.number, pr.state),
             branch: self.head.clone(),
             base: self.base.clone(),
             remote: self.remote_name()?,
@@ -454,7 +454,7 @@ impl LocalBackend {
                 None => Ok(Checked::default()),
             };
         };
-        let theirs = Theirs::Pr(pr.number);
+        let theirs = Theirs::Pr(pr.number, pr.state);
         if pr.base_ref != self.base {
             return Err(Error::Gh(format!(
                 "GitHub's PR #{} is into {}, not {}, so its lines would not match. Open it with \
@@ -533,29 +533,21 @@ impl LocalBackend {
             (_, 0) if purpose == Purpose::Review => None,
             (commits, 0) => Some(Shortfall::Ahead { commits }),
             (0, commits) => Some(Shortfall::Behind { commits }),
-            (ahead, behind) => {
+            (_, _) => {
                 let error =
                     |e: git2::Error| Error::LocalPr(format!("Couldn't compare with GitHub: {e}"));
-                let since = self.repo.merge_base(head, githubs_commit).map_err(error)?;
                 let base = self.base_here()?;
-                let on_base =
-                    since == base || self.repo.graph_descendant_of(base, since).map_err(error)?;
-                Some(Shortfall::Diverged {
-                    since: since.to_string(),
-                    on_base,
-                    ahead,
-                    behind,
-                    same: self.same_changes(since, head, githubs_commit)?,
-                })
+                let divergence = Divergence::between(&self.repo, head, githubs_commit, Some(base))
+                    .map_err(error)?
+                    .ok_or_else(|| {
+                        Error::LocalPr(format!(
+                            "Couldn't compare with GitHub: {} and {what} have no commit in common",
+                            self.head
+                        ))
+                    })?;
+                Some(Shortfall::Diverged(divergence))
             }
         })
-    }
-
-    /// How many of the commits `theirs` has since `since` make the same changes as some of
-    /// `ours` (see [`super::standing::same_changes`]).
-    fn same_changes(&self, since: Oid, ours: Oid, theirs: Oid) -> Res<usize> {
-        super::standing::same_changes(&self.repo, since, ours, theirs)
-            .map_err(|e| Error::LocalPr(format!("Couldn't compare commits: {e}")))
     }
 
     /// For a PR to be created: how the branch's base falls short of GitHub's base branch, if it

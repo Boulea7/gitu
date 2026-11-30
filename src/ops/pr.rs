@@ -102,7 +102,10 @@ pub(crate) fn open_current(app: &mut App, term: &mut Term, expected: Option<u64>
             None => Default::default(),
         };
         if let Some(warning) = &checked.warning {
-            app.confirm(term, format!("{warning} Open anyway? [y/n]"))?;
+            app.confirm(
+                term,
+                format!("{warning} Open your local branch anyway? [y/n]"),
+            )?;
         }
         confirm_authors(app, term, &local)?;
         let pr = show_pr(app, term, Rc::new(local))?;
@@ -123,7 +126,10 @@ pub(crate) fn open_current(app: &mut App, term: &mut Term, expected: Option<u64>
             .map_err(local::opening)?,
     };
     if let Some(warning) = checked.warning {
-        app.confirm(term, format!("{warning} Open anyway? [y/n]"))?;
+        app.confirm(
+            term,
+            format!("{warning} Open your local branch anyway? [y/n]"),
+        )?;
     }
     let note = checked.note;
     if let Some(expected) = expected

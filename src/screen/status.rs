@@ -263,8 +263,8 @@ fn branch_status_items(
     Ok(items)
 }
 
-/// For a branch diverged from its upstream, `upstream`, where they part, and whether that is on
-/// the remote's default branch, as `origin/HEAD` names it; `None` for branches with no commit in
+/// For a branch diverged from its upstream, `upstream`, how they diverged relative to the
+/// remote's default branch, as `origin/HEAD` names it; `None` for branches with no commit in
 /// common.
 fn parted_from(repo: &Repository, upstream: &str, status: &BranchStatus) -> Res<Option<String>> {
     if status.ahead == 0 || status.behind == 0 {
@@ -278,12 +278,6 @@ fn parted_from(repo: &Repository, upstream: &str, status: &BranchStatus) -> Res<
     };
     let ours = commit("HEAD").map_err(error)?;
     let theirs = commit(&format!("refs/remotes/{upstream}")).map_err(error)?;
-    // Branches with no commit in common, as after the first commit is amended, part nowhere.
-    let since = match repo.merge_base(ours, theirs) {
-        Ok(since) => since,
-        Err(e) if e.code() == git2::ErrorCode::NotFound => return Ok(None),
-        Err(e) => return Err(error(e)),
-    };
     let remote = upstream.split('/').next().unwrap_or(upstream);
     let base = match repo.find_reference(&format!("refs/remotes/{remote}/HEAD")) {
         Ok(head) => {
@@ -293,9 +287,8 @@ fn parted_from(repo: &Repository, upstream: &str, status: &BranchStatus) -> Res<
                 .map(str::to_owned);
             let tip = head.resolve().ok().and_then(|tip| tip.target());
             match (name, tip) {
-                (Some(name), Some(tip)) => {
-                    let on = since == tip || repo.graph_descendant_of(tip, since).map_err(error)?;
-                    Some((on, name))
+                (Some(name), Some(tip)) if upstream != format!("{remote}/{name}") => {
+                    Some((name, tip))
                 }
                 _ => None,
             }
@@ -303,13 +296,21 @@ fn parted_from(repo: &Repository, upstream: &str, status: &BranchStatus) -> Res<
         Err(e) if e.code() == git2::ErrorCode::NotFound => None,
         Err(e) => return Err(error(e)),
     };
-    let same = crate::review::standing::same_changes(repo, since, ours, theirs).map_err(error)?;
-    Ok(Some(crate::review::standing::parted(
-        &format!("Your branch and {upstream}"),
+    let Some(divergence) = crate::review::standing::Divergence::between(
+        repo,
+        ours,
+        theirs,
+        base.as_ref().map(|(_, tip)| *tip),
+    )
+    .map_err(error)?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(divergence.describe(
+        "your branch",
         upstream,
-        &since.to_string(),
-        base.as_ref().map(|(on, name)| (*on, name.as_str())),
-        (status.ahead as usize, status.behind as usize, same),
+        upstream,
+        base.as_ref().map(|(name, _)| name.as_str()),
     )))
 }
 

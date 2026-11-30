@@ -1181,7 +1181,7 @@ fn oo_on_a_branch_behind_its_pr_asks_before_opening() {
     assert!(
         screen.contains(
             "Your local branch feature is 1 commit behind GitHub's PR #7. To bring it in: gh pr \
-             checkout 7. Open anyway? [y/n]"
+             checkout 7. Open your local branch anyway? [y/n]"
         ),
         "{screen}"
     );
@@ -1198,15 +1198,13 @@ fn oo_on_a_branch_behind_its_pr_asks_before_opening() {
     assert!(screen.contains("added: added.txt"), "{screen}");
 }
 
-/// A branch rebased since its PR was pushed has diverged from it: `O O` says where they part,
-/// whether that commit is on the base, and how many of GitHub's commits make the same changes as
-/// the branch's, as a rebase leaves them.
+/// A branch rebased onto a newer base since its PR was pushed says it is on a newer base with
+/// the same commits, likely rebased locally and not yet pushed.
 #[test]
 fn oo_on_a_branch_rebased_since_its_pr_says_so() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let githubs = run(&ctx.dir, &["git", "rev-parse", "feature"]);
-    let parted = run(&ctx.dir, &["git", "rev-parse", "--short=7", "feature~2"]);
     run(&ctx.dir, &["git", "rebase", "-q", "main"]);
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::new(FakeGitHub::new(
@@ -1218,13 +1216,14 @@ fn oo_on_a_branch_rebased_since_its_pr_says_so() {
 
     let screen = super::pr::screen_text(&ctx);
     assert!(
-        screen.contains(&format!(
-            "Your local branch feature and GitHub's PR #7 are the same until commit {}, which is \
-             on main: after that point, yours has 3 commits and GitHub's has 2, 2 of which make \
-             the same changes as some of yours. This is consistent with your branch having been \
-             rebased. Open anyway? [y/n]",
-            parted.trim()
-        )),
+        screen.contains(
+            "Your local branch feature is on a newer main than GitHub's PR #7 (same 2 commits"
+        ),
+        "{screen}"
+    );
+    assert!(
+        screen
+            .contains("likely rebased locally and not yet pushed. Open your local branch anyway?"),
         "{screen}"
     );
 }
@@ -1327,7 +1326,7 @@ fn review_sync_on_a_branch_diverged_from_its_pr_suggests_no_command() {
     // Whether to rebase or merge, or to force a rewrite onto GitHub, is the user's to judge: no
     // command is safe to suggest.
     assert!(
-        error.contains("after that point, yours has 1 commit and GitHub's has 1."),
+        error.contains("diverged after ") && error.contains("(1 commit here vs 1 there)."),
         "{error}"
     );
     assert!(!error.contains("To get there"), "{error}");
@@ -2697,7 +2696,10 @@ fn oo_on_a_branch_behind_its_branch_on_github_asks_before_opening() {
         screen.contains("Your local branch feature is 1 commit behind GitHub's feature."),
         "{screen}"
     );
-    assert!(screen.contains("Open anyway? [y/n]"), "{screen}");
+    assert!(
+        screen.contains("Open your local branch anyway? [y/n]"),
+        "{screen}"
+    );
     assert!(!screen.contains("added: added.txt"), "{screen}");
 }
 

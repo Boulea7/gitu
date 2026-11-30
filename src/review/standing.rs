@@ -9,6 +9,7 @@
 //! branch stands, and suggests a command only where git refuses to do harm if the command is not
 //! what the user wants: a fetch, a push that isn't forced, or a pull that only fast-forwards.
 
+use super::github::PrState;
 use std::fmt;
 
 /// Why delta compares the branch with GitHub, which says what it requires.
@@ -24,10 +25,176 @@ pub(crate) enum Purpose {
 /// What GitHub has of the branch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Theirs {
-    /// The branch's PR, by its number.
-    Pr(u64),
+    /// The branch's PR, by its number and state.
+    Pr(u64, PrState),
     /// The branch itself, which has no PR.
     Branch,
+}
+
+/// How two diverged branches' bases compare, when a base branch is known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BaseRelation {
+    /// The local branch is based on a newer commit of `base` than the other branch.
+    OursNewer,
+    /// The other branch is based on a newer commit of `base` than the local branch.
+    TheirsNewer,
+    /// Both branches share the same base commit, or no base branch applies.
+    Same,
+}
+
+/// How two diverged branches stand relative to each other and their base branch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Divergence {
+    /// Where the two branches last had a commit in common.
+    pub since: String,
+    /// How the two branches' bases compare.
+    pub base_relation: BaseRelation,
+    /// Commits on the local branch (since its base when `base_relation` is
+    /// `OursNewer` or `TheirsNewer`, else since `since`).
+    pub ours: usize,
+    /// Commits on the other branch (same range rule as `ours`).
+    pub theirs: usize,
+    /// How many of `theirs` make the same changes (by patch id) as one of `ours`.
+    pub same: usize,
+}
+
+impl Divergence {
+    /// Compare two diverged tips `ours` and `theirs`, relative to `base` if one applies.
+    /// Returns `Ok(None)` when `ours` and `theirs` have no commit in common.
+    pub(crate) fn between(
+        repo: &git2::Repository,
+        ours: git2::Oid,
+        theirs: git2::Oid,
+        base: Option<git2::Oid>,
+    ) -> Result<Option<Self>, git2::Error> {
+        let since = match repo.merge_base(ours, theirs) {
+            Ok(since) => since,
+            Err(e) if e.code() == git2::ErrorCode::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let (base_relation, ours_from, theirs_from) = match base {
+            Some(base_tip) if ours != base_tip && theirs != base_tip => {
+                match (
+                    repo.merge_base(ours, base_tip),
+                    repo.merge_base(theirs, base_tip),
+                ) {
+                    (Ok(ob), Ok(tb)) if ob != ours && tb != theirs && ob != tb => {
+                        if repo.graph_descendant_of(ob, tb)? {
+                            (BaseRelation::OursNewer, ob, tb)
+                        } else if repo.graph_descendant_of(tb, ob)? {
+                            (BaseRelation::TheirsNewer, ob, tb)
+                        } else {
+                            (BaseRelation::Same, since, since)
+                        }
+                    }
+                    _ => (BaseRelation::Same, since, since),
+                }
+            }
+            _ => (BaseRelation::Same, since, since),
+        };
+        let ours_count = count_commits(repo, ours, ours_from)?;
+        let theirs_count = count_commits(repo, theirs, theirs_from)?;
+        let same = same_changes(repo, ours_from, ours, theirs_from, theirs)?;
+        Ok(Some(Self {
+            since: since.to_string(),
+            base_relation,
+            ours: ours_count,
+            theirs: theirs_count,
+            same,
+        }))
+    }
+
+    /// Plain description of the divergence, using `ours_name` (lowercase, e.g. `"your branch"`),
+    /// `theirs_name` (e.g. `"GitHub's merged PR #7"` or `"origin/feature"`), and `theirs_short`
+    /// (e.g. `"GitHub's PR"` or `"origin/feature"`).
+    pub(crate) fn describe(
+        &self,
+        ours_name: &str,
+        theirs_name: &str,
+        theirs_short: &str,
+        base_name: Option<&str>,
+    ) -> String {
+        let ours_cap = capitalize_first(ours_name);
+        let (ours, theirs, same) = (self.ours, self.theirs, self.same);
+        match (self.base_relation, base_name) {
+            (BaseRelation::OursNewer, Some(base)) => {
+                if same == theirs && theirs > 0 {
+                    let commits = if ours == theirs {
+                        format!("same {}", count(ours))
+                    } else if theirs == 1 {
+                        format!("{} here, including the 1 from {theirs_short}", count(ours))
+                    } else {
+                        format!(
+                            "{} here, including all {theirs} from {theirs_short}",
+                            count(ours)
+                        )
+                    };
+                    format!(
+                        "{ours_cap} is on a newer {base} than {theirs_name} ({commits}) — likely \
+                         rebased locally and not yet pushed"
+                    )
+                } else if same > 0 {
+                    format!(
+                        "{ours_cap} is on a newer {base} than {theirs_name} ({} here vs {theirs} \
+                         there; {same} match)",
+                        count(ours)
+                    )
+                } else {
+                    format!(
+                        "{ours_cap} is on a newer {base} than {theirs_name} ({} here vs {theirs} \
+                         there)",
+                        count(ours)
+                    )
+                }
+            }
+            (BaseRelation::TheirsNewer, Some(base)) => {
+                if same == theirs && theirs > 0 {
+                    let commits = if ours == theirs {
+                        format!("same {}", count(theirs))
+                    } else if theirs == 1 {
+                        format!("1 commit there, matching a change in your {ours}")
+                    } else {
+                        format!(
+                            "{} there, all matching changes in your {ours}",
+                            count(theirs)
+                        )
+                    };
+                    format!(
+                        "{theirs_name} is on a newer {base} than {ours_name} ({commits}) — \
+                         {theirs_short} was likely rebased onto {base}"
+                    )
+                } else if same > 0 {
+                    format!(
+                        "{theirs_name} is on a newer {base} than {ours_name} ({} there vs {ours} \
+                         here; {same} match)",
+                        count(theirs)
+                    )
+                } else {
+                    format!(
+                        "{theirs_name} is on a newer {base} than {ours_name} ({} there vs {ours} \
+                         here)",
+                        count(theirs)
+                    )
+                }
+            }
+            _ => {
+                let tail = if same > 0 {
+                    let verb = if same == 1 { "makes" } else { "make" };
+                    format!(
+                        "{} here vs {theirs} there; {same} {verb} the same changes, as after \
+                         amending or rebasing",
+                        count(ours)
+                    )
+                } else {
+                    format!("{} here vs {theirs} there", count(ours))
+                };
+                format!(
+                    "{ours_cap} and {theirs_name} diverged after {} ({tail})",
+                    short(&self.since)
+                )
+            }
+        }
+    }
 }
 
 /// Each way the branch here can fall short of what delta requires.
@@ -40,16 +207,8 @@ pub(crate) enum Shortfall {
     Ahead { commits: usize },
     /// GitHub's has `commits` that the branch doesn't.
     Behind { commits: usize },
-    /// Each has commits the other doesn't, after `since`, where they part, which is on the base
-    /// if `on_base`: the branch has `ahead`, and GitHub's `behind`, `same` of which make the same
-    /// changes as some of the branch's, as when the branch was rebased.
-    Diverged {
-        since: String,
-        on_base: bool,
-        ahead: usize,
-        behind: usize,
-        same: usize,
-    },
+    /// Each has commits the other doesn't.
+    Diverged(Divergence),
     /// To post: GitHub has no branch of this name.
     NotOnGitHub,
     /// To create a PR: the branch has commits of its base, `commits`, that GitHub's base branch
@@ -90,18 +249,11 @@ impl OutOfStep {
                 "Your local branch {branch} is {} behind {theirs}",
                 count(*commits)
             ),
-            Shortfall::Diverged {
-                since,
-                on_base,
-                ahead,
-                behind,
-                same,
-            } => parted(
-                &format!("Your local branch {branch} and {theirs}"),
-                "GitHub's",
-                since,
-                Some((*on_base, base)),
-                (*ahead, *behind, *same),
+            Shortfall::Diverged(divergence) => divergence.describe(
+                &format!("your local branch {branch}"),
+                &theirs,
+                self.theirs_short(),
+                Some(base),
             ),
             Shortfall::NotOnGitHub => format!("Your local branch {branch} is not on GitHub"),
             Shortfall::BaseNotOnGitHub { commits } => format!(
@@ -148,18 +300,27 @@ impl OutOfStep {
             }
             Shortfall::Ahead { .. } => Some(format!("git push {remote} {branch}")),
             Shortfall::Behind { .. } => Some(match self.theirs {
-                Theirs::Pr(number) => format!("gh pr checkout {number}"),
+                Theirs::Pr(number, _) => format!("gh pr checkout {number}"),
                 Theirs::Branch => format!("git pull --ff-only {remote} {branch}"),
             }),
             Shortfall::NotOnGitHub => Some(format!("git push -u {remote} {branch}")),
-            Shortfall::Diverged { .. } | Shortfall::BaseNotOnGitHub { .. } => None,
+            Shortfall::Diverged(_) | Shortfall::BaseNotOnGitHub { .. } => None,
         }
     }
 
     fn theirs(&self) -> String {
         match self.theirs {
-            Theirs::Pr(number) => format!("GitHub's PR #{number}"),
+            Theirs::Pr(number, PrState::Open) => format!("GitHub's PR #{number}"),
+            Theirs::Pr(number, PrState::Merged) => format!("GitHub's merged PR #{number}"),
+            Theirs::Pr(number, PrState::Closed) => format!("GitHub's closed PR #{number}"),
             Theirs::Branch => format!("GitHub's {}", self.branch),
+        }
+    }
+
+    fn theirs_short(&self) -> &'static str {
+        match self.theirs {
+            Theirs::Pr(..) => "GitHub's PR",
+            Theirs::Branch => "GitHub's branch",
         }
     }
 }
@@ -176,7 +337,7 @@ impl fmt::Display for OutOfStep {
                     write!(f, " To bring {them} in: {command}.")?;
                 }
             }
-            (Purpose::Review, Shortfall::Diverged { .. }) => write!(f, "{}.", self.problem())?,
+            (Purpose::Review, Shortfall::Diverged(_)) => write!(f, "{}.", self.problem())?,
             _ => {
                 write!(f, "{}. {}.", self.problem(), self.requirement())?;
                 if let Some(command) = self.command() {
@@ -195,54 +356,36 @@ impl OutOfStep {
         self.purpose == Purpose::Review
             && matches!(
                 self.shortfall,
-                Shortfall::Behind { .. } | Shortfall::Diverged { .. }
+                Shortfall::Behind { .. } | Shortfall::Diverged(_)
             )
     }
 }
 
-/// Where two branches, which `who` names, part, after `since`, which is on the branch `base` if
-/// given and its flag says so, and how they compare after it: `ours` and `theirs` commits each,
-/// `same` of `theirs` making the same changes as some of `ours`. `theirs_name` names the other
-/// branch alone.
-pub(crate) fn parted(
-    who: &str,
-    theirs_name: &str,
-    since: &str,
-    base: Option<(bool, &str)>,
-    (ours, theirs, same): (usize, usize, usize),
-) -> String {
-    let on_base = match base {
-        Some((true, base)) => format!(", which is on {base}"),
-        Some((false, base)) => format!(", which is not on {base}"),
-        None => String::new(),
-    };
-    let mut parted = format!(
-        "{who} are the same until commit {}{on_base}: after that point, yours has {} and \
-         {theirs_name} has {theirs}",
-        short(since),
-        count(ours)
-    );
-    if same > 0 {
-        parted += &format!(
-            ", {same} of which make the same changes as some of yours. This is consistent with \
-             your branch having been rebased"
-        );
-    }
-    parted
+/// How many commits `from` has that `since` doesn't.
+fn count_commits(
+    repo: &git2::Repository,
+    from: git2::Oid,
+    since: git2::Oid,
+) -> Result<usize, git2::Error> {
+    let mut walk = repo.revwalk()?;
+    walk.push(from)?;
+    walk.hide(since)?;
+    walk.try_fold(0, |n, oid| oid.map(|_| n + 1))
 }
 
-/// How many of the commits `theirs` has since `since` make the same changes as one of those
-/// `ours` has, by their patch ids, as `git cherry` compares them. A merge has none.
-pub(crate) fn same_changes(
+/// How many of the commits in `theirs_from..theirs` make the same changes as one of those in
+/// `ours_from..ours`, by their patch ids, as `git cherry` compares them. A merge has none.
+fn same_changes(
     repo: &git2::Repository,
-    since: git2::Oid,
+    ours_from: git2::Oid,
     ours: git2::Oid,
+    theirs_from: git2::Oid,
     theirs: git2::Oid,
 ) -> Result<usize, git2::Error> {
-    let patch_ids = |tip: git2::Oid| -> Result<Vec<git2::Oid>, git2::Error> {
+    let patch_ids = |from: git2::Oid, tip: git2::Oid| -> Result<Vec<git2::Oid>, git2::Error> {
         let mut walk = repo.revwalk()?;
         walk.push(tip)?;
-        walk.hide(since)?;
+        walk.hide(from)?;
         let mut ids = vec![];
         for oid in walk {
             let commit = repo.find_commit(oid?)?;
@@ -255,11 +398,20 @@ pub(crate) fn same_changes(
         }
         Ok(ids)
     };
-    let ours: std::collections::HashSet<git2::Oid> = patch_ids(ours)?.into_iter().collect();
-    Ok(patch_ids(theirs)?
+    let ours: std::collections::HashSet<git2::Oid> =
+        patch_ids(ours_from, ours)?.into_iter().collect();
+    Ok(patch_ids(theirs_from, theirs)?
         .iter()
         .filter(|id| ours.contains(id))
         .count())
+}
+
+fn capitalize_first(s: &str) -> String {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
 }
 
 /// `n` commits, in words.
@@ -292,7 +444,7 @@ mod tests {
     /// Which shortfalls a command is suggested for: only those where git refuses to do harm.
     #[test]
     fn a_command_is_suggested_only_where_it_can_do_no_harm() {
-        let pr = Theirs::Pr(7);
+        let pr = Theirs::Pr(7, PrState::Open);
         let cases = [
             (
                 Shortfall::NotHere {
@@ -318,13 +470,13 @@ mod tests {
                 Some("git pull --ff-only origin feature"),
             ),
             (
-                Shortfall::Diverged {
+                Shortfall::Diverged(Divergence {
                     since: "abc1234".to_owned(),
-                    on_base: false,
-                    ahead: 1,
-                    behind: 1,
+                    base_relation: BaseRelation::Same,
+                    ours: 1,
+                    theirs: 1,
                     same: 0,
-                },
+                }),
                 pr,
                 None,
             ),
@@ -350,5 +502,65 @@ mod tests {
             let out_of_step = out_of_step(shortfall, theirs);
             assert_eq!(out_of_step.command().as_deref(), command, "{out_of_step}");
         }
+    }
+
+    #[test]
+    fn divergence_messages_distinguish_rebase_direction_and_pr_state() {
+        let review = |divergence, state| {
+            OutOfStep {
+                shortfall: Shortfall::Diverged(divergence),
+                purpose: Purpose::Review,
+                theirs: Theirs::Pr(2377, state),
+                branch: "shrink".to_owned(),
+                base: "main".to_owned(),
+                remote: "origin".to_owned(),
+            }
+            .to_string()
+        };
+
+        assert_eq!(
+            review(
+                Divergence {
+                    since: "f3befc7".to_owned(),
+                    base_relation: BaseRelation::TheirsNewer,
+                    ours: 5,
+                    theirs: 2,
+                    same: 2,
+                },
+                PrState::Merged,
+            ),
+            "GitHub's merged PR #2377 is on a newer main than your local branch shrink (2 commits \
+             there, all matching changes in your 5) — GitHub's PR was likely rebased onto main."
+        );
+
+        assert_eq!(
+            review(
+                Divergence {
+                    since: "f3befc7".to_owned(),
+                    base_relation: BaseRelation::OursNewer,
+                    ours: 2,
+                    theirs: 2,
+                    same: 2,
+                },
+                PrState::Open,
+            ),
+            "Your local branch shrink is on a newer main than GitHub's PR #2377 (same 2 commits) \
+             — likely rebased locally and not yet pushed."
+        );
+
+        assert_eq!(
+            review(
+                Divergence {
+                    since: "f3befc7".to_owned(),
+                    base_relation: BaseRelation::Same,
+                    ours: 1,
+                    theirs: 1,
+                    same: 1,
+                },
+                PrState::Closed,
+            ),
+            "Your local branch shrink and GitHub's closed PR #2377 diverged after f3befc7 (1 \
+             commit here vs 1 there; 1 makes the same changes, as after amending or rebasing)."
+        );
     }
 }
