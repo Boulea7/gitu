@@ -151,3 +151,48 @@ fn the_binding_list_is_searched() {
         .collect();
     assert!(text.contains("search-backward"), "{text}");
 }
+
+/// A user-configured binding on a key that has a default binding overrides the default instead of
+/// leaving both bound and breaking the key.
+#[test]
+fn user_binding_overrides_conflicting_default_binding() {
+    use crate::menu::Menu;
+    use crate::ops::Op;
+    use crossterm::event::{KeyCode, KeyModifiers};
+
+    let config =
+        crate::config::configured("", "[delta]\n\tbind = root.search-backward -\n");
+    let minus = [(KeyModifiers::NONE, KeyCode::Char('-'))];
+    let matched: Vec<Op> = config
+        .bindings
+        .match_bindings(&Menu::Root, &minus)
+        .map(|b| b.op.clone())
+        .collect();
+    assert_eq!(matched, vec![Op::SearchBackward]);
+
+    // The displaced default op no longer claims `-` in the binding list.
+    let mut ctx = setup_clone!();
+    ctx.config().bindings = config.bindings;
+    let mut app = ctx.init_app();
+    ctx.update(&mut app, keys(BINDINGS));
+    let rows = rows_of(&app, "narrower-diff-context");
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert!(
+        !rows[0].trim_start().starts_with("- "),
+        "displaced default should not still show `-`: {rows:#?}"
+    );
+}
+
+/// Binding two different actions to the same key in user config is an error.
+#[test]
+fn conflicting_user_bindings_are_an_error() {
+    let err = crate::config::configured_with(
+        "",
+        "[delta]\n\tbind = root.stage -\n\tbind = root.unstage -\n",
+        None,
+    )
+    .err()
+    .expect("conflicting user bindings should fail");
+    let message = err.to_string();
+    assert!(message.contains("stage") && message.contains("unstage"), "{message}");
+}
