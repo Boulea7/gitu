@@ -1576,18 +1576,19 @@ impl LocalBackend {
 
     /// Give a comment saying `body`, local-only if `local` and otherwise in the draft review, to
     /// `add` to put in a thread. If `add` puts one in the draft review, the draft review is
-    /// started if there is none; returns whether `add` put it in a thread.
+    /// started if there is none; returns the comment's id if `add` put it in a thread.
     fn add_comment(
         &self,
         body: &str,
         local: bool,
         add: impl FnOnce(&mut Vec<StoredThread>, StoredComment) -> bool,
-    ) -> Res<bool> {
+    ) -> Res<Option<String>> {
         if !local && self.is_files() {
             return Err(Error::LocalPr(FILES_ARE_LOCAL_ONLY.to_owned()));
         }
         let head = self.branch_commit(&self.head)?.to_string();
         let now = chrono::Local::now().fixed_offset();
+        let id = new_id();
         let mut added = false;
         self.store.update(|file| {
             let draft = file
@@ -1597,7 +1598,7 @@ impl LocalBackend {
                 .map(|review| review.id.clone());
             let review = draft.clone().unwrap_or_else(new_id);
             let comment = StoredComment {
-                id: new_id(),
+                id: id.clone(),
                 review: (!local).then(|| review.clone()),
                 author: self.reviewer.clone(),
                 agent: self.agent.clone(),
@@ -1622,7 +1623,29 @@ impl LocalBackend {
                 });
             }
         })?;
-        Ok(added)
+        Ok(added.then_some(id))
+    }
+
+    /// Add `body` as a reply to the review thread `thread_id`, returning the reply's id. A reply
+    /// is local-only if its thread's first comment is, unless [`LocalBackend::with_bucket`] says
+    /// otherwise.
+    pub fn add_reply(&self, thread_id: &str, body: &str) -> Res<String> {
+        let local = match self.local {
+            Some(local) => local,
+            None => self
+                .store
+                .read()?
+                .threads
+                .iter()
+                .find(|t| t.id == thread_id)
+                .and_then(|t| t.comments.first())
+                .is_some_and(|c| c.review.is_none()),
+        };
+        self.add_comment(body, local, |threads, comment| {
+            let thread = threads.iter_mut().find(|t| t.id == thread_id);
+            thread.map(|thread| thread.comments.push(comment)).is_some()
+        })?
+        .ok_or_else(|| Error::LocalPr(format!("Couldn't reply: there is no thread {thread_id}")))
     }
 
     /// The PR's review threads as markdown, for `delta tui review show` (see
@@ -2682,29 +2705,8 @@ impl Backend for LocalBackend {
         self.threads_at(&self.version()?)
     }
 
-    /// A reply is local-only if its thread's first comment is, unless [`LocalBackend::with_bucket`]
-    /// says otherwise.
     fn reply(&self, thread_id: &str, body: &str) -> Res<&'static str> {
-        let local = match self.local {
-            Some(local) => local,
-            None => self
-                .store
-                .read()?
-                .threads
-                .iter()
-                .find(|t| t.id == thread_id)
-                .and_then(|t| t.comments.first())
-                .is_some_and(|c| c.review.is_none()),
-        };
-        let added = self.add_comment(body, local, |threads, comment| {
-            let thread = threads.iter_mut().find(|t| t.id == thread_id);
-            thread.map(|thread| thread.comments.push(comment)).is_some()
-        })?;
-        if !added {
-            return Err(Error::LocalPr(format!(
-                "Couldn't reply: there is no thread {thread_id}"
-            )));
-        }
+        self.add_reply(thread_id, body)?;
         Ok(ADDED)
     }
 

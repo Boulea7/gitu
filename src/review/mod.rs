@@ -545,8 +545,9 @@ pub(crate) mod cli {
                     *local,
                     *draft,
                 );
-                pr.reply(thread, &body)?;
-                Ok(())
+                let id = pr.add_reply(thread, &body)?;
+                writeln!(out, "{id}")
+                    .map_err(|e| Error::LocalPr(format!("Couldn't print the reply's id: {e}")))
             }
             ReviewCommand::Move {
                 comment,

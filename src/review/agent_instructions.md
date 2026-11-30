@@ -141,6 +141,8 @@ delta tui review show --head <branch> --base <branch>
 
    If you disagree, reply saying why, and don't make the change.
 
+   `review reply` prints the id of the comment it adds.
+
 3. To delete a comment of yours that is still local, in the draft review or local-only, find its
    id in `delta tui review show --format json`, and:
 
@@ -197,8 +199,18 @@ looking at. Then come what the message says, the thread it is about, or every th
 message about the whole PR, as `delta tui review show` prints them but in `<commit>`, and the
 command to answer it with. You don't need to run `review show`.
 
-Do what each message asks, and answer it with the command it gives. Then run
-`delta tui review listen` again. A message sent while you work
+Do what each message asks. As soon as you start on it, answer it with the command it gives,
+saying in a sentence what you are going to do. The command prints your reply's id. While you work, and when you have
+finished, replace your reply's text with what you have done so far, so that the person can follow
+your progress, using `review edit` with the id:
+
+```sh
+delta tui review edit <comment-id> <<'EOF'
+🤖 Done in the latest commit: the lock is now released before returning.
+EOF
+```
+
+Then run `delta tui review listen` again. A message sent while you work
 is kept, and the next listen prints it at once. Each message is printed only once, so run one
 listen at a time for each branch.
 

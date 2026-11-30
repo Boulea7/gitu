@@ -628,6 +628,29 @@ fn review_reply_with_an_agent_adds_the_reply_to_my_draft_review_with_its_name() 
 }
 
 #[test]
+fn review_reply_prints_the_id_of_the_comment_it_adds() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    let thread = review_file(&ctx)["threads"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let out = review_cli_with_input(
+        &ctx.dir,
+        &["reply", &thread, "--agent", "claude", "--local"],
+        "Looking.",
+    )
+    .unwrap();
+
+    let file = review_file(&ctx);
+    let id = file["threads"][0]["comments"][1]["id"].as_str().unwrap();
+    assert_eq!(out, format!("{id}\n"), "{file}");
+}
+
+#[test]
 fn review_reply_by_default_is_by_gits_user() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
