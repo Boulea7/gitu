@@ -2562,7 +2562,7 @@ impl PrSummary {
                 });
             }
             if described.mergeable == Some(MergeableState::Conflicting) {
-                parts.push(("⚠ conflicts".to_owned(), with_fg(Color::Red)));
+                parts.push(("⚠️ conflicts".to_owned(), with_fg(Color::Red)));
             }
             if let Some(decision) = described.review_decision {
                 parts.push(match decision {

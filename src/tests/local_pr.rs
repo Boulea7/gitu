@@ -3005,7 +3005,7 @@ fn pr_summary_shows_draft_ci_conflicts_and_review_decision() {
 
     let screen = super::pr::screen_text(&ctx);
     assert!(
-        screen.contains("#7 (draft) · 2 commits · CI ❌ · ⚠ conflicts · ✗ changes requested"),
+        screen.contains("#7 (draft) · 2 commits · CI ❌ · ⚠️ conflicts · ✗ changes requested"),
         "{screen}"
     );
 
@@ -3077,12 +3077,13 @@ fn pr_summary_colors_each_status_and_uses_unicode() {
 
     let screen = super::pr::screen_text(&ctx);
     assert!(
-        screen.contains("#7 (draft) · 2 commits · CI ❌ · ⚠ conflicts · ✗ changes requested"),
+        screen.contains("#7 (draft) · 2 commits · CI ❌ · ⚠️ conflicts · ✗ changes requested"),
         "{screen}"
     );
     assert_eq!(cell_of(&ctx, "#7 (draft)").fg, Color::DarkGray);
     assert_eq!(cell_of(&ctx, "CI ❌").fg, Color::Red);
-    assert_eq!(cell_of(&ctx, "⚠ conflicts").fg, Color::Red);
+    assert_eq!(cell_of(&ctx, "⚠️").fg, Color::Red);
+    assert_eq!(cell_of(&ctx, "conflicts").fg, Color::Red);
     assert_eq!(cell_of(&ctx, "changes requested").fg, Color::Red);
 
     // Open, passing CI, approved.
