@@ -688,33 +688,46 @@ pub(crate) fn apply_answer(
     let local = pr.backend.as_local().ok_or_else(|| {
         Error::LocalPr("Couldn't take GitHub's answer: the PR is not a local PR".to_owned())
     })?;
-    let checked = match answer {
-        Err(e) if opening.is_some() => Err(Error::Gh(format!(
-            "Couldn't check this branch against GitHub ({e}): it may need updating before you sync"
-        ))),
-        Err(e) => Err(e),
-        Ok(local::Answer { pr, branch }) => local.apply(pr).and_then(|_| match opening {
-            Some(said) => local
-                .compare_with_answer(branch)
-                .map_err(local::opening)
-                .map(|checked| Some((said, checked))),
-            None => Ok(None),
-        }),
+    let (applied, checked) = match answer {
+        Err(e) if opening.is_some() => (
+            false,
+            Err(Error::Gh(format!(
+                "Couldn't check this branch against GitHub ({e}): it may need updating before you sync"
+            ))),
+        ),
+        Err(e) => (false, Err(e)),
+        Ok(local::Answer { pr, branch }) => match local.apply(pr) {
+            Err(e) => (false, Err(e)),
+            Ok(()) => (
+                true,
+                match opening {
+                    Some(said) => local
+                        .compare_with_answer(branch)
+                        .map_err(local::opening)
+                        .map(|checked| Some((said, checked))),
+                    None => Ok(None),
+                },
+            ),
+        },
     };
     rebuild_status(app)?;
-    let version = pr.version.get();
-    *pr.viewed.borrow_mut() = pr.backend.viewed()?;
-    pr.repin()?;
-    match pr.version.get() == version {
-        true => app.redecorate_pr(&pr),
-        false => {
-            for screen in &mut app.state.screens {
-                if screen.pr.as_ref().is_some_and(|on| Rc::ptr_eq(on, &pr)) {
-                    screen.refresh()?;
+    if applied {
+        let version = pr.version.get();
+        *pr.viewed.borrow_mut() = pr.backend.viewed()?;
+        pr.repin()?;
+        match pr.version.get() == version {
+            true => app.redecorate_pr(&pr),
+            false => {
+                for screen in &mut app.state.screens {
+                    if screen.pr.as_ref().is_some_and(|on| Rc::ptr_eq(on, &pr)) {
+                        screen.refresh()?;
+                    }
                 }
+                app.stage_redraw();
             }
-            app.stage_redraw();
         }
+    } else {
+        app.redecorate_pr(&pr);
     }
     if let Some((said, checked)) = checked? {
         if let Some(warning) = checked

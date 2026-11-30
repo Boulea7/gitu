@@ -122,7 +122,7 @@ impl LocalBackend {
     /// The current branch's PR as this repository last recorded it, drawn while GitHub is asked
     /// for it (see [`ask`]), without asking: `None` if the branch has no local PR, or more than
     /// one, or one linked to a GitHub PR that hasn't been fetched from, or whose link records too
-    /// little of it to draw it, as an older delta wrote it, so that GitHub must be asked first.
+    /// little of it to draw it or is into another base, so that GitHub must be asked first.
     pub fn stored(repo: Rc<Repository>, github: Arc<dyn GitHub>) -> Res<Option<Self>> {
         let head = current_branch(&repo)?;
         let reviewer = reviewer(&repo)?;
@@ -134,7 +134,7 @@ impl LocalBackend {
         let file = Store::new(repo.commondir(), &head, &base, &reviewer).read()?;
         let github_pr = match file.github_pr.map(|link| link.pr()) {
             None => None,
-            Some(Some(pr)) if file.github_viewed.is_some() => Some(pr),
+            Some(Some(pr)) if pr.base_ref == base && file.github_viewed.is_some() => Some(pr),
             Some(_) => return Ok(None),
         };
         Self::build(repo, github, head, base, reviewer, github_pr, None, true).map(Some)
@@ -371,7 +371,7 @@ impl LocalBackend {
         }
         if pr.base_ref != self.base {
             // This PR's diff is against the old base, so it is to be opened again.
-            self.store.move_to(&pr.base_ref)?;
+            self.store.move_to(&pr.base_ref, Some(&pr))?;
             return Err(Error::LocalPr(format!(
                 "GitHub's PR #{} is into {}, so {head}'s local PR has moved from {} to {}, with \
                  its threads. Open it again to see it",
@@ -2396,7 +2396,8 @@ fn find_pr(
                 )));
             }
             if base != pr.base_ref {
-                Store::new(repo.commondir(), head, &base, reviewer).move_to(&pr.base_ref)?;
+                Store::new(repo.commondir(), head, &base, reviewer)
+                    .move_to(&pr.base_ref, Some(&pr))?;
             }
             Ok((pr.base_ref.clone(), Some(pr), None))
         }
@@ -3359,8 +3360,10 @@ impl Store {
     }
 
     /// Move the local PR to the base `base`, with its threads, drafts and messages, as when its
-    /// GitHub PR is into another base. The branch must have no local PR into `base`.
-    fn move_to(&self, base: &str) -> Res<()> {
+    /// GitHub PR is into another base. The branch must have no local PR into `base`. When
+    /// `github_pr` is given, update the recorded link to it and clear the cached Viewed checkboxes
+    /// so they are fetched for the new base.
+    fn move_to(&self, base: &str, github_pr: Option<&GitHubPr>) -> Res<()> {
         let moved = Self {
             path: self.path.with_file_name(Self::file_name(&self.head, base)),
             head: self.head.clone(),
@@ -3377,6 +3380,10 @@ impl Store {
         }
         let mut file = self.read()?;
         file.base = base.to_owned();
+        if let Some(pr) = github_pr {
+            file.github_pr = Some(GitHubLink::of(pr));
+            file.github_viewed = None;
+        }
         moved.write(file)?;
         fs::remove_file(&self.path).map_err(|e| self.error("remove", e))
     }
