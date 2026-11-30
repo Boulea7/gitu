@@ -712,6 +712,54 @@ fn x_ticks_and_unticks_the_file_on_github() {
     assert!(line_with(&ctx, "added.txt").contains("[ ]"));
 }
 
+/// As on GitHub, ticking a file folds it and unticking it unfolds it.
+#[test]
+fn x_folds_the_file_it_ticks_and_unfolds_the_file_it_unticks() {
+    let mut ctx = setup_clone!();
+    let github = setup(&ctx);
+    let mut app = init_app(&mut ctx, &github);
+    ctx.update(&mut app, keys("OO/added.txt<enter>"));
+    let shows_content = |ctx: &TestContext| {
+        ctx.redact_buffer()
+            .lines()
+            .any(|row| row.contains("added") && !row.contains("added.txt"))
+    };
+    assert!(shows_content(&ctx), "{}", ctx.redact_buffer());
+
+    ctx.update(&mut app, keys("x"));
+    assert!(!shows_content(&ctx), "{}", ctx.redact_buffer());
+
+    ctx.update(&mut app, keys("x"));
+    assert!(shows_content(&ctx), "{}", ctx.redact_buffer());
+}
+
+/// x on a line of a file folds the whole file, and leaves the cursor on it.
+#[test]
+fn x_on_a_line_folds_its_file_and_moves_the_cursor_onto_the_file() {
+    let mut ctx = setup_clone!();
+    let github = setup(&ctx);
+    github
+        .viewed
+        .borrow_mut()
+        .insert("lines.txt".to_owned(), ViewedState::Unviewed);
+    let mut app = init_app(&mut ctx, &github);
+    ctx.update(&mut app, keys("OO/new<enter>"));
+
+    ctx.update(&mut app, keys("x"));
+
+    let screen = ctx.redact_buffer();
+    assert!(!screen.contains("new"), "{screen}");
+    assert!(
+        matches!(
+            app.screen().get_selected_item().data,
+            crate::item_data::ItemData::Delta { .. }
+        ),
+        "{screen}"
+    );
+    ctx.update(&mut app, keys("x"));
+    assert_eq!(github.viewed.borrow()["lines.txt"], ViewedState::Unviewed);
+}
+
 #[test]
 fn refresh_reads_the_checkboxes_again() {
     let mut ctx = setup_clone!();
