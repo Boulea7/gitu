@@ -712,7 +712,7 @@ fn build(file: Figment, git: Figment) -> Res<Config> {
     }
     let bindings = Bindings::try_from(menus)?.set_by_user(&default_bindings.menus, |path| {
         users(&format!("bindings.{path}"))
-    });
+    })?;
     let picker_bindings = PickerBindings::try_from(bindings_config.picker)?;
     check_feature_keys(&general.diff_renderer.feature_keys, &bindings)?;
 

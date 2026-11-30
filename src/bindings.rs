@@ -75,25 +75,74 @@ impl TryFrom<BTreeMap<Menu, BTreeMap<Op, Vec<String>>>> for Bindings {
 
 impl Bindings {
     /// Says which bindings the user set, given whether they set each binding's
-    /// path (`root.move_down`), and the default bindings.
+    /// path (`root.move_down`), and the default bindings. User-set bindings displace
+    /// conflicting default bindings in the same menu; two user-set bindings that conflict
+    /// with each other are an error.
     pub(crate) fn set_by_user(
         mut self,
         defaults: &BTreeMap<Menu, BTreeMap<Op, Vec<String>>>,
         is_set: impl Fn(&str) -> bool,
-    ) -> Self {
+    ) -> Result<Self, Error> {
+        let is_user =
+            |menu: Menu, op: &Op| is_set(&format!("{}.{}", menu.as_ref(), op.config_name()));
+
+        let user_bindings: Vec<&Binding> =
+            self.vec.iter().filter(|b| is_user(b.menu, &b.op)).collect();
+
+        let mut conflicts = Vec::new();
+        for (i, a) in user_bindings.iter().enumerate() {
+            for b in &user_bindings[i + 1..] {
+                if a.menu == b.menu && a.op != b.op && keys_conflict(&a.keys, &b.keys) {
+                    conflicts.push(format!(
+                        "- {}.{} = {} conflicts with {}.{} = {}",
+                        a.menu.as_ref(),
+                        a.op.config_name(),
+                        a.raw,
+                        b.menu.as_ref(),
+                        b.op.config_name(),
+                        b.raw,
+                    ));
+                }
+            }
+        }
+        if !conflicts.is_empty() {
+            return Err(Error::Bindings {
+                bad_key_bindings: conflicts,
+            });
+        }
+
+        let user_keys: Vec<(Menu, Vec<(KeyModifiers, KeyCode)>)> = user_bindings
+            .into_iter()
+            .map(|b| (b.menu, b.keys.clone()))
+            .collect();
+
+        self.vec.retain(|b| {
+            is_user(b.menu, &b.op)
+                || !user_keys
+                    .iter()
+                    .any(|(m, k)| *m == b.menu && keys_conflict(&b.keys, k))
+        });
+
         for listed in &mut self.table {
-            listed.set_by_user = is_set(&format!(
-                "{}.{}",
-                listed.menu.as_ref(),
-                listed.op.config_name()
-            ));
+            listed.set_by_user = is_user(listed.menu, &listed.op);
             listed.default = defaults
                 .get(&listed.menu)
                 .and_then(|ops| ops.get(&listed.op))
                 .cloned()
                 .unwrap_or_default();
+            if !listed.set_by_user {
+                listed.keys.retain(|raw| {
+                    key_parser::parse_config_keys(raw)
+                        .ok()
+                        .is_none_or(|(_, parsed)| {
+                            !user_keys
+                                .iter()
+                                .any(|(m, k)| *m == listed.menu && keys_conflict(&parsed, k))
+                        })
+                });
+            }
         }
-        self
+        Ok(self)
     }
 
     /// Every operation each menu can bind, in order of menu.
@@ -157,6 +206,12 @@ impl Bindings {
             })
             .filter(move |keybind| keybind.menu == expected)
     }
+}
+
+/// Whether two key sequences in the same menu conflict (are equal or one is a prefix of the
+/// other, which would make `handle_key_input` wait ambiguously).
+fn keys_conflict(a: &[(KeyModifiers, KeyCode)], b: &[(KeyModifiers, KeyCode)]) -> bool {
+    a.starts_with(b) || b.starts_with(a)
 }
 
 pub(crate) struct Binding {

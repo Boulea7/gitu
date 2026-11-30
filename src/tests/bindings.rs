@@ -160,8 +160,7 @@ fn user_binding_overrides_conflicting_default_binding() {
     use crate::ops::Op;
     use crossterm::event::{KeyCode, KeyModifiers};
 
-    let config =
-        crate::config::configured("", "[delta]\n\tbind = root.search-backward -\n");
+    let config = crate::config::configured("", "[delta]\n\tbind = root.search-backward -\n");
     let minus = [(KeyModifiers::NONE, KeyCode::Char('-'))];
     let matched: Vec<Op> = config
         .bindings
@@ -194,5 +193,8 @@ fn conflicting_user_bindings_are_an_error() {
     .err()
     .expect("conflicting user bindings should fail");
     let message = err.to_string();
-    assert!(message.contains("stage") && message.contains("unstage"), "{message}");
+    assert!(
+        message.contains("stage") && message.contains("unstage"),
+        "{message}"
+    );
 }
