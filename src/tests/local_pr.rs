@@ -650,6 +650,147 @@ fn review_reply_prints_the_id_of_the_comment_it_adds() {
     assert_eq!(out, format!("{id}\n"), "{file}");
 }
 
+/// A thread with my comment in the draft review, and its id.
+fn thread_with_my_comment(ctx: &mut TestContext) -> String {
+    let mut app = init_app(ctx);
+    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    review_file(ctx)["threads"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn review_progress_adds_an_unfinished_local_only_comment_and_replaces_its_text() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let thread = thread_with_my_comment(&mut ctx);
+
+    review_cli_with_input(
+        &ctx.dir,
+        &["progress", &thread, "--agent", "claude"],
+        "Reading.\n",
+    )
+    .unwrap();
+    review_cli_with_input(
+        &ctx.dir,
+        &["progress", &thread, "--agent", "claude"],
+        "Fixing.\n",
+    )
+    .unwrap();
+
+    let file = review_file(&ctx);
+    let comments = file["threads"][0]["comments"].as_array().unwrap();
+    assert_eq!(comments.len(), 2, "{file}");
+    assert_eq!(comments[1]["agent"], "claude", "{file}");
+    assert_eq!(comments[1]["body"], "Fixing.", "{file}");
+    assert_eq!(comments[1]["unfinished"], true, "{file}");
+    assert_eq!(comments[1]["review"], serde_json::Value::Null, "{file}");
+    let markdown = review_cli(&ctx.dir, &["show"]);
+    assert!(
+        markdown.contains("**claude** (local-only, unfinished, "),
+        "{markdown}"
+    );
+    let json = review_cli(&ctx.dir, &["show", "--format", "json"]);
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        json["threads"][0]["comments"][1]["unfinished"], true,
+        "{json}"
+    );
+    assert_eq!(
+        json["threads"][0]["comments"][0]["unfinished"], false,
+        "{json}"
+    );
+}
+
+#[test]
+fn review_reply_replaces_the_agents_unfinished_comment() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let thread = thread_with_my_comment(&mut ctx);
+    review_cli_with_input(
+        &ctx.dir,
+        &["progress", &thread, "--agent", "claude"],
+        "Reading.\n",
+    )
+    .unwrap();
+    let unfinished = review_file(&ctx)["threads"][0]["comments"][1]["id"].clone();
+
+    review_cli_with_input(
+        &ctx.dir,
+        &["reply", &thread, "--agent", "claude"],
+        "Agreed.\n",
+    )
+    .unwrap();
+
+    let file = review_file(&ctx);
+    let comments = file["threads"][0]["comments"].as_array().unwrap();
+    assert_eq!(comments.len(), 2, "{file}");
+    assert_eq!(comments[1]["id"], unfinished, "{file}");
+    assert_eq!(comments[1]["body"], "Agreed.", "{file}");
+    assert!(comments[1].get("unfinished").is_none(), "{file}");
+    // In the draft review, as a reply to a thread whose first comment is in it.
+    assert_eq!(comments[1]["review"], file["reviews"][0]["id"], "{file}");
+}
+
+#[test]
+fn review_reply_by_another_agent_leaves_the_unfinished_comment() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let thread = thread_with_my_comment(&mut ctx);
+    review_cli_with_input(
+        &ctx.dir,
+        &["progress", &thread, "--agent", "claude"],
+        "Reading.\n",
+    )
+    .unwrap();
+
+    review_cli_with_input(&ctx.dir, &["reply", &thread, "--agent", "other"], "Hi.\n").unwrap();
+
+    let file = review_file(&ctx);
+    let comments = file["threads"][0]["comments"].as_array().unwrap();
+    assert_eq!(comments.len(), 3, "{file}");
+    assert_eq!(comments[1]["unfinished"], true, "{file}");
+}
+
+#[test]
+fn review_progress_without_an_agent_is_an_error() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let thread = thread_with_my_comment(&mut ctx);
+
+    let result = review_cli_with_input(&ctx.dir, &["progress", &thread], "Reading.\n");
+
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("--agent"), "{error}");
+}
+
+#[test]
+fn moving_an_unfinished_comment_to_the_draft_review_is_an_error() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let thread = thread_with_my_comment(&mut ctx);
+    review_cli_with_input(
+        &ctx.dir,
+        &["progress", &thread, "--agent", "claude"],
+        "Reading.\n",
+    )
+    .unwrap();
+    let id = review_file(&ctx)["threads"][0]["comments"][1]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let result = review_cli_with_input(&ctx.dir, &["move", &id, "--draft"], "");
+
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("unfinished"), "{error}");
+    assert_eq!(
+        review_file(&ctx)["threads"][0]["comments"][1]["review"],
+        serde_json::Value::Null
+    );
+}
+
 #[test]
 fn review_reply_by_default_is_by_gits_user() {
     let mut ctx = setup_clone!();
@@ -3439,6 +3580,43 @@ fn a_thread_stops_pulsing_when_an_agent_replies_in_it() {
 
     draw_at(&mut ctx, &mut app, since);
     assert_eq!(bar_color(&ctx, "hello"), Color::Blue);
+}
+
+/// An agent's unfinished comment, which `review progress` writes, does not end the pulse, and
+/// says it is being written while the thread pulses, and that it is unfinished once it stops.
+#[test]
+fn a_thread_keeps_pulsing_while_an_agent_writes_its_progress_in_it() {
+    use crate::style::Color;
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    super::pr::with_options(&mut ctx, PULSE_OPTIONS);
+    let mut app = init_app(&mut ctx);
+    ctx.update(
+        &mut app,
+        keys("OO/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
+    );
+    review_cli(&ctx.dir, &["listen"]);
+    let since = delivered_at(&ctx, 0);
+    let thread = review_file(&ctx)["threads"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    review_cli_with_input(
+        &ctx.dir,
+        &["progress", &thread, "--agent", "claude"],
+        "Reading.\n",
+    )
+    .unwrap();
+    ctx.update(&mut app, keys("gr"));
+
+    draw_at(&mut ctx, &mut app, since);
+    assert_eq!(bar_color(&ctx, "hello"), Color::Red);
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("(local-only, writing)"), "{screen}");
+    draw_at(&mut ctx, &mut app, since + chrono::Duration::seconds(62));
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("(local-only, unfinished)"), "{screen}");
 }
 
 /// The agent listening for the next message, as it does once it has done what the last asked,
