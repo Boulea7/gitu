@@ -2938,6 +2938,30 @@ fn a_branch_ahead_of_its_pr_says_so_and_how_to_push() {
     assert!(screen.contains("git push origin feature"), "{screen}");
 }
 
+/// An out-of-step PR warning is styled in yellow and separated from the diff by a blank line.
+#[test]
+fn pr_warning_is_styled_yellow_with_a_blank_line_before_the_diff() {
+    use crate::style::Color;
+    let mut ctx = setup_clone!();
+    let github = setup(&ctx);
+    commit(&ctx.dir, "more.txt", "more\n");
+    let mut app = init_app(&mut ctx, &github);
+
+    ctx.update(&mut app, keys("OO"));
+
+    assert_eq!(cell(&ctx, "Your local branch", 'Y').fg, Color::Yellow);
+    let buffer = ctx.redact_buffer();
+    let lines: Vec<&str> = buffer.lines().collect();
+    let diff_row = lines
+        .iter()
+        .position(|line| line.contains("added: added.txt"))
+        .unwrap_or_else(|| panic!("no diff row:\n{buffer}"));
+    assert!(
+        diff_row > 0 && lines[diff_row - 1].trim_end_matches('|').trim().is_empty(),
+        "expected blank line before diff:\n{buffer}"
+    );
+}
+
 /// Alt+up in the thread view's filter steps back through what was typed there before, and narrows
 /// the view to it.
 #[test]
