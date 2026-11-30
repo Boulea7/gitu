@@ -733,6 +733,44 @@ fn review_reply_replaces_the_agents_unfinished_comment() {
     assert_eq!(comments[1]["review"], file["reviews"][0]["id"], "{file}");
 }
 
+/// The agent's progress, and its reply, go after the comments written since its last progress,
+/// so that the thread stays in the order its comments were written.
+#[test]
+fn review_progress_and_reply_go_after_comments_written_since_the_last_progress() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let thread = thread_with_my_comment(&mut ctx);
+    let progress = |ctx: &TestContext, body: &str| {
+        review_cli_with_input(&ctx.dir, &["progress", &thread, "--agent", "claude"], body).unwrap();
+    };
+    let bodies = |ctx: &TestContext| {
+        let file = review_file(ctx);
+        file["threads"][0]["comments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["body"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+
+    progress(&ctx, "Reading.\n");
+    review_cli_with_input(&ctx.dir, &["reply", &thread], "Keep me posted.\n").unwrap();
+    progress(&ctx, "Fixing.\n");
+    assert_eq!(bodies(&ctx), ["hello", "Keep me posted.", "Fixing."]);
+
+    review_cli_with_input(&ctx.dir, &["reply", &thread], "And then?\n").unwrap();
+    review_cli_with_input(
+        &ctx.dir,
+        &["reply", &thread, "--agent", "claude"],
+        "Fixed.\n",
+    )
+    .unwrap();
+    assert_eq!(
+        bodies(&ctx),
+        ["hello", "Keep me posted.", "And then?", "Fixed."]
+    );
+}
+
 #[test]
 fn review_reply_by_another_agent_leaves_the_unfinished_comment() {
     let mut ctx = setup_clone!();
