@@ -3727,6 +3727,38 @@ fn a_message_about_the_pr_pulses_the_threads_whose_last_comment_is_mine() {
     assert_eq!(bar_color(&ctx, "Agent here."), Color::Blue);
 }
 
+/// For a message about the whole PR, an agent's progress in a thread, which comes after my
+/// comment there, does not end the thread's pulse.
+#[test]
+fn a_message_about_the_pr_keeps_pulsing_a_thread_with_the_agents_progress_in_it() {
+    use crate::style::Color;
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    super::pr::with_options(&mut ctx, PULSE_OPTIONS);
+    let mut app = init_app(&mut ctx);
+    ctx.update(
+        &mut app,
+        keys("OO/new<enter>ihello<ctrl+s>gg@please respond<enter>"),
+    );
+    review_cli(&ctx.dir, &["listen"]);
+    let thread = review_file(&ctx)["threads"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    review_cli_with_input(
+        &ctx.dir,
+        &["progress", &thread, "--agent", "claude"],
+        "Reading.\n",
+    )
+    .unwrap();
+    ctx.update(&mut app, keys("gr"));
+    let since = delivered_at(&ctx, 0);
+
+    draw_at(&mut ctx, &mut app, since);
+
+    assert_eq!(bar_color(&ctx, "hello"), Color::Red);
+}
+
 /// An agent in another worktree listens to a branch's PR with `--head`, and a message says which
 /// PR it is about.
 #[test]
