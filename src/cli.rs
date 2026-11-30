@@ -225,7 +225,7 @@ pub enum ReviewCommand {
         #[clap(long)]
         base: Option<String>,
     },
-    /// Sync the PR with GitHub: copy GitHub's reviews into the local PR, and add every draft
+    /// Sync reviews with GitHub: copy GitHub's reviews into the local PR, and add every draft
     /// comment to your pending review there. With no draft comments, it only copies GitHub's
     /// reviews. Local-only comments are never posted. It never pushes or pulls: the branch must be
     /// where GitHub has it, and otherwise it says which command makes them agree.

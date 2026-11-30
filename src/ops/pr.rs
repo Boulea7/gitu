@@ -282,7 +282,7 @@ impl OpTrait for PrSync {
     }
 
     fn display(&self, _state: &State) -> String {
-        "sync with GitHub".into()
+        "sync reviews with GitHub".into()
     }
 }
 
