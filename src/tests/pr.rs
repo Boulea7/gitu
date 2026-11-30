@@ -2267,10 +2267,10 @@ fn ctrl_s_adds_a_new_comment_on_the_line_to_your_draft_review() {
     assert!(line_with(&ctx, "CI [").contains("draft"), "{screen}");
 }
 
-/// A new comment's line is numbered against the PR's head on GitHub, so it is
-/// not posted from another commit; what was written is kept.
+/// A new comment is written to the local PR, not straight to GitHub, so it can be added when
+/// HEAD is ahead of the PR's head on GitHub (for example, with a local-only commit).
 #[test]
-fn a_new_comment_is_not_posted_while_head_is_not_the_prs() {
+fn a_new_comment_can_be_added_while_head_is_ahead_of_githubs_pr() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
     let github = Arc::new(FakeGitHub {
@@ -2286,8 +2286,13 @@ fn a_new_comment_is_not_posted_while_head_is_not_the_prs() {
 
     assert!(github.posted.borrow().is_empty());
     let screen = ctx.redact_buffer();
+    assert!(
+        !screen.contains("New comment"),
+        "the box is gone:\n{screen}"
+    );
+    assert!(!screen.contains("Cannot comment"), "{screen}");
     assert!(screen.contains("hello"), "{screen}");
-    assert!(screen.contains("Cannot comment"), "{screen}");
+    assert!(line_with(&ctx, "CI [").contains("draft"), "{screen}");
 }
 
 #[test]
