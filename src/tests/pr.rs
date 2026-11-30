@@ -809,6 +809,31 @@ fn o_on_the_summary_opens_the_pr_on_github() {
     assert_eq!(*github.opened.borrow(), vec![PR_URL.to_owned()]);
 }
 
+/// O o opens the PR's page on GitHub from anywhere on the PR's screen, without going to the top.
+#[test]
+fn o_o_from_a_diff_line_opens_the_pr_on_github() {
+    let mut ctx = setup_clone!();
+    let github = setup(&ctx);
+    let mut app = init_app(&mut ctx, &github);
+    ctx.update(&mut app, keys("OO/new<enter>"));
+
+    ctx.update(&mut app, keys("Oo"));
+
+    assert_eq!(*github.opened.borrow(), vec![PR_URL.to_owned()]);
+}
+
+/// O o off a PR screen opens the current branch's PR on GitHub.
+#[test]
+fn o_o_outside_a_pr_screen_opens_the_current_branch_pr_on_github() {
+    let mut ctx = setup_clone!();
+    let github = setup(&ctx);
+    let mut app = init_app(&mut ctx, &github);
+
+    ctx.update(&mut app, keys("Oo"));
+
+    assert_eq!(*github.opened.borrow(), vec![PR_URL.to_owned()]);
+}
+
 #[test]
 fn o_opens_an_added_line_on_github() {
     let mut ctx = setup_clone!();

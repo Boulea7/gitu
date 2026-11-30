@@ -1713,6 +1713,23 @@ fn o_on_the_summary_of_a_pr_not_on_github_says_so() {
     );
 }
 
+/// O o on a PR not on GitHub says so.
+#[test]
+fn o_o_on_a_pr_not_on_github_says_so() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("OO/new<enter>"));
+
+    ctx.update(&mut app, keys("Oo"));
+
+    assert!(
+        ctx.redact_buffer().contains("This PR is not on GitHub"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
 /// Each comment is drawn, over comment-style, in the style of where it is: local-only, in the draft
 /// review, in my pending review on GitHub, which says so, or in a submitted review.
 #[test]
