@@ -317,6 +317,7 @@ impl GitHub for FakeGitHub {
             pending: false,
             reactions: vec![],
             agent: None,
+            session: None,
         });
         drop(threads);
         self.reply_lost()?;
@@ -546,6 +547,7 @@ pub(super) fn thread(
                 pending: false,
                 reactions: vec![],
                 agent: None,
+                session: None,
             })
             .collect(),
     }

@@ -4184,3 +4184,102 @@ fn i_on_my_own_comment_replies_to_it() {
     assert_eq!(comments[0]["body"], "hello", "{file}");
     assert_eq!(comments[1]["body"], "a reply", "{file}");
 }
+
+/// `ctx` with the command `go`, bound to `t`, writing `{agent-session}` to `.git/session`.
+fn with_session_command(ctx: &mut TestContext) {
+    let config = ctx.config();
+    config.general.commands.insert(
+        "go".to_owned(),
+        "echo {agent-session} > .git/session".to_owned(),
+    );
+    config
+        .general
+        .diff_renderer
+        .feature_keys
+        .insert("go".to_owned(), 't');
+}
+
+/// An agent can leave its session, such as the tmux pane it runs in, with what it writes, and a
+/// command's `{agent-session}` is the last session left in the thread under the cursor.
+#[test]
+fn a_command_is_given_the_session_an_agent_left_in_the_thread_under_the_cursor() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_session_command(&mut ctx);
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    let thread = review_file(&ctx)["threads"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for session in ["%1", "%2"] {
+        review_cli_with_input(
+            &ctx.dir,
+            &[
+                "reply",
+                &thread,
+                "--agent",
+                "claude",
+                "--agent-session",
+                session,
+            ],
+            "On it.\n",
+        )
+        .unwrap();
+    }
+    ctx.update(&mut app, keys("gr/hello<enter>"));
+
+    ctx.update(&mut app, keys("t"));
+
+    let session = fs::read_to_string(ctx.dir.join(".git/session"))
+        .unwrap_or_else(|e| panic!("{e}: {}", ctx.redact_buffer()));
+    assert_eq!(session, "%2\n");
+}
+
+/// The session an agent leaves with a comment starting a thread is the thread's session.
+#[test]
+fn a_command_is_given_the_session_an_agent_left_with_the_comment_starting_the_thread() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_session_command(&mut ctx);
+    review_cli_with_input(
+        &ctx.dir,
+        &[
+            "comment",
+            "--path",
+            "lines.txt",
+            "--line",
+            "2",
+            "--agent",
+            "claude",
+            "--agent-session",
+            "%1",
+        ],
+        "Why?\n",
+    )
+    .unwrap();
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("OO/Why<enter>"));
+
+    ctx.update(&mut app, keys("t"));
+
+    let session = fs::read_to_string(ctx.dir.join(".git/session"))
+        .unwrap_or_else(|e| panic!("{e}: {}", ctx.redact_buffer()));
+    assert_eq!(session, "%1\n");
+}
+
+/// A command asking for `{agent-session}` on a thread where no agent left one is not run, and says why.
+#[test]
+fn a_command_needing_a_session_is_not_run_on_a_thread_without_one() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_session_command(&mut ctx);
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>/hello<enter>"));
+
+    ctx.update(&mut app, keys("t"));
+
+    assert!(!ctx.dir.join(".git/session").exists());
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("{agent-session}"), "{screen}");
+}

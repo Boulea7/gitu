@@ -121,8 +121,9 @@ pub struct GeneralConfig {
     pub read_only: ReadOnly,
     /// Shell commands, by name, run by the keys `diff_renderer.feature_keys`
     /// gives them, with `{commit}`, `{file}` and `{branch}` filled in from what
-    /// is under the cursor, `{command}` from the git command the screen is
-    /// showing, and `{input}` from a prompt.
+    /// is under the cursor, `{agent-session}` from the last session an agent left in
+    /// the review thread under the cursor, `{command}` from the git command the
+    /// screen is showing, and `{input}` from a prompt.
     #[serde(default)]
     pub commands: BTreeMap<String, String>,
     /// git commands, by name, opened as a screen by the keys

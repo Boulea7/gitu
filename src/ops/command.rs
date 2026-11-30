@@ -160,6 +160,7 @@ fn values_or_say_why(
         ("{commit}", commit_of(target)),
         ("{file}", file_of(target)),
         ("{branch}", branch_of(target)),
+        ("{agent-session}", session_of(app, target)),
     ] {
         if !template.contains(placeholder) {
             continue;
@@ -189,6 +190,12 @@ fn values_or_say_why(
         values.push((INPUT, input));
     }
     Ok(Some(values))
+}
+
+/// The last session an agent left in the review thread under the cursor.
+fn session_of(app: &App, target: &ItemData) -> Option<String> {
+    let (thread_id, _) = crate::ops::pr::comment_of(target)?;
+    app.screen().pr.as_ref()?.session(&thread_id)
 }
 
 /// `template` with each placeholder in `values` replaced by `written` of its

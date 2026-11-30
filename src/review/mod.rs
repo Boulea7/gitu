@@ -166,6 +166,8 @@ pub(crate) struct Comment {
     pub author: String,
     /// The name of the agent that wrote it as its author, if one did.
     pub agent: Option<String>,
+    /// Where the agent that wrote it runs, as it said, for a command's `{agent-session}`.
+    pub session: Option<String>,
     pub body: String,
     /// The comment's page, when the backend has pages.
     pub url: Option<String>,
@@ -418,6 +420,18 @@ impl OpenPr {
             .cloned()
     }
 
+    /// The last session an agent left in the thread `thread_id`, as last read.
+    pub fn session(&self, thread_id: &str) -> Option<String> {
+        self.threads
+            .borrow()
+            .iter()
+            .find(|thread| thread.id == thread_id)?
+            .comments
+            .iter()
+            .rev()
+            .find_map(|comment| comment.session.clone())
+    }
+
     /// What is drawn after the name of the file at `path`: how many comments its unresolved
     /// review threads have, as `[3 comments]`, or `None` when it has none.
     pub fn comment_count(&self, path: &str) -> Option<String> {
@@ -510,6 +524,7 @@ pub(crate) mod cli {
                 line,
                 side,
                 agent,
+                agent_session,
                 local,
                 draft,
                 head,
@@ -517,7 +532,7 @@ pub(crate) mod cli {
             } => {
                 let body = read_body(input, "comment")?;
                 let pr = with_bucket(
-                    pr_by(repo, Arc::clone(&github), head, base, agent)?,
+                    pr_by(repo, Arc::clone(&github), head, base, agent, agent_session)?,
                     *local,
                     *draft,
                 );
@@ -536,6 +551,7 @@ pub(crate) mod cli {
             ReviewCommand::Reply {
                 thread,
                 agent,
+                agent_session,
                 local,
                 draft,
                 head,
@@ -543,7 +559,7 @@ pub(crate) mod cli {
             } => {
                 let body = read_body(input, "reply")?;
                 let pr = with_bucket(
-                    pr_by(repo, Arc::clone(&github), head, base, agent)?,
+                    pr_by(repo, Arc::clone(&github), head, base, agent, agent_session)?,
                     *local,
                     *draft,
                 );
@@ -554,11 +570,13 @@ pub(crate) mod cli {
             ReviewCommand::Progress {
                 thread,
                 agent,
+                agent_session,
                 head,
                 base,
             } => {
                 let body = read_body(input, "progress")?;
-                pr_by(repo, Arc::clone(&github), head, base, agent)?.progress(thread, &body)
+                pr_by(repo, Arc::clone(&github), head, base, agent, agent_session)?
+                    .progress(thread, &body)
             }
             ReviewCommand::Move {
                 comment,
@@ -566,9 +584,10 @@ pub(crate) mod cli {
                 head,
                 base,
                 ..
-            } => pr_by(repo, Arc::clone(&github), head, base, &None)?.move_comment(comment, *local),
+            } => pr_by(repo, Arc::clone(&github), head, base, &None, &None)?
+                .move_comment(comment, *local),
             ReviewCommand::Fetch { head, base } => {
-                let pr = pr_by(repo, Arc::clone(&github), head, base, &None)?;
+                let pr = pr_by(repo, Arc::clone(&github), head, base, &None, &None)?;
                 pr.fetch(&github_backend(&pr, github)?)
             }
             ReviewCommand::Edit {
@@ -578,7 +597,7 @@ pub(crate) mod cli {
                 base,
             } => {
                 let body = read_body(input, "comment")?;
-                pr_by(repo, Arc::clone(&github), head, base, &None)?.edit(
+                pr_by(repo, Arc::clone(&github), head, base, &None, &None)?.edit(
                     comment,
                     &body,
                     consent(*publish),
@@ -589,7 +608,7 @@ pub(crate) mod cli {
                 publish,
                 head,
                 base,
-            } => pr_by(repo, Arc::clone(&github), head, base, &None)?
+            } => pr_by(repo, Arc::clone(&github), head, base, &None, &None)?
                 .delete(comment, consent(*publish)),
             ReviewCommand::Show {
                 format: ShowFormat::Json,
@@ -666,7 +685,8 @@ pub(crate) mod cli {
         Ok(GitHubBackend { github, pr })
     }
 
-    /// The local PR `head` into `base`, whose comments are labelled with `agent`'s name if given.
+    /// The local PR `head` into `base`, whose comments are labelled with `agent`'s name, and carry
+    /// its `session`, if given.
     /// It isn't compared with GitHub, as opening the PR and sync compare it: what an agent writes
     /// is about the branch as it is here.
     fn pr_by(
@@ -675,10 +695,11 @@ pub(crate) mod cli {
         head: &Option<String>,
         base: &Option<String>,
         agent: &Option<String>,
+        session: &Option<String>,
     ) -> Res<LocalBackend> {
         let pr = local_pr(repo, github, head, base)?;
         Ok(match agent {
-            Some(agent) => pr.with_agent(agent.clone()),
+            Some(agent) => pr.with_agent(agent.clone(), session.clone()),
             None => pr,
         })
     }

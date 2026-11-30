@@ -210,6 +210,10 @@ pub enum ReviewCommand {
         /// The name of the agent writing the comment, shown with it.
         #[clap(long)]
         agent: Option<String>,
+        /// Where the agent runs, such as its tmux pane, for a command bound to a key in delta tui to
+        /// reach it with {agent-session}.
+        #[clap(long, requires = "agent")]
+        agent_session: Option<String>,
         /// Make the comment local-only: sync never posts it to GitHub.
         #[clap(long, conflicts_with = "draft")]
         local: bool,
@@ -244,6 +248,10 @@ pub enum ReviewCommand {
         /// The name of the agent writing the reply, shown with it.
         #[clap(long)]
         agent: Option<String>,
+        /// Where the agent runs, such as its tmux pane, for a command bound to a key in delta tui to
+        /// reach it with {agent-session}.
+        #[clap(long, requires = "agent")]
+        agent_session: Option<String>,
         /// Make the reply local-only: sync never posts it to GitHub.
         #[clap(long, conflicts_with = "draft")]
         local: bool,
@@ -264,6 +272,10 @@ pub enum ReviewCommand {
         /// The name of the agent writing the progress, shown with it.
         #[clap(long)]
         agent: Option<String>,
+        /// Where the agent runs, such as its tmux pane, for a command bound to a key in delta tui to
+        /// reach it with {agent-session}.
+        #[clap(long, requires = "agent")]
+        agent_session: Option<String>,
         #[clap(long)]
         head: Option<String>,
         #[clap(long)]

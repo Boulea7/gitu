@@ -36,6 +36,8 @@ pub(crate) struct LocalBackend {
     reviewer: String,
     /// The agent writing as the reviewer, whose name labels the comments it writes.
     agent: Option<String>,
+    /// Where the agent runs, as it said, which the comments it writes carry.
+    session: Option<String>,
     /// Whether comments written are local-only (true) or in the draft review (false), when
     /// said; by default, a new thread is in the draft review, and a reply is local-only if its
     /// thread's first comment is.
@@ -163,6 +165,7 @@ impl LocalBackend {
             base_ref,
             reviewer,
             agent: None,
+            session: None,
             local: None,
             store,
             github: Arc::clone(&github),
@@ -202,6 +205,7 @@ impl LocalBackend {
             head,
             reviewer,
             agent: None,
+            session: None,
             local: Some(true),
             github,
             linked: RefCell::new(None),
@@ -992,6 +996,7 @@ impl LocalBackend {
                         id: comment.id.clone(),
                         author: comment.author.clone(),
                         agent: comment.agent.clone(),
+                        session: comment.session.clone(),
                         body: comment.body.clone(),
                         url: comment.url.clone(),
                         created_at: comment.created_at,
@@ -1284,6 +1289,7 @@ impl LocalBackend {
                         review: Some(review_of[&c.id].clone()),
                         author: c.author.clone(),
                         agent: None,
+                        session: None,
                         body: c.body.clone(),
                         created_at: c.created_at,
                         github: Some(c.id.clone()),
@@ -1475,10 +1481,12 @@ impl LocalBackend {
         }
     }
 
-    /// The same PR, with the comments written labelled with the name `agent`.
-    pub fn with_agent(self, agent: String) -> Self {
+    /// The same PR, with the comments written labelled with the name `agent`, and carrying its
+    /// `session`.
+    pub fn with_agent(self, agent: String, session: Option<String>) -> Self {
         Self {
             agent: Some(agent),
+            session,
             ..self
         }
     }
@@ -1617,6 +1625,7 @@ impl LocalBackend {
                 review: (!local).then(|| review.clone()),
                 author: self.reviewer.clone(),
                 agent: self.agent.clone(),
+                session: self.session.clone(),
                 body: body.to_owned(),
                 created_at: now,
                 github: None,
@@ -3180,6 +3189,9 @@ struct StoredComment {
     /// The name of the agent that wrote the comment as the reviewer, if one did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agent: Option<String>,
+    /// Where that agent runs, as it said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session: Option<String>,
     body: String,
     created_at: chrono::DateTime<chrono::FixedOffset>,
     /// The comment's id on GitHub, once it has been posted there.

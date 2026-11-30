@@ -207,6 +207,7 @@ impl GitHub for User {
                             unfinished: false,
                             reactions: vec![],
                             agent: None,
+                            session: None,
                         })
                     })
                     .collect(),

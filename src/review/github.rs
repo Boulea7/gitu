@@ -914,6 +914,7 @@ fn parse_threads(output: &str) -> serde_json::Result<Vec<Thread>> {
                             local_only: false,
                             unfinished: false,
                             agent: None,
+                            session: None,
                         })
                     })
                     .collect::<serde_json::Result<_>>()?,
