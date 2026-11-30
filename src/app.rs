@@ -466,16 +466,22 @@ impl App {
     }
 
     /// Resolve the config again when the features in force are no longer those it was resolved
-    /// with, since a feature in delta's config can hold the TUI's settings. A config that fails
-    /// to resolve is reported, and the one in force kept. The feature keys become the new
-    /// config's: in read-only mode, where keys set in-session are not saved, they are lost.
+    /// with, since a feature in delta's config can hold the TUI's settings.
     fn follow_features(&mut self) {
-        let features = self.overlay();
-        if *features == *self.state.config_features
-            || !self.state.config.general.diff_renderer.options.is_set()
-        {
+        if *self.overlay() == *self.state.config_features {
             return;
         }
+        self.reload_config();
+    }
+
+    /// Resolve the config again from git config with the features currently in force. A config
+    /// that fails to resolve is reported, and the one in force kept. The feature keys become the
+    /// new config's: in read-only mode, where keys set in-session are not saved, they are lost.
+    pub(crate) fn reload_config(&mut self) {
+        if !self.state.config.general.diff_renderer.options.is_set() {
+            return;
+        }
+        let features = self.overlay();
         self.state.config_features = Rc::clone(&features);
         let dir = self.state.repo.workdir().unwrap_or(self.state.repo.path());
         let overlay = crate::diff_renderer::feature_overlay(&features);
