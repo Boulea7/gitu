@@ -3094,6 +3094,91 @@ fn a_push_asks_github_for_the_prs_head_again() {
     assert!(!screen.contains("GitHub's PR #7 doesn't"), "{screen}");
 }
 
+/// `O s` on a branch ahead of its PR on GitHub offers to push it; declining leaves it unpushed,
+/// and confirming pushes it and syncs the review.
+#[test]
+fn os_ahead_of_github_offers_to_push_and_syncs_when_confirmed() {
+    let mut ctx = setup_clone!();
+    let (github, mut app) = setup_ahead_of_github(&mut ctx);
+    ctx.update(&mut app, keys("/new<enter>ihello<ctrl+s>"));
+    let remote_before = run(&ctx.remote_dir, &["git", "rev-parse", "feature"]);
+
+    ctx.update(&mut app, keys("Os"));
+    let prompt = screen_text(&ctx);
+    assert!(prompt.contains("git push origin feature"), "{prompt}");
+    assert!(prompt.contains("(y or n)"), "{prompt}");
+
+    ctx.update(&mut app, keys("n"));
+    assert_eq!(
+        run(&ctx.remote_dir, &["git", "rev-parse", "feature"]),
+        remote_before
+    );
+    assert!(github.posted.borrow().is_empty());
+
+    ctx.update(&mut app, keys("Osy"));
+    assert_eq!(
+        run(&ctx.remote_dir, &["git", "rev-parse", "feature"]).trim(),
+        run(&ctx.dir, &["git", "rev-parse", "feature"]).trim()
+    );
+    assert_eq!(github.posted.borrow().len(), 1);
+    let screen = screen_text(&ctx);
+    assert!(screen.contains("Posted 1 thread"), "{screen}");
+}
+
+/// `O s` on a branch behind its PR on GitHub offers to fast-forward it and syncs once confirmed.
+#[test]
+fn os_behind_github_offers_to_fast_forward_and_syncs_when_confirmed() {
+    let mut ctx = setup_clone!();
+    let github = setup(&ctx);
+    commit(&ctx.dir, "more.txt", "more\n");
+    let github_head = run(&ctx.dir, &["git", "rev-parse", "feature"])
+        .trim()
+        .to_owned();
+    run(&ctx.dir, &["git", "reset", "--hard", "HEAD~1"]);
+    let github = Arc::new(FakeGitHub {
+        head_oid: github_head.clone(),
+        ..Arc::into_inner(github).unwrap()
+    });
+    let mut app = init_app(&mut ctx, &github);
+
+    ctx.update(&mut app, keys("Os"));
+    let prompt = screen_text(&ctx);
+    assert!(prompt.contains("git merge --ff-only"), "{prompt}");
+    assert!(prompt.contains("(y or n)"), "{prompt}");
+
+    ctx.update(&mut app, keys("y"));
+    assert_eq!(
+        run(&ctx.dir, &["git", "rev-parse", "feature"]).trim(),
+        github_head
+    );
+    let screen = screen_text(&ctx);
+    assert!(screen.contains("Fetched reviews from"), "{screen}");
+}
+
+/// `O s` on a branch diverged from its PR on GitHub refuses without offering to run a git command.
+#[test]
+fn os_diverged_from_github_refuses_without_prompting() {
+    let mut ctx = setup_clone!();
+    let github = setup(&ctx);
+    commit(&ctx.dir, "theirs.txt", "theirs\n");
+    let github_head = run(&ctx.dir, &["git", "rev-parse", "feature"])
+        .trim()
+        .to_owned();
+    run(&ctx.dir, &["git", "reset", "--hard", "HEAD~1"]);
+    commit(&ctx.dir, "ours.txt", "ours\n");
+    let github = Arc::new(FakeGitHub {
+        head_oid: github_head,
+        ..Arc::into_inner(github).unwrap()
+    });
+    let mut app = init_app(&mut ctx, &github);
+
+    ctx.update(&mut app, keys("Os"));
+
+    let screen = screen_text(&ctx);
+    assert!(!screen.contains("(y or n)"), "{screen}");
+    assert!(screen.contains("diverged"), "{screen}");
+}
+
 /// A draft thread GitHub can't take, which a sync stopped while posting, as GitHub didn't add it,
 /// is kept local-only by the next sync, which isn't stopped by it.
 #[test]
