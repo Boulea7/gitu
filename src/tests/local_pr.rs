@@ -3037,6 +3037,86 @@ fn pr_summary_shows_draft_ci_conflicts_and_review_decision() {
     assert!(!screen.contains("approved"), "{screen}");
 }
 
+/// Each PR status in the summary is drawn in its own color, with unicode indicators, on both the
+/// PR screen and the status screen.
+#[test]
+fn pr_summary_colors_each_status_and_uses_unicode() {
+    use crate::review::github::{CheckState, MergeableState, PrState, ReviewDecision};
+    use crate::style::Color;
+
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let github = github_at_head(&ctx);
+    *github.is_draft.borrow_mut() = true;
+    *github.checks.borrow_mut() = Some(CheckState::Failure);
+    *github.mergeable.borrow_mut() = Some(MergeableState::Conflicting);
+    *github.review_decision.borrow_mut() = Some(ReviewDecision::ChangesRequested);
+
+    let mut app = init_app(&mut ctx);
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
+    ctx.update(&mut app, keys("OO"));
+
+    let screen = super::pr::screen_text(&ctx);
+    assert!(
+        screen.contains("#7 (draft) · 2 commits · CI ❌ · ⚠ conflicts · ✗ changes requested"),
+        "{screen}"
+    );
+    assert_eq!(super::pr::cell(&ctx, "#7 (draft)", 'd').fg, Color::DarkGray);
+    assert_eq!(super::pr::cell(&ctx, "CI ❌", 'C').fg, Color::Red);
+    assert_eq!(super::pr::cell(&ctx, "conflicts", 'c').fg, Color::Red);
+    assert_eq!(
+        super::pr::cell(&ctx, "changes requested", 'c').fg,
+        Color::Red
+    );
+
+    // Open, passing CI, approved.
+    *github.is_draft.borrow_mut() = false;
+    *github.checks.borrow_mut() = Some(CheckState::Success);
+    *github.mergeable.borrow_mut() = Some(MergeableState::Mergeable);
+    *github.review_decision.borrow_mut() = Some(ReviewDecision::Approved);
+    ctx.update(&mut app, keys("gr"));
+
+    let screen = super::pr::screen_text(&ctx);
+    assert!(
+        screen.contains("#7 · 2 commits · CI ✅ · ✓ approved"),
+        "{screen}"
+    );
+    assert_eq!(super::pr::cell(&ctx, "#7", '#').fg, Color::Green);
+    assert_eq!(super::pr::cell(&ctx, "CI ✅", 'C').fg, Color::Green);
+    assert_eq!(super::pr::cell(&ctx, "approved", 'a').fg, Color::Green);
+
+    // Pending CI and review required.
+    *github.checks.borrow_mut() = Some(CheckState::Pending);
+    *github.review_decision.borrow_mut() = Some(ReviewDecision::ReviewRequired);
+    ctx.update(&mut app, keys("gr"));
+
+    let screen = super::pr::screen_text(&ctx);
+    assert!(screen.contains("CI ⏳ · review required"), "{screen}");
+    assert_eq!(super::pr::cell(&ctx, "CI ⏳", 'C').fg, Color::Yellow);
+    assert_eq!(
+        super::pr::cell(&ctx, "review required", 'r').fg,
+        Color::Yellow
+    );
+
+    // Merged PR is magenta, on the PR screen and on the status screen.
+    *github.state.borrow_mut() = PrState::Merged;
+    ctx.update(&mut app, keys("gr"));
+    assert_eq!(
+        super::pr::cell(&ctx, "#7 (merged)", 'm').fg,
+        Color::Magenta
+    );
+    ctx.update(&mut app, keys("q"));
+    assert_eq!(
+        super::pr::cell(&ctx, "#7 (merged)", 'm').fg,
+        Color::Magenta
+    );
+
+    // Closed PR is red.
+    *github.state.borrow_mut() = PrState::Closed;
+    ctx.update(&mut app, keys("OO"));
+    assert_eq!(super::pr::cell(&ctx, "#7 (closed)", 'c').fg, Color::Red);
+}
+
 /// The review command line, too, moves a local PR into another base than its GitHub PR's to
 /// GitHub's base.
 #[test]
