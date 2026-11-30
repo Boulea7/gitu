@@ -1250,7 +1250,14 @@ fn a_long_comment_wraps_under_the_bar() {
 pub(super) fn screen_text(ctx: &TestContext) -> String {
     ctx.redact_buffer()
         .lines()
-        .map(|line| line.trim_end_matches('|').trim())
+        .map(|line| {
+            let line = line.trim_end_matches('|');
+            let line = line
+                .split("// hidden by multi-width symbols:")
+                .next()
+                .unwrap_or(line);
+            line.trim()
+        })
         .filter(|line| !line.is_empty())
         .collect::<Vec<_>>()
         .join(" ")

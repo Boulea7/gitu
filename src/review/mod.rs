@@ -94,7 +94,7 @@ pub(crate) trait Backend {
         Ok(vec![])
     }
     /// The PR in one line, as the top of its screen shows it, if the backend can say.
-    fn summary(&self) -> Res<Option<String>> {
+    fn summary(&self) -> Res<Option<local::PrSummary>> {
         Ok(None)
     }
     /// The page showing the file at `path` in the PR's diff, at `line` when given, or `None`
@@ -249,7 +249,7 @@ pub(crate) struct OpenPr {
     /// The ids of the threads on lines GitHub can't take a comment on.
     pub unpushable: RefCell<HashSet<String>>,
     /// The PR in one line (see [`Backend::summary`]).
-    pub summary: RefCell<Option<String>>,
+    pub summary: RefCell<Option<local::PrSummary>>,
     /// The options comments were last drawn with, and the features in force they were asked
     /// with, as `DELTA_FEATURES` gives them; `None` until they are first asked for, and once the
     /// PR is read again, so that a change to delta's config counts.

@@ -106,7 +106,7 @@ pub(crate) fn create(
             }
             // A local PR is an experimental feature's.
             .chain(
-                pr_items(&repo, status.branch_status.local.as_deref())
+                pr_items(&repo, status.branch_status.local.as_deref(), &config)
                     .into_iter()
                     .filter(|_| config.general.experimental),
             )
@@ -197,16 +197,18 @@ fn untracked_list(files: &[&String]) -> Vec<Item> {
 
 /// The line for the branch `branch`'s local PR, if it has one, which `enter` opens. What can't
 /// be read of it is shown as an error.
-fn pr_items(repo: &Repository, branch: Option<&str>) -> Vec<Item> {
+fn pr_items(repo: &Repository, branch: Option<&str>, config: &Config) -> Vec<Item> {
     let Some(branch) = branch else {
         return vec![];
     };
+    let base = crate::style::Style::from(&config.style.section_header);
     let item = match crate::review::local::summary(repo, branch) {
         Ok(None) => return vec![],
         Ok(Some(summary)) => Item {
             id: hash(SectionID::Pr),
             depth: 0,
             data: ItemData::Header(SectionHeader::Pr(summary.line())),
+            rendered: Some(Rc::new(summary.spans(base, false))),
             ..Default::default()
         },
         Err(e) => {

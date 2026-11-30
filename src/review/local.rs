@@ -2420,7 +2420,8 @@ fn pending_review(file: &PrFile) -> Option<PendingReview> {
     Some(PendingReview { comments })
 }
 
-/// A local PR, as the status view shows it.
+/// A local PR, as the status view and PR screen show it.
+#[derive(Clone)]
 pub(crate) struct PrSummary {
     /// The repository's name (see [`repo_name`]).
     pub repo: String,
@@ -2501,62 +2502,78 @@ fn summarize(repo: &Repository, file: &PrFile, base_ref: &str, head: &str) -> Re
 }
 
 impl PrSummary {
-    /// The PR in one line, as the status view and the PR's screen show it: the repository and
-    /// branch, its base, its GitHub PR or that it is not on GitHub, and how many commits it has,
-    /// with the user's pending review on GitHub if they have one, which no thread may show.
-    pub fn line(&self) -> String {
+    /// The PR in one line, as styled spans for the status view and the PR's screen: the repository
+    /// and branch, its base, its GitHub PR (colored by state) or that it is not on GitHub, how many
+    /// commits it has, CI/merge/review statuses in their own colors with unicode indicators, the
+    /// user's pending review on GitHub if they have one, and whether GitHub is being asked.
+    pub fn spans(
+        &self,
+        base: crate::style::Style,
+        asking: bool,
+    ) -> Vec<(String, crate::style::Style)> {
+        use crate::style::{Color, Style};
+
+        let with_fg = |fg: Color| Style {
+            fg: Some(fg),
+            ..base
+        };
         let count = |n: usize, noun: &str| match n {
             1 => format!("1 {noun}"),
             n => format!("{n} {noun}s"),
         };
-        let mut parts = vec![
-            format!("{}/{}", self.repo, self.head),
-            format!("PR into {}", self.base),
+
+        let mut parts: Vec<(String, Style)> = vec![
+            (format!("{}/{}", self.repo, self.head), base),
+            (format!("PR into {}", self.base), base),
         ];
         parts.push(match &self.link {
             Some(link) => {
                 let number = crate::ui::osc8_hyperlink(&format!("#{}", link.number), &link.url);
                 match link.state {
-                    Some(PrState::Closed) => format!("{number} (closed)"),
-                    Some(PrState::Merged) => format!("{number} (merged)"),
+                    Some(PrState::Closed) => (format!("{number} (closed)"), with_fg(Color::Red)),
+                    Some(PrState::Merged) => {
+                        (format!("{number} (merged)"), with_fg(Color::Magenta))
+                    }
                     Some(PrState::Open) | None => {
                         if link.described.as_ref().is_some_and(|d| d.is_draft) {
-                            format!("{number} (draft)")
+                            (format!("{number} (draft)"), with_fg(Color::DarkGray))
                         } else {
-                            number
+                            (number, with_fg(Color::Green))
                         }
                     }
                 }
             }
-            None => "not on GitHub".to_owned(),
+            None => ("not on GitHub".to_owned(), with_fg(Color::DarkGray)),
         });
-        parts.push(count(self.commits, "commit"));
+        parts.push((count(self.commits, "commit"), base));
         if let Some(link) = &self.link
             && matches!(link.state, Some(PrState::Open) | None)
             && let Some(described) = &link.described
         {
             if let Some(checks) = described.checks {
-                parts.push(
-                    match checks {
-                        CheckState::Success => "CI ✓",
-                        CheckState::Failure | CheckState::Error => "CI ✗",
-                        CheckState::Pending | CheckState::Expected => "CI …",
+                parts.push(match checks {
+                    CheckState::Success => ("CI ✅".to_owned(), with_fg(Color::Green)),
+                    CheckState::Failure | CheckState::Error => {
+                        ("CI ❌".to_owned(), with_fg(Color::Red))
                     }
-                    .to_owned(),
-                );
+                    CheckState::Pending | CheckState::Expected => {
+                        ("CI ⏳".to_owned(), with_fg(Color::Yellow))
+                    }
+                });
             }
             if described.mergeable == Some(MergeableState::Conflicting) {
-                parts.push("conflicts".to_owned());
+                parts.push(("⚠ conflicts".to_owned(), with_fg(Color::Red)));
             }
             if let Some(decision) = described.review_decision {
-                parts.push(
-                    match decision {
-                        ReviewDecision::Approved => "approved",
-                        ReviewDecision::ChangesRequested => "changes requested",
-                        ReviewDecision::ReviewRequired => "review required",
+                parts.push(match decision {
+                    ReviewDecision::Approved => ("✓ approved".to_owned(), with_fg(Color::Green)),
+                    ReviewDecision::ChangesRequested => {
+                        ("✗ changes requested".to_owned(), with_fg(Color::Red))
                     }
-                    .to_owned(),
-                );
+                    ReviewDecision::ReviewRequired => {
+                        ("review required".to_owned(), with_fg(Color::Yellow))
+                    }
+                });
             }
         }
         if let Some(pending) = self.pending {
@@ -2564,9 +2581,31 @@ impl PrSummary {
                 0 => "no comments".to_owned(),
                 n => count(n, "comment"),
             };
-            parts.push(format!("pending review on GitHub with {comments}"));
+            parts.push((
+                format!("pending review on GitHub with {comments}"),
+                with_fg(Color::Yellow),
+            ));
         }
-        parts.join(" · ")
+        if asking {
+            parts.push(("asking GitHub".to_owned(), with_fg(Color::DarkGray)));
+        }
+
+        let mut spans = Vec::with_capacity(parts.len() * 2);
+        for (i, part) in parts.into_iter().enumerate() {
+            if i > 0 {
+                spans.push((" · ".to_owned(), base));
+            }
+            spans.push(part);
+        }
+        spans
+    }
+
+    /// The PR in one line, without styles.
+    pub fn line(&self) -> String {
+        self.spans(crate::style::Style::new(), false)
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect()
     }
 }
 
@@ -2733,12 +2772,12 @@ impl Backend for LocalBackend {
             .collect())
     }
 
-    fn summary(&self) -> Res<Option<String>> {
+    fn summary(&self) -> Res<Option<PrSummary>> {
         if self.is_files() {
             return Ok(None);
         }
         let summary = summarize(&self.repo, &self.store.read()?, &self.base_ref, &self.head)?;
-        Ok(Some(summary.line()))
+        Ok(Some(summary))
     }
 
     /// A linked PR's are GitHub's, as last fetched.
