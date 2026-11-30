@@ -60,3 +60,28 @@ fn a_command_in_a_feature_does_not_run_once_the_feature_is_turned_off() {
         "ran while cmds was off"
     );
 }
+
+/// `g r` re-reads git config and applies the updated settings to the open screens.
+#[test]
+fn g_r_reloads_git_config() {
+    let mut ctx = with_delta_config(setup_clone!(), "");
+    let mut app = ctx.init_app();
+    ctx.update(&mut app, keys(""));
+    assert!(
+        ctx.redact_buffer().contains("Branch: main"),
+        "{}",
+        ctx.redact_buffer()
+    );
+
+    let path = ctx.dir.join(".git").join("delta.gitconfig");
+    fs::write(
+        &path,
+        "[delta]\n\texperimental = true\n\tverbose-branch-status = false\n",
+    )
+    .unwrap();
+    ctx.update(&mut app, keys("gr"));
+
+    let screen = ctx.redact_buffer();
+    assert!(!screen.contains("Branch: main"), "{screen}");
+    assert!(screen.contains("main"), "{screen}");
+}
