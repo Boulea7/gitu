@@ -2735,15 +2735,6 @@ impl Backend for LocalBackend {
         ))
     }
 
-    /// For a local PR linked to a GitHub PR, whether the branch is not at the GitHub PR's head,
-    /// whose lines GitHub's comments are numbered against.
-    fn head_mismatch(&self, _repo: &Repository) -> bool {
-        self.linked().is_some_and(|linked| {
-            self.head_commit()
-                .is_ok_and(|head| head.to_string() != linked.pr.head_oid)
-        })
-    }
-
     fn as_local(&self) -> Option<&LocalBackend> {
         Some(self)
     }

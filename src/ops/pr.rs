@@ -1356,9 +1356,7 @@ pub(crate) fn handle_editor_key(app: &mut App, term: &mut Term, key: KeyEvent) -
 }
 
 /// Post the comment being written, as a reply to its thread or on its line, and read the threads
-/// again to show it, with the box gone. A new comment is not posted while HEAD is not the PR's
-/// head on GitHub, which its line is numbered against. What was written is kept if it is not
-/// posted.
+/// again to show it, with the box gone. What was written is kept if it is not posted.
 fn post_comment(app: &mut App, term: &mut Term) -> Res<()> {
     app.take_github_answer(true)?;
     let Some(pr) = app.screen().pr.clone() else {
@@ -1378,15 +1376,7 @@ fn post_comment(app: &mut App, term: &mut Term) -> Res<()> {
     }
     let message = match &target {
         EditorTarget::Reply { thread_id } => pr.backend.reply(thread_id, &body)?.to_owned(),
-        EditorTarget::Line { path, line } => {
-            if pr.backend.head_mismatch(&app.state.repo) {
-                app.display_error(
-                    "Cannot comment: HEAD is not the PR's head on GitHub, so the comment's line may be wrong",
-                );
-                return Ok(());
-            }
-            pr.backend.comment(path, *line, &body)?
-        }
+        EditorTarget::Line { path, line } => pr.backend.comment(path, *line, &body)?,
         EditorTarget::Edit {
             thread_id,
             comment_id,

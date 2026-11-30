@@ -126,11 +126,6 @@ impl Backend for GitHubBackend {
         Ok(format!("{}...HEAD", self.pr.base_oid))
     }
 
-    fn head_mismatch(&self, repo: &git2::Repository) -> bool {
-        let head = repo.head().ok().and_then(|head| head.target());
-        head.is_none_or(|oid| oid.to_string() != self.pr.head_oid)
-    }
-
     fn viewed(&self) -> Res<HashMap<String, ViewedState>> {
         self.github.viewed(&self.pr)
     }

@@ -18,7 +18,6 @@ pub(crate) mod standing;
 use crate::screen::review::CommentOptions;
 use crate::text_area::TextArea;
 use crate::{Res, git::diff::Diff, gitu_diff::Status};
-use git2::Repository;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -44,9 +43,6 @@ pub(crate) trait Backend {
     /// What to give `git diff` for the PR's diff: from where its head branched from its base,
     /// `<base>...<head>`.
     fn diff_range(&self) -> Res<String>;
-    /// Whether HEAD is not the commit the PR's lines are numbered against, for a PR reviewed
-    /// checked out, so that its diff, comments and links may not match.
-    fn head_mismatch(&self, repo: &Repository) -> bool;
     /// The checkbox state of each file of the PR, by path.
     fn viewed(&self) -> Res<HashMap<String, ViewedState>>;
     /// Tick or untick the checkbox of the file at `path`.
