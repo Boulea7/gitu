@@ -2663,7 +2663,7 @@ fn no_pr(why: &str) -> Error {
 }
 
 /// The current branch's name.
-fn current_branch(repo: &Repository) -> Res<String> {
+pub(crate) fn current_branch(repo: &Repository) -> Res<String> {
     let not_on_branch = || no_pr("HEAD is not on a branch");
     let head_ref = repo.head().map_err(|_| not_on_branch())?;
     if !head_ref.is_branch() {

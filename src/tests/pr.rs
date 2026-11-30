@@ -602,7 +602,7 @@ fn opening_a_pr_by_number_checks_it_out_and_shows_its_diff() {
     run(&ctx.dir, &["git", "checkout", "main"]);
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("Oo7<enter>"));
+    ctx.update(&mut app, keys("Oc7<enter>"));
 
     assert_eq!(github.asked_for.borrow()[0], Some("7".to_owned()));
     assert_eq!(head_branch(&ctx), "feature");
@@ -652,7 +652,7 @@ fn uncommitted_changes_stop_the_checkout() {
     fs::write(ctx.dir.join("lines.txt"), "changed\n").unwrap();
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("Oo7<enter>"));
+    ctx.update(&mut app, keys("Oc7<enter>"));
 
     assert_eq!(head_branch(&ctx), "main");
     let screen = ctx.redact_buffer();
@@ -670,7 +670,7 @@ fn untracked_files_do_not_stop_the_checkout() {
     fs::write(ctx.dir.join("untracked.txt"), "new\n").unwrap();
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("Oo7<enter>"));
+    ctx.update(&mut app, keys("Oc7<enter>"));
 
     assert_eq!(head_branch(&ctx), "feature");
 }

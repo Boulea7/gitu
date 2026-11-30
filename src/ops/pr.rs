@@ -62,7 +62,49 @@ impl OpTrait for PrOther {
     }
 
     fn display(&self, _state: &State) -> String {
-        "other".into()
+        "check out other".into()
+    }
+}
+
+/// Open the PR's page on GitHub: the PR on screen, or else the current branch's.
+pub(crate) struct PrOpenOnGithub;
+impl OpTrait for PrOpenOnGithub {
+    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+        Some(Rc::new(|app, _term| {
+            let on_screen = app
+                .screen()
+                .pr
+                .clone()
+                .filter(|pr| !pr.backend.as_local().is_some_and(LocalBackend::is_files));
+            let url = if let Some(pr) = on_screen {
+                match pr.backend.url() {
+                    Some(url) => Some(url),
+                    None => {
+                        app.take_github_answer(true)?;
+                        pr.backend.url()
+                    }
+                }
+            } else if let Some(url) =
+                LocalBackend::stored(Rc::clone(&app.state.repo), Arc::clone(&app.state.github))?
+                    .and_then(|local| local.url())
+            {
+                Some(url)
+            } else {
+                let branch = local::current_branch(&app.state.repo)?;
+                app.state.github.pr_for_branch(&branch)?.map(|pr| pr.url)
+            };
+            match url {
+                Some(url) => app.state.github.open(&url),
+                None => {
+                    app.display_error(PR_NOT_ON_GITHUB);
+                    Ok(())
+                }
+            }
+        }))
+    }
+
+    fn display(&self, _state: &State) -> String {
+        "open on GitHub".into()
     }
 }
 
