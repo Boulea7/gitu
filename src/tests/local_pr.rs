@@ -3271,11 +3271,25 @@ pub(super) fn answer_as_printed(
     thread: &str,
     reply: &str,
 ) -> Result<String, crate::error::Error> {
+    run_as_printed(dir, printed, "reply", thread, reply)
+}
+
+/// Run, in `dir`, the `review <command>` command in `printed`, a message as `listen` printed it,
+/// as an agent named `bot` would: with `thread` for a `<thread-id>` placeholder, and `input` as
+/// its input.
+fn run_as_printed(
+    dir: &std::path::Path,
+    printed: &str,
+    command: &str,
+    thread: &str,
+    input: &str,
+) -> Result<String, crate::error::Error> {
+    let prefix = format!("delta tui review {command} ");
     let command = printed
         .lines()
         .map(str::trim)
-        .find(|line| line.starts_with("delta tui review reply "))
-        .unwrap_or_else(|| panic!("no reply command in:\n{printed}"));
+        .find(|line| line.starts_with(&prefix))
+        .unwrap_or_else(|| panic!("no {command} command in:\n{printed}"));
     let args = command
         .strip_prefix("delta tui review ")
         .unwrap()
@@ -3287,7 +3301,7 @@ pub(super) fn answer_as_printed(
             arg => arg,
         })
         .collect::<Vec<_>>();
-    review_cli_with_input(dir, &args, reply)
+    review_cli_with_input(dir, &args, input)
 }
 
 /// A message about a thread says how to answer it: the command `listen` prints replies in the
@@ -3309,6 +3323,30 @@ fn a_message_about_a_thread_says_how_to_answer_it() {
     assert_eq!(reply["body"], "🤖 fixed", "{file}");
     assert_eq!(reply["agent"], "bot", "{file}");
     assert!(reply["review"].is_null(), "{file}");
+}
+
+/// A message about a thread says how to show the agent's progress in the thread, which its reply
+/// replaces.
+#[test]
+fn a_message_about_a_thread_says_how_to_show_progress_in_it() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>/hello<enter>"));
+    ctx.update(&mut app, keys("@fix this<enter>"));
+    let printed = review_cli(&ctx.dir, &["listen"]);
+
+    run_as_printed(&ctx.dir, &printed, "progress", "", "🤖 fixing").unwrap();
+
+    let file = review_file(&ctx);
+    let progress = &file["threads"][0]["comments"][1];
+    assert_eq!(progress["body"], "🤖 fixing", "{file}");
+    assert_eq!(progress["unfinished"], true, "{file}");
+    answer_as_printed(&ctx.dir, &printed, "", "🤖 fixed").unwrap();
+    let file = review_file(&ctx);
+    let comments = file["threads"][0]["comments"].as_array().unwrap();
+    assert_eq!(comments.len(), 2, "{file}");
+    assert_eq!(comments[1]["body"], "🤖 fixed", "{file}");
 }
 
 /// A message about the whole PR says how to answer a comment in any of its threads.
