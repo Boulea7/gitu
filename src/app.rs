@@ -294,6 +294,7 @@ impl App {
     }
 
     pub fn update(&mut self, term: &mut Term, event: Option<Event>) -> Res<()> {
+        let is_tick = event.is_none();
         if let Some(e) = event {
             self.handle_event(term, e)?;
         }
@@ -338,8 +339,8 @@ impl App {
         }
 
         // A thread an agent is working on pulses: its PR is drawn again on each tick, until none
-        // is.
-        if self.screen().pr.as_ref().is_some_and(|pr| pr.pulsing.get()) {
+        // is. Skip during input events so scrolling does not redecorate the whole PR on every key.
+        if is_tick && self.screen().pr.as_ref().is_some_and(|pr| pr.pulsing.get()) {
             self.screen_mut().redecorate();
             self.stage_redraw();
         }
