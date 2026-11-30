@@ -19,7 +19,7 @@ use figment::{
     providers::{Format, Serialized, Toml},
     value::{Dict, Value},
 };
-use std::{collections::HashMap, path::Path};
+use std::{collections::HashMap, path::Path, sync::LazyLock};
 
 /// A setting, as `--show-config` shows it.
 #[derive(Debug, PartialEq)]
@@ -48,13 +48,14 @@ pub(crate) enum StyleKind {
 }
 
 /// What `bind` does, which has no comment of its own in gitu's defaults.
-const BIND: &str = "A key for an action, as menu.action key, one key an entry. An action's keys \
-                    replace its default keys. ? lists every action.";
+const BIND: &str = "A key for an action, as menu.action key, one key an entry. An action's keys
+replace its default keys. ? lists every action.";
 
 /// Every setting the TUI takes from git config, with its value in the repository at `dir` with
-/// `config`.
+/// `config`, in alphabetical order.
 pub(crate) fn settings(config: &Config, dir: &Path) -> Res<Vec<Shown>> {
-    let defaults = Figment::from(Toml::string(DEFAULT_CONFIG));
+    let parsed = parsed_defaults()?;
+    let defaults = Figment::from(Serialized::defaults(&parsed));
     let renderer = &config.general.diff_renderer;
     let git = Figment::from(Serialized::defaults(config_git::read(
         &renderer.options,
@@ -66,19 +67,23 @@ pub(crate) fn settings(config: &Config, dir: &Path) -> Res<Vec<Shown>> {
         .clone()
         .merge(config.file.clone())
         .merge(git.clone());
-    let descriptions = descriptions(DEFAULT_CONFIG);
+    let experimental = config.general.experimental;
 
     let mut shown = vec![];
-    for setting in config_git::settings(&defaults) {
+    for documented in documented(&parsed, experimental)? {
+        let Documented {
+            setting,
+            description,
+            default,
+        } = documented;
         let path = setting.path.join(".");
-        let description = if setting.kind == Kind::Bindings {
-            BIND.to_owned()
-        } else {
-            descriptions.get(&path).cloned().unwrap_or_default()
-        };
+        let mut values = strings(values.find_value(&path).ok(), setting.kind, &setting.name)?;
+        if !experimental {
+            values.retain(|binding| setting.kind != Kind::Bindings || !theirs(binding));
+        }
         shown.push(Shown {
-            values: strings(values.find_value(&path).ok(), setting.kind, &setting.name)?,
-            default: strings(defaults.find_value(&path).ok(), setting.kind, &setting.name)?,
+            values,
+            default,
             set: git.contains(&path) || config.file.contains(&path),
             style: (setting.kind == Kind::Style).then_some(StyleKind::Style),
             name: setting.name,
@@ -86,21 +91,8 @@ pub(crate) fn settings(config: &Config, dir: &Path) -> Res<Vec<Shown>> {
         });
     }
 
-    // Experimental features' settings and keys aren't listed while they are off, nor the
-    // comment-* options, which are theirs.
-    if !config.general.experimental {
-        shown.retain(|setting| {
-            !crate::config::EXPERIMENTAL_SETTINGS.contains(&setting.name.as_str())
-        });
-        for setting in &mut shown {
-            let theirs = |binding: &String| {
-                let (path, _) = binding.split_once(' ').unwrap_or((binding, ""));
-                let (menu, op) = path.split_once('.').unwrap_or((path, ""));
-                crate::config::is_experimental(menu, op)
-            };
-            setting.values.retain(|binding| !theirs(binding));
-            setting.default.retain(|binding| !theirs(binding));
-        }
+    // The comment-* options are experimental features'.
+    if !experimental {
         return Ok(shown);
     }
     let options = renderer.options.get(dir, None, &OPTION_NAMES);
@@ -127,7 +119,174 @@ pub(crate) fn settings(config: &Config, dir: &Path) -> Res<Vec<Shown>> {
             default: default.into_iter().collect(),
         });
     }
+    shown.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(shown)
+}
+
+/// A setting the TUI takes from git config, as gitu's defaults have it.
+struct Documented {
+    setting: config_git::Setting,
+    /// What it does.
+    description: String,
+    /// Its default, as git config gives it.
+    default: Vec<String>,
+}
+
+/// gitu's defaults, parsed. A figment parses its TOML again for each value found in it, so this
+/// is parsed once and the figments are made from it.
+fn parsed_defaults() -> Res<Value> {
+    Figment::from(Toml::string(DEFAULT_CONFIG))
+        .extract()
+        .map_err(|error| Error::Config(Box::new(error)))
+}
+
+/// Every setting the TUI takes from git config, with what it does and its default in
+/// `defaults`, in alphabetical order. Experimental features' settings and key bindings are left
+/// out unless `experimental`.
+fn documented(defaults: &Value, experimental: bool) -> Res<Vec<Documented>> {
+    let descriptions = descriptions(DEFAULT_CONFIG);
+    let mut documented = vec![];
+    for setting in config_git::settings(&Figment::from(Serialized::defaults(defaults))) {
+        if !experimental && crate::config::EXPERIMENTAL_SETTINGS.contains(&setting.name.as_str()) {
+            continue;
+        }
+        let path = setting.path.join(".");
+        let mut default = strings(
+            defaults.find_ref(&path).cloned(),
+            setting.kind,
+            &setting.name,
+        )?;
+        if !experimental {
+            default.retain(|binding| setting.kind != Kind::Bindings || !theirs(binding));
+        }
+        documented.push(Documented {
+            description: description(&setting, &descriptions),
+            default,
+            setting,
+        });
+    }
+    documented.sort_by(|a, b| a.setting.name.cmp(&b.setting.name));
+    Ok(documented)
+}
+
+/// Whether `binding`, as `bind` takes one, is an experimental feature's.
+fn theirs(binding: &str) -> bool {
+    let (path, _) = binding.split_once(' ').unwrap_or((binding, ""));
+    let (menu, op) = path.split_once('.').unwrap_or((path, ""));
+    crate::config::is_experimental(menu, op)
+}
+
+/// What `setting` does, from `descriptions`.
+fn description(setting: &config_git::Setting, descriptions: &HashMap<String, String>) -> String {
+    if setting.kind == Kind::Bindings {
+        BIND.to_owned()
+    } else {
+        descriptions
+            .get(&setting.path.join("."))
+            .cloned()
+            .unwrap_or_default()
+    }
+}
+
+/// Every setting the TUI takes from git config, with what it does and its default, as `-h` and
+/// `--help` list them. Help is printed before any config is read, so it lists the settings as
+/// they are with experimental features off, and shows defaults rather than values.
+fn help_settings() -> &'static [Documented] {
+    static SETTINGS: LazyLock<Vec<Documented>> = LazyLock::new(|| {
+        let mut documented = parsed_defaults()
+            .and_then(|defaults| documented(&defaults, false))
+            .expect("gitu's defaults are valid");
+        // The default key bindings are too many to list; ? lists them.
+        for setting in &mut documented {
+            if setting.setting.kind == Kind::Bindings {
+                setting.default.clear();
+            }
+        }
+        documented
+    });
+    &SETTINGS
+}
+
+/// The width clap wraps help to.
+const HELP_WIDTH: usize = 100;
+
+/// The heading over the settings in `-h` and `--help`, styled as clap styles its headings.
+fn help_heading() -> String {
+    let header = clap::builder::Styles::default().get_header().to_owned();
+    format!(
+        "{header}Settings in git config's [delta] section (`--show-config` shows their values):{header:#}"
+    )
+}
+
+/// The settings, as `-h` lists them after the options: one line each, with the first sentence of
+/// what each does, wrapped to clap's width under the others.
+pub(crate) fn short_help() -> String {
+    let settings = help_settings();
+    let width = settings
+        .iter()
+        .map(|documented| documented.setting.name.len())
+        .max()
+        .unwrap_or(0);
+    let mut out = help_heading();
+    for Documented {
+        setting,
+        description,
+        ..
+    } in settings
+    {
+        let name = &setting.name;
+        out.push_str(&format!("\n  {name:width$}  "));
+        let indent = width + 4;
+        let mut column = indent;
+        for (i, word) in first_sentence(description).split_whitespace().enumerate() {
+            if i > 0 && column + 1 + word.len() > HELP_WIDTH {
+                out.push_str(&format!("\n{:indent$}", ""));
+                column = indent;
+            } else if i > 0 {
+                out.push(' ');
+                column += 1;
+            }
+            out.push_str(word);
+            column += word.len();
+        }
+    }
+    out
+}
+
+/// The settings, as `--help` lists them after the options: each with all it does and its
+/// default, laid out as clap lays out an option's long help.
+pub(crate) fn long_help() -> String {
+    let mut out = help_heading();
+    for Documented {
+        setting,
+        description,
+        default,
+    } in help_settings()
+    {
+        let name = &setting.name;
+        out.push_str(&format!("\n  {name}\n"));
+        for line in description.lines() {
+            out.push_str(format!("          {line}").trim_end());
+            out.push('\n');
+        }
+        if !default.is_empty() {
+            out.push_str(&format!("\n          [default: {}]\n", default.join(", ")));
+        }
+    }
+    out
+}
+
+/// The first sentence of `text`: up to the first full stop that ends a line or is followed by a
+/// space, but for that of "e.g." or "i.e.", or all of it if it has none.
+fn first_sentence(text: &str) -> &str {
+    text.match_indices('.')
+        .map(|(i, _)| i + 1)
+        .find(|&end| {
+            text[end..].chars().next().is_none_or(char::is_whitespace)
+                && !text[..end].ends_with("e.g.")
+                && !text[..end].ends_with("i.e.")
+        })
+        .map_or(text, |end| &text[..end])
 }
 
 /// What each setting in gitu's `defaults` does, by its path in gitu's config: the comment over

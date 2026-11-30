@@ -109,7 +109,7 @@ fn review_commands_run_with_experimental_in_git_config() {
     }
 }
 
-/// `--help` doesn't mention them.
+/// `-h` and `--help` don't mention them, nor their settings.
 #[test]
 fn help_does_not_mention_review() {
     let help = crate::cli::Args::try_parse_from(["gitu", "--help"])
@@ -118,6 +118,20 @@ fn help_does_not_mention_review() {
     assert!(!help.contains("review"), "{help}");
     assert!(!help.contains("agent-instructions"), "{help}");
     assert!(!help.contains("pr-state-machine-diagram"), "{help}");
+    for flag in ["-h", "--help"] {
+        let help = crate::cli::try_parse_with(
+            <crate::cli::Args as clap::CommandFactory>::command(),
+            ["gitu", flag],
+        )
+        .unwrap_err()
+        .to_string();
+        for name in crate::config::EXPERIMENTAL_SETTINGS
+            .into_iter()
+            .chain(crate::screen::review::OPTION_NAMES)
+        {
+            assert!(!help.contains(name), "{flag}: {name}: {help}");
+        }
+    }
 }
 
 /// `--show-config` lists no setting, style or key of theirs.

@@ -1,6 +1,6 @@
-use std::path::PathBuf;
+use std::{ffi::OsString, path::PathBuf};
 
-use clap::{Parser, Subcommand};
+use clap::{FromArgMatches, Parser, Subcommand, error::ErrorKind};
 
 #[derive(Default, Debug, Parser)]
 #[command(name = "gitu")]
@@ -68,6 +68,27 @@ pub struct Args {
     /// exit. This option is temporary and will be removed.
     #[clap(long, action)]
     pub migrate_old_config: bool,
+}
+
+/// `args` parsed by `command`, which is [`Args::command`](clap::CommandFactory::command), changed
+/// as the caller likes, with `-h` and `--help` listing the settings the TUI takes from git config
+/// after the options. Making the list takes milliseconds, so it is made only when help is printed.
+pub fn try_parse_with(
+    command: clap::Command,
+    args: impl IntoIterator<Item = impl Into<OsString> + Clone>,
+) -> Result<Args, clap::Error> {
+    let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+    // Parsing builds a command, and a built command has decided whether `--help` says more than
+    // `-h`, so the list is added to a copy not yet built.
+    match command.clone().try_get_matches_from(&args) {
+        Ok(matches) => Args::from_arg_matches(&matches),
+        Err(error) if error.kind() == ErrorKind::DisplayHelp => Err(command
+            .after_help(crate::show_config::short_help())
+            .after_long_help(crate::show_config::long_help())
+            .try_get_matches_from(args)
+            .expect_err("help is asked for")),
+        Err(error) => Err(error),
+    }
 }
 
 #[derive(Debug, Subcommand)]

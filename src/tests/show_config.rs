@@ -8,7 +8,7 @@ use crate::{
     screen::review::OPTION_NAMES,
     show_config::{self, Shown},
 };
-use clap::Parser;
+use clap::{CommandFactory, Parser};
 
 #[test]
 fn show_config_is_a_flag_with_an_optional_format() {
@@ -159,4 +159,118 @@ fn the_json_has_each_settings_name_value_default_and_description() {
             .as_str()
             .is_some_and(|d| !d.is_empty())
     );
+}
+
+/// What `delta tui` prints for `flag`, `-h` or `--help`.
+fn help(flag: &str) -> String {
+    crate::cli::try_parse_with(Args::command(), ["gitu", flag])
+        .unwrap_err()
+        .to_string()
+}
+
+/// `text` with each run of whitespace as one space.
+fn words(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `-h` lists every setting `--show-config` lists, one line each: its name, then the start of
+/// what it does.
+#[test]
+fn short_help_lists_every_setting_on_a_line() {
+    let mut ctx = setup_clone!();
+    *ctx.config() = crate::config::init_test_config_with(false).unwrap();
+    let shown = shown(&mut ctx, &[]);
+    let help = help("-h");
+    for setting in &shown {
+        let lines: Vec<&str> = help
+            .lines()
+            .filter(|line| line.split_whitespace().next() == Some(setting.name.as_str()))
+            .collect();
+        let [line] = lines[..] else {
+            panic!("{} is not on one line: {help}", setting.name);
+        };
+        let summary = words(
+            line.trim_start()
+                .strip_prefix(setting.name.as_str())
+                .unwrap(),
+        );
+        assert!(!summary.is_empty(), "{line}");
+        assert!(
+            words(&setting.description).starts_with(&summary),
+            "{line}\n{}",
+            setting.description
+        );
+    }
+}
+
+/// `--help` lists every setting `--show-config` lists, with all it says the setting does, and its
+/// default, but for the default key bindings, which ? lists.
+#[test]
+fn long_help_lists_every_setting_with_what_it_does_and_its_default() {
+    let mut ctx = setup_clone!();
+    *ctx.config() = crate::config::init_test_config_with(false).unwrap();
+    let shown = shown(&mut ctx, &[]);
+    let help = words(&help("--help"));
+    for setting in &shown {
+        assert!(
+            help.contains(&words(&setting.description)),
+            "{}: {help}",
+            setting.name
+        );
+        if setting.name != "bind" && !setting.default.is_empty() {
+            let default = format!("[default: {}]", setting.default.join(", "));
+            assert!(
+                help.contains(&words(&default)),
+                "{}: {default}",
+                setting.name
+            );
+        }
+    }
+    assert!(!help.contains("root.quit q"), "{help}");
+}
+
+/// `--show-config` lists the settings in alphabetical order, experimental features' with the
+/// others.
+#[test]
+fn show_config_lists_the_settings_alphabetically() {
+    for experimental in [false, true] {
+        let mut ctx = setup_clone!();
+        *ctx.config() = crate::config::init_test_config_with(experimental).unwrap();
+        let names: Vec<String> = shown(&mut ctx, &[]).into_iter().map(|s| s.name).collect();
+        let mut sorted = names.clone();
+        sorted.sort();
+        assert_eq!(names, sorted, "experimental = {experimental}");
+    }
+}
+
+/// `-h` and `--help` list the settings in alphabetical order.
+#[test]
+fn help_lists_the_settings_alphabetically() {
+    let mut ctx = setup_clone!();
+    *ctx.config() = crate::config::init_test_config_with(false).unwrap();
+    let all: Vec<String> = shown(&mut ctx, &[]).into_iter().map(|s| s.name).collect();
+    for flag in ["-h", "--help"] {
+        let help = help(flag);
+        let names: Vec<&str> = help
+            .lines()
+            .filter_map(|line| line.strip_prefix("  "))
+            .filter(|line| !line.starts_with(' '))
+            .filter_map(|line| line.split_whitespace().next())
+            .filter(|name| all.iter().any(|setting| setting == name))
+            .collect();
+        let mut sorted = names.clone();
+        sorted.sort();
+        assert_eq!(names.len(), all.len(), "{flag}: {names:?}");
+        assert_eq!(names, sorted, "{flag}");
+    }
+}
+
+/// `Args::command()` has no list of settings: making it takes milliseconds, and `Args::command()`
+/// is built on every start, so the list is added only when help is printed (see
+/// [`crate::cli::try_parse_with`]).
+#[test]
+fn the_list_of_settings_is_not_made_on_every_start() {
+    let command = Args::command();
+    assert!(command.get_after_help().is_none());
+    assert!(command.get_after_long_help().is_none());
 }

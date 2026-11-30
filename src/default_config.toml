@@ -96,8 +96,8 @@ diff_renderer.feature_keys = { side-by-side = "S", line-numbers = "L", difftasti
 # e.g. ["diff-so-fancy"].
 diff_renderer.builtin_themes = []
 
-# Arguments given to the `git log` Gitu runs for the log view (`l l`, `l o`),
-# e.g. a pretty format of your own:
+# Arguments given to the `git log` Gitu runs for the log view (`l l`, `l o`).
+# For example, a pretty format of your own:
 #   log_args = ["--stat", "--pretty=commit-format"]
 # A commit is one cursor stop only where the renderer marks it, as delta does
 # for rows matching its `commit-regex`. `git log` typed at the command line
@@ -105,7 +105,7 @@ diff_renderer.builtin_themes = []
 log_args = []
 
 # Arguments given to the `git show` Gitu runs for a commit it opens (enter on a
-# commit, `gitu show`), e.g. a pretty format of your own:
+# commit, `gitu show`). For example, a pretty format of your own:
 #   show_args = ["--pretty=commit-format-full"]
 # `git show` typed at the command line takes git's own config instead
 # (`format.pretty`).
