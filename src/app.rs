@@ -683,18 +683,12 @@ impl App {
             MouseEventKind::Down(MouseButton::Left) => {
                 let click_y = mouse.row as usize;
                 if self.screen().is_valid_screen_line(click_y) {
-                    let old_selected_item_id = self.screen().get_selected_item().id;
+                    let old_cursor = self.screen().cursor;
                     self.handle_op(Op::MoveToScreenLine(click_y), term)?;
-                    let new_selected_item = self.screen().get_selected_item();
-
-                    if old_selected_item_id == new_selected_item.id {
-                        // If the item clicked was already the current item, then try to
-                        // toggle it if it's a section or show it.
-                        if new_selected_item.data.is_section() {
-                            self.handle_op(Op::ToggleSection, term)?;
-                        } else {
-                            self.handle_op(Op::Show, term)?;
-                        }
+                    if old_cursor == self.screen().cursor
+                        && self.screen().get_selected_item().data.is_section()
+                    {
+                        self.handle_op(Op::ToggleSection, term)?;
                     }
                 }
             }

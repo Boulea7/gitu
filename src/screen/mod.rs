@@ -238,7 +238,7 @@ pub(crate) struct Screen {
     /// Whether this is the status screen, so that going to status doesn't put a
     /// second copy of it on the stack.
     pub(crate) is_status: bool,
-    cursor: usize,
+    pub(crate) cursor: usize,
     /// Where a multi-line selection was started, if one is being made. The
     /// selection runs from here to the cursor, inclusive.
     anchor: Option<usize>,
