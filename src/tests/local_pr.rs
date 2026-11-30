@@ -1251,19 +1251,35 @@ fn oo_on_a_stale_branch_whose_github_pr_was_rebased_and_merged_says_so() {
         &["git", "reset", "-q", "--hard", stale_local.trim()],
     );
 
-    let github = FakeGitHub::new(new_main.trim(), rebased_github.trim());
-    *github.state.borrow_mut() = crate::review::github::PrState::Merged;
+    // Open PR: reports that GitHub's PR is on a newer main.
+    let github = Arc::new(FakeGitHub::new(new_main.trim(), rebased_github.trim()));
     let mut app = init_app(&mut ctx);
-    app.state.github = Arc::new(github);
-
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
     ctx.update(&mut app, keys("OO"));
 
     let screen = super::pr::screen_text(&ctx);
     assert!(
         screen.contains(
-            "GitHub's merged PR #7 is on a newer main than your local branch feature (same 2 \
-             commits) — GitHub's PR was likely rebased onto main. Open your local branch anyway? \
-             [y/n]"
+            "GitHub's PR #7 is on a newer main than your local branch feature (same 2 commits"
+        ),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("GitHub's PR was likely rebased onto main. Open your local branch anyway?"),
+        "{screen}"
+    );
+
+    // Merged PR: leads with the PR being merged rather than rebase history.
+    *github.state.borrow_mut() = crate::review::github::PrState::Merged;
+    let mut app = init_app(&mut ctx);
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
+    ctx.update(&mut app, keys("OO"));
+
+    let screen = super::pr::screen_text(&ctx);
+    assert!(
+        screen.contains(
+            "PR #7 is already merged; your local branch feature hasn't been updated. Open your \
+             local branch anyway? [y/n]"
         ),
         "{screen}"
     );

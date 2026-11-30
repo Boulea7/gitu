@@ -327,17 +327,39 @@ impl OutOfStep {
 
 impl fmt::Display for OutOfStep {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match (self.purpose, &self.shortfall) {
+        match (self.purpose, self.theirs, &self.shortfall) {
+            (
+                Purpose::Review,
+                Theirs::Pr(number, PrState::Merged),
+                Shortfall::Behind { .. } | Shortfall::Diverged(_),
+            ) => {
+                write!(
+                    f,
+                    "PR #{number} is already merged; your local branch {} hasn't been updated.",
+                    self.branch
+                )?;
+            }
+            (
+                Purpose::Review,
+                Theirs::Pr(number, PrState::Closed),
+                Shortfall::Behind { .. } | Shortfall::Diverged(_),
+            ) => {
+                write!(
+                    f,
+                    "PR #{number} is closed; your local branch {} hasn't been updated.",
+                    self.branch
+                )?;
+            }
             // Reviewing a branch behind GitHub's is the user's call: delta only says so, and how
             // to bring GitHub's commits in.
-            (Purpose::Review, Shortfall::Behind { commits }) => {
+            (Purpose::Review, _, Shortfall::Behind { commits }) => {
                 write!(f, "{}.", self.problem())?;
                 if let Some(command) = self.command() {
                     let them = if *commits == 1 { "it" } else { "them" };
                     write!(f, " To bring {them} in: {command}.")?;
                 }
             }
-            (Purpose::Review, Shortfall::Diverged(_)) => write!(f, "{}.", self.problem())?,
+            (Purpose::Review, _, Shortfall::Diverged(_)) => write!(f, "{}.", self.problem())?,
             _ => {
                 write!(f, "{}. {}.", self.problem(), self.requirement())?;
                 if let Some(command) = self.command() {
@@ -527,10 +549,24 @@ mod tests {
                     theirs: 2,
                     same: 2,
                 },
+                PrState::Open,
+            ),
+            "GitHub's PR #2377 is on a newer main than your local branch shrink (2 commits there, \
+             all matching changes in your 5) — GitHub's PR was likely rebased onto main."
+        );
+
+        assert_eq!(
+            review(
+                Divergence {
+                    since: "f3befc7".to_owned(),
+                    base_relation: BaseRelation::TheirsNewer,
+                    ours: 5,
+                    theirs: 2,
+                    same: 2,
+                },
                 PrState::Merged,
             ),
-            "GitHub's merged PR #2377 is on a newer main than your local branch shrink (2 commits \
-             there, all matching changes in your 5) — GitHub's PR was likely rebased onto main."
+            "PR #2377 is already merged; your local branch shrink hasn't been updated."
         );
 
         assert_eq!(
@@ -559,8 +595,7 @@ mod tests {
                 },
                 PrState::Closed,
             ),
-            "Your local branch shrink and GitHub's closed PR #2377 diverged after f3befc7 (1 \
-             commit here vs 1 there; 1 makes the same changes, as after amending or rebasing)."
+            "PR #2377 is closed; your local branch shrink hasn't been updated."
         );
     }
 }
