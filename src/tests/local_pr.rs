@@ -1229,6 +1229,47 @@ fn oo_on_a_branch_rebased_since_its_pr_says_so() {
     );
 }
 
+/// When GitHub's PR was rebased onto a newer base and merged (as after a parent PR in a stack
+/// squash-merges), `O O` on the stale local branch says the PR is merged and that GitHub's PR is
+/// on a newer base, rather than claiming the local branch was rebased.
+#[test]
+fn oo_on_a_stale_branch_whose_github_pr_was_rebased_and_merged_says_so() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let stale_local = run(&ctx.dir, &["git", "rev-parse", "feature"]);
+
+    // Advance `main` with a squash-like commit, then rebase `feature` onto it to form GitHub's PR.
+    run(&ctx.dir, &["git", "checkout", "main"]);
+    commit(&ctx.dir, "parent.txt", "parent\n");
+    let new_main = run(&ctx.dir, &["git", "rev-parse", "main"]);
+    run(&ctx.dir, &["git", "checkout", "feature"]);
+    run(&ctx.dir, &["git", "rebase", "-q", "main"]);
+    let rebased_github = run(&ctx.dir, &["git", "rev-parse", "feature"]);
+
+    // Move local `feature` back to the stale un-rebased commit.
+    run(
+        &ctx.dir,
+        &["git", "reset", "-q", "--hard", stale_local.trim()],
+    );
+
+    let github = FakeGitHub::new(new_main.trim(), rebased_github.trim());
+    *github.state.borrow_mut() = crate::review::github::PrState::Merged;
+    let mut app = init_app(&mut ctx);
+    app.state.github = Arc::new(github);
+
+    ctx.update(&mut app, keys("OO"));
+
+    let screen = super::pr::screen_text(&ctx);
+    assert!(
+        screen.contains(
+            "GitHub's merged PR #7 is on a newer main than your local branch feature (same 2 \
+             commits) — GitHub's PR was likely rebased onto main. Open your local branch anyway? \
+             [y/n]"
+        ),
+        "{screen}"
+    );
+}
+
 /// A branch rebased onto a newer base since its PR was pushed opens with only the branch's
 /// commits, as GitHub will show it once the branch is pushed, rather than with the base's new
 /// commits: GitHub's saved base goes with GitHub's head, not the branch's.
