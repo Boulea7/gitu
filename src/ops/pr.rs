@@ -761,6 +761,8 @@ fn comment_options(
     options
 }
 
+/// Tick or untick the Viewed checkbox of the file under the cursor, and, as GitHub does, fold the
+/// file when ticking it and unfold it when unticking it.
 pub(crate) struct ToggleViewed;
 impl OpTrait for ToggleViewed {
     fn get_action(&self, target: &ItemData) -> Option<Action> {
@@ -780,6 +782,7 @@ impl OpTrait for ToggleViewed {
                 ViewedState::Unviewed
             };
             pr.viewed.borrow_mut().insert(path.clone(), state);
+            app.screen_mut().set_file_folded(viewed)?;
             Ok(())
         }))
     }

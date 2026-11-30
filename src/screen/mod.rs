@@ -1783,6 +1783,22 @@ impl Screen {
         Ok(true)
     }
 
+    /// Folds or unfolds the file the cursor is on or inside, moving the cursor onto the file when
+    /// that hides it.
+    pub(crate) fn set_file_folded(&mut self, folded: bool) -> Res<()> {
+        let item_i = (0..=self.cursor)
+            .rev()
+            .find(|&i| matches!(self.items[i].data, ItemData::Delta { .. }))
+            .expect("set_file_folded is called only with the cursor in a file");
+        if self.collapsed.contains(&self.items[item_i].id) == folded {
+            return Ok(());
+        }
+        self.cursor = item_i;
+        self.toggle_section()?;
+        self.scroll_fit_start();
+        Ok(())
+    }
+
     fn unfolded_here(&self) -> Option<usize> {
         if self.items.is_empty() {
             return None;
