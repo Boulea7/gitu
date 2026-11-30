@@ -16,6 +16,7 @@ expression: ctx.redact_buffer()
 ▌ T                 renderer-themes        Step through delta's themes                                                                                |
 ▌ s                 stage                  Stage the file, hunk or line                                                                               |
 ▌ u                 unstage                Unstage the file, hunk or line                                                                             |
+▌                   toggle-stage           Stage or unstage the file, hunk or line                                                                    |
 ▌ enter             show                   Open the commit, branch, tag, stash or blame line; open a file, hunk or line in your editor                |
 ▌ right             show-or-unfold         Open the commit, branch, tag, stash or blame line; unfold a folded file or hunk                            |
 ▌ alt+enter         show-in-alt-editor     Open the file, hunk or line in general.alt_editor                                                          |
@@ -31,5 +32,4 @@ expression: ctx.redact_buffer()
 ▌ -                 narrower-diff-context  Narrower diff context                                                                                      |
 ▌ :                 edit-git-command       Edit the git command                                                                                       |
 ▌ &                 file-patterns          Set which files to show                                                                                    |
-▌ d                 hide-file              Hide the file under the cursor                                                                             |
 styles_hash: e39343c74ddcf565

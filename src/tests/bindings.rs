@@ -215,7 +215,7 @@ fn toggle_stage_stages_unstaged_and_unstages_staged() {
     assert_eq!(staged.trim(), "file.txt");
 
     // Press `-` on the now-staged file to unstage it again.
-    ctx.update(&mut app, keys("/file.txt<enter>-"));
+    ctx.update(&mut app, keys("gg/file.txt<enter>-"));
     let staged = run(&ctx.dir, &["git", "diff", "--cached", "--name-only"]);
     assert_eq!(staged.trim(), "");
 }

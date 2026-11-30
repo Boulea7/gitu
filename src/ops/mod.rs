@@ -172,6 +172,7 @@ pub(crate) enum Op {
 
     Stage,
     Unstage,
+    ToggleStage,
     Show,
     ShowOrUnfold,
     ShowInAltEditor,
@@ -316,6 +317,7 @@ impl Op {
             Op::MergeContinue => "Continuing the merge",
             Op::Stage => "Staging",
             Op::Unstage => "Unstaging",
+            Op::ToggleStage => "Toggling stage",
             Op::Show | Op::ShowOrUnfold | Op::ShowInAltEditor => "Opening",
             Op::Discard => "Discarding",
             Op::Apply => "Applying",
@@ -451,6 +453,7 @@ impl Op {
             Op::MergeContinue => "Continue the merge",
             Op::Stage => "Stage the file, hunk or line",
             Op::Unstage => "Unstage the file, hunk or line",
+            Op::ToggleStage => "Stage or unstage the file, hunk or line",
             Op::Show => {
                 "Open the commit, branch, tag, stash or blame line; open a file, hunk or line in your editor"
             }
@@ -565,6 +568,7 @@ impl Op {
             | Op::MergeContinue
             | Op::Stage
             | Op::Unstage
+            | Op::ToggleStage
             | Op::Discard
             | Op::Apply
             | Op::Reverse => true,
@@ -688,6 +692,7 @@ impl Op {
             Op::ShowInAltEditor => Box::new(show::ShowInAltEditor),
             Op::Stage => Box::new(stage::Stage),
             Op::Unstage => Box::new(unstage::Unstage),
+            Op::ToggleStage => Box::new(stage::ToggleStage),
             Op::Apply => Box::new(apply::Apply),
             Op::Reverse => Box::new(reverse::Reverse),
             Op::CopyHash => Box::new(copy_hash::CopyHash),

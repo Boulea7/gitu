@@ -67,6 +67,23 @@ impl OpTrait for Stage {
     }
 }
 
+pub(crate) struct ToggleStage;
+impl OpTrait for ToggleStage {
+    fn get_action(&self, target: &ItemData) -> Option<Action> {
+        Stage
+            .get_action(target)
+            .or_else(|| super::unstage::Unstage.get_action(target))
+    }
+
+    fn is_target_op(&self) -> bool {
+        true
+    }
+
+    fn display(&self, _state: &State) -> String {
+        "Toggle stage".into()
+    }
+}
+
 fn stage_unstaged() -> Action {
     Rc::new(move |app: &mut App, term: &mut Term| {
         let mut cmd = Command::new("git");
