@@ -3230,6 +3230,35 @@ fn the_pr_summary_is_drawn_in_its_style_and_followed_by_a_blank_line() {
     );
 }
 
+/// `pr-summary-top-margin` puts blank lines above the PR summary, and keeps them in view when
+/// scrolling back up to it.
+#[test]
+fn pr_summary_top_margin_leaves_blank_lines_above_the_pr_summary() {
+    let ctx = setup_clone!();
+    let mut ctx =
+        super::delta_config::with_delta_config(ctx, "[delta]\n\tpr-summary-top-margin = 2\n");
+    setup(&mut ctx);
+    comment_with_base(&ctx, None);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("OO"));
+
+    let screen = ctx.redact_buffer();
+    let lines: Vec<&str> = screen.lines().collect();
+    assert!(lines[0].trim_end_matches('|').trim().is_empty(), "{screen}");
+    assert!(lines[1].trim_end_matches('|').trim().is_empty(), "{screen}");
+    assert!(lines[2].contains("PR into main"), "{screen}");
+    assert!(lines[3].trim_end_matches('|').trim().is_empty(), "{screen}");
+
+    // Scrolling down and stepping back up to the summary with k keeps the top margin visible.
+    ctx.update(&mut app, keys("Gkkkkkkkkkkkkkkkkkkkk"));
+    let screen = ctx.redact_buffer();
+    let lines: Vec<&str> = screen.lines().collect();
+    assert!(lines[0].trim_end_matches('|').trim().is_empty(), "{screen}");
+    assert!(lines[1].trim_end_matches('|').trim().is_empty(), "{screen}");
+    assert!(lines[2].contains("PR into main"), "{screen}");
+}
+
 /// The back arrow stops at a PR's screen: it folds there, but doesn't close the PR, which q does.
 /// From a screen opened on top of it, it goes back to the PR.
 #[test]
