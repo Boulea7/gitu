@@ -168,6 +168,13 @@ pub(crate) fn with_threads(
 
     let mut out = Vec::with_capacity(items.len());
     if let Some(mut summary) = pr.summary.borrow().clone() {
+        for _ in 0..layout.top_margin {
+            out.push(Item {
+                unselectable: true,
+                rendered: Some(Rc::new(vec![])),
+                ..Default::default()
+            });
+        }
         if pr.asking.get() {
             summary += " · asking GitHub";
         }
@@ -605,6 +612,7 @@ struct Panel {
 #[derive(Clone, Copy)]
 pub(crate) struct Layout {
     pub width: usize,
+    pub top_margin: usize,
 }
 
 impl Layout {

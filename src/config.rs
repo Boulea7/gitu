@@ -116,6 +116,9 @@ pub struct GeneralConfig {
     /// Whether features still being built are on: code review, and messages to agents.
     #[serde(default)]
     pub experimental: bool,
+    /// Blank lines above the PR summary at the top of a PR screen.
+    #[serde(default)]
+    pub pr_summary_top_margin: usize,
     /// Whether gitu leaves the repository and git config as it finds them.
     #[serde(default)]
     pub read_only: ReadOnly,
@@ -781,8 +784,12 @@ const EXPERIMENTAL_OPS: [Op; 7] = [
 ];
 
 /// The settings of experimental features, by their names in git config.
-pub(crate) const EXPERIMENTAL_SETTINGS: [&str; 3] =
-    ["experimental", "send-message-command", "pr-summary-style"];
+pub(crate) const EXPERIMENTAL_SETTINGS: [&str; 4] = [
+    "experimental",
+    "send-message-command",
+    "pr-summary-style",
+    "pr-summary-top-margin",
+];
 
 /// Whether `op`, in `menu`, is an experimental feature's (see [`EXPERIMENTAL_OPS`]): the PR menu's
 /// are too.

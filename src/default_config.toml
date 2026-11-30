@@ -131,6 +131,10 @@ start_folded = false
 # Turn on features still being built: code review, and messages to agents.
 experimental = false
 
+# Blank lines above the PR summary at the top of a PR screen (for example, to
+# clear a laptop camera notch).
+pr_summary_top_margin = 0
+
 # Shell commands, by name, that a key from `diff_renderer.feature_keys` runs,
 # as `renderer_features` lists them. `{commit}`, `{file}` and `{branch}` are
 # filled in, quoted for the shell, from what is under the cursor, and

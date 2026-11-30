@@ -432,6 +432,7 @@ fn show_pr(app: &mut App, term: &mut Term, backend: Rc<dyn Backend>) -> Res<Rc<O
             let options = comment_options(&threads_pr, config, dir, &params.features);
             let layout = screen::review::Layout {
                 width: params.width(),
+                top_margin: config.general.pr_summary_top_margin,
             };
             let error_style = Style::from(&config.style.error_msg);
             let summary_style = Style::from(&config.style.pr_summary);
@@ -540,6 +541,7 @@ fn open_file(app: &mut App, term: &mut Term, path: String, line: Option<u32>) ->
             let options = comment_options(&threads_pr, config, dir, &params.features);
             let layout = screen::review::Layout {
                 width: params.width(),
+                top_margin: config.general.pr_summary_top_margin,
             };
             let error_style = Style::from(&config.style.error_msg);
             let summary_style = Style::from(&config.style.pr_summary);

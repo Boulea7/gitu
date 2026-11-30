@@ -458,14 +458,18 @@ impl Screen {
     }
 
     /// Scrolls up until item `first` starts on screen, keeping as many lines
-    /// above it as it is deep.
+    /// above it as it is deep, or to the very top when only unselectable rows
+    /// precede it.
     fn scroll_to_start_of(&mut self, first: usize) {
-        let at_first = Scroll {
-            item_anchor: first,
-            offset: 0,
+        let top = if self.items[..first].iter().all(|item| item.unselectable) {
+            Scroll::default()
+        } else {
+            let at_first = Scroll {
+                item_anchor: first,
+                offset: 0,
+            };
+            self.retreated(at_first, self.items[first].depth)
         };
-
-        let top = self.retreated(at_first, self.items[first].depth);
         self.scroll = self.scroll.min(top);
     }
 
