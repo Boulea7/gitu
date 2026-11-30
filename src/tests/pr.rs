@@ -3143,6 +3143,150 @@ fn a_merged_pr_says_so() {
     assert!(screen.contains("#7 (merged)"), "{screen}");
 }
 
+/// Opening a merged PR says so in a message, as the summary line is easy to miss.
+#[test]
+fn opening_a_merged_pr_says_it_is_merged() {
+    let mut ctx = setup_clone!();
+    let github = setup(&ctx);
+    *github.state.borrow_mut() = crate::review::github::PrState::Merged;
+    let mut app = init_app(&mut ctx, &github);
+
+    ctx.update(&mut app, keys("OO"));
+
+    let screen = screen_text(&ctx);
+    assert!(screen.contains("#7 is merged."), "{screen}");
+}
+
+/// The message is shown once while delta runs, not each time the PR is opened.
+#[test]
+fn opening_a_merged_pr_again_doesnt_say_it_again() {
+    let mut ctx = setup_clone!();
+    let github = setup(&ctx);
+    *github.state.borrow_mut() = crate::review::github::PrState::Merged;
+    let mut app = init_app(&mut ctx, &github);
+    ctx.update(&mut app, keys("OOq"));
+
+    ctx.update(&mut app, keys("OO"));
+
+    let screen = screen_text(&ctx);
+    assert!(!screen.contains("#7 is merged."), "{screen}");
+}
+
+/// Opening an open PR says nothing of its state.
+#[test]
+fn opening_an_open_pr_doesnt_say_its_state() {
+    let mut ctx = setup_clone!();
+    let github = setup(&ctx);
+    let mut app = init_app(&mut ctx, &github);
+
+    ctx.update(&mut app, keys("OO"));
+
+    let screen = screen_text(&ctx);
+    assert!(!screen.contains("#7 is"), "{screen}");
+}
+
+/// Comments on a merged PR are seldom read, so `i` asks before a box opens, and `n` opens none.
+#[test]
+fn i_on_a_merged_pr_asks_before_the_box_opens() {
+    let mut ctx = setup_clone!();
+    let github = setup(&ctx);
+    *github.state.borrow_mut() = crate::review::github::PrState::Merged;
+    let mut app = init_app(&mut ctx, &github);
+    ctx.update(&mut app, keys("OO/new<enter>"));
+
+    ctx.update(&mut app, keys("i"));
+    let screen = screen_text(&ctx);
+    assert!(
+        screen.contains("#7 is merged: comment on it anyway? [y/n]"),
+        "{screen}"
+    );
+
+    ctx.update(&mut app, keys("n"));
+    let screen = screen_text(&ctx);
+    assert!(!screen.contains("New comment"), "{screen}");
+}
+
+/// Once the user says yes, the box opens, and they aren't asked again while delta runs.
+#[test]
+fn y_on_a_merged_pr_opens_the_box_and_it_asks_only_once() {
+    let mut ctx = setup_clone!();
+    let github = setup(&ctx);
+    *github.state.borrow_mut() = crate::review::github::PrState::Merged;
+    let mut app = init_app(&mut ctx, &github);
+    ctx.update(&mut app, keys("OO/new<enter>"));
+
+    ctx.update(&mut app, keys("iy"));
+    let screen = screen_text(&ctx);
+    assert!(screen.contains("New comment"), "{screen}");
+
+    ctx.update(&mut app, keys("<esc>i"));
+    let screen = screen_text(&ctx);
+    assert!(!screen.contains("anyway? [y/n]"), "{screen}");
+    assert!(screen.contains("New comment"), "{screen}");
+}
+
+/// `e` on a closed PR asks too.
+#[test]
+fn e_on_a_closed_pr_asks_before_the_box_opens() {
+    let mut ctx = setup_clone!();
+    let github = setup(&ctx);
+    *github.state.borrow_mut() = crate::review::github::PrState::Closed;
+    *github.threads.borrow_mut() = vec![pending_thread()];
+    let mut app = init_app(&mut ctx, &github);
+    ctx.update(&mut app, keys("OO/Why new<enter>"));
+
+    ctx.update(&mut app, keys("e"));
+    let screen = screen_text(&ctx);
+    assert!(
+        screen.contains("#7 is closed: comment on it anyway? [y/n]"),
+        "{screen}"
+    );
+
+    ctx.update(&mut app, keys("n"));
+    let screen = screen_text(&ctx);
+    assert!(!screen.contains("Edit comment"), "{screen}");
+}
+
+/// An open PR doesn't ask.
+#[test]
+fn i_on_an_open_pr_opens_the_box_without_asking() {
+    let mut ctx = setup_clone!();
+    let github = setup(&ctx);
+    let mut app = init_app(&mut ctx, &github);
+    ctx.update(&mut app, keys("OO/new<enter>"));
+
+    ctx.update(&mut app, keys("i"));
+
+    let screen = screen_text(&ctx);
+    assert!(!screen.contains("anyway? [y/n]"), "{screen}");
+    assert!(screen.contains("New comment"), "{screen}");
+}
+
+/// Sync says when the PR is merged, as drafts may have been written before it was.
+#[test]
+fn syncing_a_merged_pr_says_it_is_merged() {
+    let mut ctx = setup_clone!();
+    let github = setup(&ctx);
+    *github.threads.borrow_mut() = vec![thread(
+        "t1",
+        Some((Side::New, 2)),
+        false,
+        &[("alice", "Why new?")],
+    )];
+    let mut app = init_app(&mut ctx, &github);
+    ctx.update(&mut app, keys("OO/alice<enter>isure<ctrl+s>"));
+    *github.state.borrow_mut() = crate::review::github::PrState::Merged;
+
+    ctx.update(&mut app, keys("Os"));
+
+    let screen = screen_text(&ctx);
+    assert!(
+        screen.contains("Posted 1 reply to your pending review on"),
+        "{screen}"
+    );
+    assert!(screen.contains("The PR is merged."), "{screen}");
+}
+
 /// After the branch is rewritten and force-pushed, delta asks GitHub for the PR again until GitHub
 /// has the commit pushed, though GitHub's head before isn't one the branch has since moved on from.
 #[test]

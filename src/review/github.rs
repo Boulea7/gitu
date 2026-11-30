@@ -80,6 +80,10 @@ fn written_locally() -> Error {
 }
 
 impl Backend for GitHubBackend {
+    fn github_pr(&self) -> Option<GitHubPr> {
+        Some(self.pr.clone())
+    }
+
     /// The PR is checked out, and its diff taken to HEAD.
     fn diff_range(&self) -> Res<String> {
         Ok(format!("{}...HEAD", self.pr.base_oid))

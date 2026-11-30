@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
 use std::io::Read;
 use std::io::Write;
@@ -79,6 +79,11 @@ pub(crate) struct State {
     pub picker: Option<PickerState>,
     /// The commit `select_commit` named, read by [`App::pick_commit`].
     pub picked_commit: Option<String>,
+    /// The numbers of the merged or closed PRs the user has said they want to comment on anyway.
+    /// Never written to disk: delta asks again each time it runs.
+    pub commenting_on_finished_prs: HashSet<u64>,
+    /// The numbers of the merged or closed PRs whose state a message has said while delta runs.
+    pub told_finished_prs: HashSet<u64>,
     /// Renderer features chosen in-session, overlaying the user's own
     /// configuration. Never written to disk: quitting returns them to it.
     pub features: Rc<[String]>,
@@ -222,6 +227,8 @@ impl App {
                 prompt,
                 picker: None,
                 picked_commit: None,
+                commenting_on_finished_prs: HashSet::new(),
+                told_finished_prs: HashSet::new(),
                 features: Rc::from([]),
                 config_features: Rc::from([]),
                 context: None,

@@ -82,6 +82,8 @@ pub(crate) trait Backend {
     fn as_local(&self) -> Option<&local::LocalBackend> {
         None
     }
+    /// The PR on GitHub, as GitHub last said it is, if it has one.
+    fn github_pr(&self) -> Option<github::GitHubPr>;
     /// The user's pending review on GitHub, as last fetched, if they have one.
     fn pending_review(&self) -> Res<Option<PendingReview>> {
         Ok(None)

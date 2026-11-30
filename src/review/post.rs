@@ -4,7 +4,7 @@
 
 use super::{
     Place, Subject,
-    github::{GitHub, GitHubBackend, GitHubPr},
+    github::{GitHub, GitHubBackend, GitHubPr, PrState},
     local::{LocalBackend, Purpose, UNPUSHABLE},
     remote::{self, Change, Consent},
 };
@@ -25,6 +25,7 @@ pub(crate) enum Synced {
     /// It posted draft comments into the user's pending review on the PR at `url`, and fetched.
     Posted {
         url: String,
+        state: PrState,
         threads: usize,
         replies: usize,
         moved: Moved,
@@ -32,7 +33,11 @@ pub(crate) enum Synced {
         kept_local: usize,
     },
     /// There were no draft comments to post, so it only fetched from the PR at `url`.
-    Fetched { url: String, kept_local: usize },
+    Fetched {
+        url: String,
+        state: PrState,
+        kept_local: usize,
+    },
     /// It created a draft PR at `url`, with no draft comments to post.
     Created { url: String, kept_local: usize },
 }
@@ -54,6 +59,16 @@ fn kept_note(kept: usize) -> String {
     }
 }
 
+/// What to say of the PR being `state`: nothing while it is open. Drafts may have been written
+/// before it was merged or closed.
+fn state_note(state: PrState) -> &'static str {
+    match state {
+        PrState::Open => "",
+        PrState::Merged => " The PR is merged.",
+        PrState::Closed => " The PR is closed.",
+    }
+}
+
 /// `n` of `one`, or of `many` when `n` isn't 1.
 fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
@@ -65,6 +80,7 @@ impl Synced {
         match self {
             Synced::Posted {
                 url,
+                state,
                 threads,
                 replies,
                 moved,
@@ -102,10 +118,15 @@ impl Synced {
                     }
                     summary += ".";
                 }
-                summary + &kept_note(*kept_local)
+                summary + state_note(*state) + &kept_note(*kept_local)
             }
-            Synced::Fetched { url, kept_local } => {
+            Synced::Fetched {
+                url,
+                state,
+                kept_local,
+            } => {
                 format!("No draft comments to post. Fetched reviews from {url}.")
+                    + state_note(*state)
                     + &kept_note(*kept_local)
             }
             Synced::Created { url, kept_local } => {
@@ -230,6 +251,7 @@ pub(crate) fn sync(
     if to_post.is_empty() {
         return Ok(Synced::Fetched {
             url: pr.url,
+            state: pr.state,
             kept_local,
         });
     }
@@ -306,10 +328,11 @@ fn post(
             replies += 1;
         }
     }
-    let url = pr.url.clone();
+    let (url, state) = (pr.url.clone(), pr.state);
     local.fetch(&GitHubBackend { github, pr })?;
     Ok(Synced::Posted {
         url,
+        state,
         threads,
         replies,
         moved,

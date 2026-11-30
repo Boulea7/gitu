@@ -2588,6 +2588,10 @@ impl Backend for LocalBackend {
         Some(self)
     }
 
+    fn github_pr(&self) -> Option<GitHubPr> {
+        self.linked_pr()
+    }
+
     fn pending_review(&self) -> Res<Option<PendingReview>> {
         Ok(pending_review(&self.store.read()?))
     }

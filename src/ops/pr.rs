@@ -14,6 +14,7 @@ use crate::{
     prompt::HistoryKind,
     review::{
         self, Backend, CommentEditor, EditorTarget, OpenPr, Side, ViewedState,
+        github::PrState,
         local::{self, LocalBackend, NOT_DRAFT, Purpose},
         remote::Consent,
     },
@@ -399,6 +400,7 @@ fn show_pr(app: &mut App, term: &mut Term, backend: Rc<dyn Backend>) -> Res<Rc<O
     *pr.git.borrow_mut() = screen.git_command.clone();
     screen.show_pr(Rc::clone(&pr));
     app.state.screens.push(screen);
+    tell_finished_pr(app, &pr);
     Ok(pr)
 }
 
@@ -725,6 +727,8 @@ pub(crate) fn apply_answer(
             app.display_info(note);
         }
     }
+    // GitHub may have said only now that the PR is merged or closed.
+    tell_finished_pr(app, &pr);
     Ok(())
 }
 
@@ -1038,21 +1042,24 @@ impl OpTrait for WriteComment {
                 })
             }
         };
-        Some(Rc::new(move |app, _term| {
+        Some(Rc::new(move |app, term| {
             let Some(pr) = app.screen().pr.clone() else {
                 app.display_error(NO_REVIEW);
                 return Ok(());
             };
+            // A box with nothing written in it, elsewhere, gives way to the new one.
+            let replaced = match (&*pr.editor.borrow(), &new_target) {
+                (Some(editor), Some(target)) => {
+                    editor.text.value().is_empty() && editor.target != *target
+                }
+                (None, Some(_)) => true,
+                (_, None) => false,
+            };
+            if replaced {
+                confirm_finished_pr(app, term, &pr)?;
+            }
             {
                 let mut editor = pr.editor.borrow_mut();
-                // A box with nothing written in it, elsewhere, gives way to the new one.
-                let replaced = match (&*editor, &new_target) {
-                    (Some(editor), Some(target)) => {
-                        editor.text.value().is_empty() && editor.target != *target
-                    }
-                    (None, Some(_)) => true,
-                    (_, None) => false,
-                };
                 match (&mut *editor, new_target.clone()) {
                     (_, Some(target)) if replaced => {
                         *editor = Some(CommentEditor {
@@ -1093,7 +1100,7 @@ pub(crate) struct EditComment;
 impl OpTrait for EditComment {
     fn get_action(&self, target: &ItemData) -> Option<Action> {
         let (thread_id, comment_id) = comment_of(target)?;
-        Some(Rc::new(move |app, _term| {
+        Some(Rc::new(move |app, term| {
             let Some(pr) = app.screen().pr.clone() else {
                 app.display_error(NO_REVIEW);
                 return Ok(());
@@ -1118,6 +1125,7 @@ impl OpTrait for EditComment {
                 app.display_error("Only your own comments can be edited");
                 return Ok(());
             }
+            confirm_finished_pr(app, term, &pr)?;
             let mut text = TextArea::default();
             text.insert_str(&comment.body);
             *pr.editor.borrow_mut() = Some(CommentEditor {
@@ -1140,6 +1148,45 @@ impl OpTrait for EditComment {
 
     fn display(&self, _state: &State) -> String {
         "Edit your comment".into()
+    }
+}
+
+/// Unless the user has said so already while delta runs, ask before they start writing on a PR
+/// that is merged or closed, as comments there are seldom read. The PR's state is as GitHub last
+/// said, which opening the PR asks; with none known, nothing is asked.
+fn confirm_finished_pr(app: &mut App, term: &mut Term, pr: &OpenPr) -> Res<()> {
+    let Some((number, state)) = finished(pr) else {
+        return Ok(());
+    };
+    if app.state.commenting_on_finished_prs.contains(&number) {
+        return Ok(());
+    }
+    app.confirm(
+        term,
+        format!("#{number} is {state}: comment on it anyway? [y/n]"),
+    )?;
+    app.state.commenting_on_finished_prs.insert(number);
+    Ok(())
+}
+
+/// Say that the PR is merged or closed, if it is, as GitHub last said, unless a message has said
+/// so already while delta runs.
+fn tell_finished_pr(app: &mut App, pr: &OpenPr) {
+    if let Some((number, state)) = finished(pr)
+        && app.state.told_finished_prs.insert(number)
+    {
+        app.display_info(format!("#{number} is {state}."));
+    }
+}
+
+/// The PR's number on GitHub, and whether it is "merged" or "closed", if it is either, as GitHub
+/// last said.
+fn finished(pr: &OpenPr) -> Option<(u64, &'static str)> {
+    let github_pr = pr.backend.github_pr()?;
+    match github_pr.state {
+        PrState::Open => None,
+        PrState::Merged => Some((github_pr.number, "merged")),
+        PrState::Closed => Some((github_pr.number, "closed")),
     }
 }
 
