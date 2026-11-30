@@ -198,3 +198,24 @@ fn conflicting_user_bindings_are_an_error() {
         "{message}"
     );
 }
+
+/// `root.toggle-stage` bound to `-` stages an unstaged file and unstages a staged one.
+#[test]
+fn toggle_stage_stages_unstaged_and_unstages_staged() {
+    let mut ctx = setup_clone!();
+    ctx.config().bindings =
+        crate::config::configured("", "[delta]\n\tbind = root.toggle-stage -\n").bindings;
+    commit(&ctx.dir, "file.txt", "before\n");
+    fs::write(ctx.dir.join("file.txt"), "after\n").unwrap();
+
+    let mut app = ctx.init_app();
+    // Move to the unstaged file and press `-` to stage it.
+    ctx.update(&mut app, keys("/file.txt<enter>-"));
+    let staged = run(&ctx.dir, &["git", "diff", "--cached", "--name-only"]);
+    assert_eq!(staged.trim(), "file.txt");
+
+    // Press `-` on the now-staged file to unstage it again.
+    ctx.update(&mut app, keys("/file.txt<enter>-"));
+    let staged = run(&ctx.dir, &["git", "diff", "--cached", "--name-only"]);
+    assert_eq!(staged.trim(), "");
+}
