@@ -1726,7 +1726,7 @@ impl Screen {
     }
 
     pub(crate) fn move_cursor_to_screen_line(&mut self, screen_line: usize) {
-        let Some(new_cursor) = self.item_at_row(screen_line) else {
+        let Some(new_cursor) = self.clickable_item_at_row(screen_line) else {
             return;
         };
         if self.cursor == new_cursor {
@@ -2164,11 +2164,55 @@ impl Screen {
             .find(|&item_i| predicate(&self.items[item_i]))
     }
 
+    /// The selectable item a click on `screen_line` targets: the row's own item if selectable, the
+    /// decorated item below a `decorates_next` border, or the nearest selectable ancestor for
+    /// nested unselectable rows (such as a commit's message or stat in log view). Top-level blank
+    /// separators (`depth == 0`) return `None`.
+    pub(crate) fn clickable_item_at_row(&self, screen_line: usize) -> Option<usize> {
+        let item_i = self.item_at_row(screen_line)?;
+        if self.nav_filter(item_i, NavMode::IncludeSubLines) {
+            return Some(item_i);
+        }
+        if self.items[item_i].decorates_next {
+            let mut next = item_i + 1;
+            while next < self.items.len() && self.items[next].decorates_next {
+                next += 1;
+            }
+            if next < self.items.len() && self.nav_filter(next, NavMode::IncludeSubLines) {
+                return Some(next);
+            }
+            return None;
+        }
+        let mut depth = self.items[item_i].depth;
+        if depth == 0 {
+            return None;
+        }
+        for (i, ancestor) in self.items[..item_i].iter().enumerate().rev() {
+            if ancestor.depth < depth {
+                depth = ancestor.depth;
+                if self.nav_filter(i, NavMode::IncludeSubLines) {
+                    return Some(i);
+                }
+                if depth == 0 {
+                    break;
+                }
+            }
+        }
+        None
+    }
+
     pub(crate) fn is_valid_screen_line(&self, screen_line: usize) -> bool {
-        let Some(target_item_i) = self.item_at_row(screen_line) else {
-            return false;
-        };
-        self.nav_filter(target_item_i, NavMode::IncludeSubLines)
+        self.clickable_item_at_row(screen_line).is_some()
+    }
+
+    /// Whether a click at `(column, screen_line)` lands directly on a PR file's `[ ]` / `[x]`
+    /// Viewed checkbox.
+    pub(crate) fn is_delta_checkbox_click(&self, screen_line: usize, column: u16) -> bool {
+        self.pr.is_some()
+            && (1..=3).contains(&column)
+            && self
+                .item_at_row(screen_line)
+                .is_some_and(|i| matches!(self.items[i].data, ItemData::Delta { .. }))
     }
 
     /// Whether `item_i` is within the selection or sits in the subtree its last

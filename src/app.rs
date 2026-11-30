@@ -684,8 +684,12 @@ impl App {
                 let click_y = mouse.row as usize;
                 if self.screen().is_valid_screen_line(click_y) {
                     let old_cursor = self.screen().cursor;
+                    let clicked_checkbox =
+                        self.screen().is_delta_checkbox_click(click_y, mouse.column);
                     self.handle_op(Op::MoveToScreenLine(click_y), term)?;
-                    if old_cursor == self.screen().cursor
+                    if clicked_checkbox {
+                        self.handle_op(Op::ToggleViewed, term)?;
+                    } else if old_cursor == self.screen().cursor
                         && self.screen().get_selected_item().data.is_section()
                     {
                         self.handle_op(Op::ToggleSection, term)?;
