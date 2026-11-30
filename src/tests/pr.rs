@@ -712,9 +712,9 @@ fn x_ticks_and_unticks_the_file_on_github() {
     assert!(line_with(&ctx, "added.txt").contains("[ ]"));
 }
 
-/// As on GitHub, ticking a file folds it and unticking it unfolds it.
+/// As on GitHub, ticking a file folds it. Unticking it leaves it folded.
 #[test]
-fn x_folds_the_file_it_ticks_and_unfolds_the_file_it_unticks() {
+fn x_folds_the_file_it_ticks_and_leaves_the_file_it_unticks_folded() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
@@ -730,7 +730,8 @@ fn x_folds_the_file_it_ticks_and_unfolds_the_file_it_unticks() {
     assert!(!shows_content(&ctx), "{}", ctx.redact_buffer());
 
     ctx.update(&mut app, keys("x"));
-    assert!(shows_content(&ctx), "{}", ctx.redact_buffer());
+    assert_eq!(github.viewed.borrow()["added.txt"], ViewedState::Unviewed);
+    assert!(!shows_content(&ctx), "{}", ctx.redact_buffer());
 }
 
 /// x on a line of a file folds the whole file, and leaves the cursor on it.
