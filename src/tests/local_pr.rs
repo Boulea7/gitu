@@ -3964,6 +3964,41 @@ fn a_thread_pulses_while_an_agent_works_on_a_message_about_it() {
     assert_eq!(bar_color(&ctx, "hello"), Color::Blue);
 }
 
+/// Scrolling through a PR while a thread is pulsing does not redecorate the whole PR on each
+/// keypress; the pulse advances on idle ticks instead.
+#[test]
+fn a_keypress_does_not_redecorate_a_pulsing_pr() {
+    use crate::style::Color;
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    super::pr::with_options(&mut ctx, PULSE_OPTIONS);
+    with_send_message_command(&mut ctx, "cat > /dev/null");
+    let mut app = init_app(&mut ctx);
+    ctx.update(
+        &mut app,
+        keys("OO/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
+    );
+    ctx.update(&mut app, keys("gr"));
+    let since = delivered_at(&ctx, 0);
+
+    draw_at(&mut ctx, &mut app, since);
+    assert_eq!(bar_color(&ctx, "hello"), Color::Red);
+
+    // Advance time to the blue half of the pulse, then send a keypress: the pulse does not
+    // redecorate during key input, and advances on the next tick.
+    app.screen()
+        .pr
+        .as_ref()
+        .unwrap()
+        .now
+        .set(Some(since + chrono::Duration::seconds(1)));
+    ctx.update(&mut app, keys("j"));
+    assert_eq!(bar_color(&ctx, "hello"), Color::Red);
+
+    app.update(&mut ctx.term, None).unwrap();
+    assert_eq!(bar_color(&ctx, "hello"), Color::Blue);
+}
+
 /// A message sent that no agent has listened for yet does not pulse.
 #[test]
 fn a_thread_does_not_pulse_before_an_agent_listens() {
