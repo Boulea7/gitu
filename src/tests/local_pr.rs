@@ -2832,6 +2832,83 @@ fn oo_moves_a_local_pr_into_another_base_than_githubs_to_githubs_base() {
     assert!(screen.contains("hello"), "{screen}");
 }
 
+/// A local PR that was already linked to a GitHub PR moves cleanly when that GitHub PR is
+/// retargeted to another base, as when a stacked PR's parent merges: the first `O O` reports the
+/// move rather than failing to read Viewed checkboxes, and the second opens into the new base.
+#[test]
+fn oo_moves_a_linked_pr_whose_github_pr_was_retargeted() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    run(&ctx.dir, &["git", "branch", "release", "main"]);
+    let github = github_at_head(&ctx);
+    *github.base_ref.borrow_mut() = "release".to_owned();
+
+    // Open and link the PR against `release`, and record a local thread.
+    let mut app = init_app(&mut ctx);
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
+    ctx.update(&mut app, keys("OO"));
+    comment_with_base(&ctx, Some("release"));
+    assert!(release_file_path(&ctx).exists());
+
+    // GitHub retargets the PR to `main`.
+    *github.base_ref.borrow_mut() = "main".to_owned();
+
+    let mut app = init_app(&mut ctx);
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
+    ctx.update(&mut app, keys("OO"));
+
+    let screen = ctx.redact_buffer();
+    assert!(
+        screen.contains("local PR has moved from release to"),
+        "{screen}"
+    );
+    assert!(!release_file_path(&ctx).exists());
+    let file = review_file(&ctx);
+    assert_eq!(file["threads"][0]["comments"][0]["body"], "hello", "{file}");
+    assert_eq!(file["github_pr"]["described"]["base_ref"], "main", "{file}");
+
+    // Opening again succeeds into `main`, rather than rejecting the stale stored link.
+    let mut app = init_app(&mut ctx);
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
+    ctx.update(&mut app, keys("OO"));
+
+    let screen = ctx.redact_buffer();
+    assert!(!screen.contains("moved from"), "{screen}");
+    assert!(!screen.contains("Couldn't open the PR"), "{screen}");
+    assert!(screen.contains("hello"), "{screen}");
+}
+
+/// If a stored local PR file already has a stale `github_pr.described.base_ref` that disagrees
+/// with the file's base, `O O` asks GitHub instead of refusing to open it.
+#[test]
+fn oo_recovers_from_a_stored_pr_whose_link_has_a_stale_base() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let github = github_at_head(&ctx);
+
+    let mut app = init_app(&mut ctx);
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
+    ctx.update(&mut app, keys("OO"));
+
+    // Simulate a stored file whose recorded GitHub link still points to the old base.
+    let mut file = review_file(&ctx);
+    file["github_pr"]["described"]["base_ref"] = serde_json::json!("release");
+    fs::write(
+        review_file_path(&ctx),
+        serde_json::to_string_pretty(&file).unwrap(),
+    )
+    .unwrap();
+
+    let mut app = init_app(&mut ctx);
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
+    ctx.update(&mut app, keys("OO"));
+
+    let screen = ctx.redact_buffer();
+    assert!(!screen.contains("Couldn't open the PR"), "{screen}");
+    let file = review_file(&ctx);
+    assert_eq!(file["github_pr"]["described"]["base_ref"], "main", "{file}");
+}
+
 /// The review command line, too, moves a local PR into another base than its GitHub PR's to
 /// GitHub's base.
 #[test]
