@@ -224,6 +224,34 @@ fn log_search_next_steps_a_whole_commit() {
     );
 }
 
+/// Clicking any row of a multi-line commit (its message or body, not just its header) selects
+/// that commit.
+#[test]
+fn log_clicking_commit_body_selects_its_commit() {
+    let mut ctx = with_log_args(setup(setup_clone!()), MULTI_ROW_LOG_ARGS);
+    ctx.config().general.mouse_support = true;
+    let mut app = ctx.init_app();
+    ctx.update(&mut app, keys("ll"));
+    assert_eq!(selected_summary(&app), "add first commit");
+
+    let buffer = ctx.redact_buffer();
+    let body_row = buffer
+        .lines()
+        .position(|line| line.contains("add second commit"))
+        .unwrap_or_else(|| panic!("no second commit body:\n{buffer}"));
+
+    ctx.update(
+        &mut app,
+        vec![mouse_event(
+            5,
+            (body_row + 1) as u16,
+            crossterm::event::MouseButton::Left,
+        )],
+    );
+
+    assert_eq!(selected_summary(&app), "add second commit");
+}
+
 #[test]
 fn log_show_acts_on_the_selected_commit() {
     snapshot!(setup(setup_clone!()), "llj<enter>");

@@ -2962,6 +2962,34 @@ fn pr_warning_is_styled_yellow_with_a_blank_line_before_the_diff() {
     );
 }
 
+/// Clicking a file's `[ ]` Viewed checkbox in a PR toggles its Viewed state.
+#[test]
+fn clicking_a_files_viewed_checkbox_toggles_it() {
+    let mut ctx = setup_clone!();
+    ctx.config().general.mouse_support = true;
+    let github = setup(&ctx);
+    let mut app = init_app(&mut ctx, &github);
+    ctx.update(&mut app, keys("OO"));
+
+    let buffer = ctx.redact_buffer();
+    let file_row = buffer
+        .lines()
+        .position(|line| line.contains("[ ] added: added.txt"))
+        .unwrap_or_else(|| panic!("no added.txt row:\n{buffer}"));
+
+    ctx.update(
+        &mut app,
+        vec![mouse_event(
+            2,
+            (file_row + 1) as u16,
+            crossterm::event::MouseButton::Left,
+        )],
+    );
+
+    assert_eq!(github.viewed.borrow()["added.txt"], ViewedState::Viewed);
+    assert!(line_with(&ctx, "added.txt").contains("[x]"));
+}
+
 /// Alt+up in the thread view's filter steps back through what was typed there before, and narrows
 /// the view to it.
 #[test]
