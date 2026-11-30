@@ -2968,6 +2968,58 @@ fn oo_recovers_from_a_stored_pr_whose_link_has_a_stale_base() {
     assert_eq!(file["github_pr"]["described"]["base_ref"], "main", "{file}");
 }
 
+/// The PR summary bar shows draft state, CI check status, merge conflicts, and review decision
+/// when the PR is open, and omits them once the PR is merged.
+#[test]
+fn pr_summary_shows_draft_ci_conflicts_and_review_decision() {
+    use crate::review::github::{CheckState, MergeableState, PrState, ReviewDecision};
+
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let github = github_at_head(&ctx);
+    *github.is_draft.borrow_mut() = true;
+    *github.checks.borrow_mut() = Some(CheckState::Failure);
+    *github.mergeable.borrow_mut() = Some(MergeableState::Conflicting);
+    *github.review_decision.borrow_mut() = Some(ReviewDecision::ChangesRequested);
+
+    let mut app = init_app(&mut ctx);
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
+    ctx.update(&mut app, keys("OO"));
+
+    let screen = super::pr::screen_text(&ctx);
+    assert!(
+        screen.contains("#7 (draft) · 2 commits · CI ✗ · conflicts · changes requested"),
+        "{screen}"
+    );
+
+    // Passing checks + approved + non-draft.
+    *github.is_draft.borrow_mut() = false;
+    *github.checks.borrow_mut() = Some(CheckState::Success);
+    *github.mergeable.borrow_mut() = Some(MergeableState::Mergeable);
+    *github.review_decision.borrow_mut() = Some(ReviewDecision::Approved);
+    ctx.update(&mut app, keys("gr"));
+
+    let screen = super::pr::screen_text(&ctx);
+    assert!(
+        screen.contains("#7 · 2 commits · CI ✓ · approved"),
+        "{screen}"
+    );
+    assert!(!screen.contains("conflicts"), "{screen}");
+
+    // Merged PR omits draft/CI/conflicts/review decision.
+    *github.state.borrow_mut() = PrState::Merged;
+    *github.is_draft.borrow_mut() = true;
+    *github.checks.borrow_mut() = Some(CheckState::Pending);
+    *github.mergeable.borrow_mut() = Some(MergeableState::Conflicting);
+    ctx.update(&mut app, keys("gr"));
+
+    let screen = super::pr::screen_text(&ctx);
+    assert!(screen.contains("#7 (merged) · 2 commits"), "{screen}");
+    assert!(!screen.contains("CI "), "{screen}");
+    assert!(!screen.contains("conflicts"), "{screen}");
+    assert!(!screen.contains("approved"), "{screen}");
+}
+
 /// The review command line, too, moves a local PR into another base than its GitHub PR's to
 /// GitHub's base.
 #[test]

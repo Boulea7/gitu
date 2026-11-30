@@ -40,6 +40,14 @@ pub(crate) struct GitHubPr {
     /// How many commits GitHub says the PR has.
     pub commits: usize,
     pub state: PrState,
+    /// Whether the PR is a draft.
+    pub is_draft: bool,
+    /// Combined CI check status of the PR's head commit, if any checks exist.
+    pub checks: Option<CheckState>,
+    /// Whether GitHub can merge the PR cleanly.
+    pub mergeable: Option<MergeableState>,
+    /// Review approval status, if branch protection sets one.
+    pub review_decision: Option<ReviewDecision>,
 }
 
 /// Whether a PR is open, or closed, merged or not.
@@ -49,6 +57,35 @@ pub(crate) enum PrState {
     Open,
     Closed,
     Merged,
+}
+
+/// Combined CI status of a PR's head commit, as GitHub's `statusCheckRollup.state` gives it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub(crate) enum CheckState {
+    Success,
+    Failure,
+    Error,
+    Pending,
+    Expected,
+}
+
+/// Whether GitHub can merge the PR cleanly, as `mergeable` gives it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub(crate) enum MergeableState {
+    Mergeable,
+    Conflicting,
+    Unknown,
+}
+
+/// Review decision on the PR, as `reviewDecision` gives it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub(crate) enum ReviewDecision {
+    Approved,
+    ChangesRequested,
+    ReviewRequired,
 }
 
 /// The URL of the file at `path` in the PR's diff on GitHub, at `line` when
@@ -354,8 +391,26 @@ const UNMARK_VIEWED: &str = "mutation($id: ID!, $path: String!) {
 /// comment's id, or the mutation's payload.
 /// A PR's base and head commits, and how many commits it has, read together so that they agree:
 /// read one at a time, a push between them gives the old head with the new number of commits.
-const PR_COMMITS: &str = "query($id: ID!) {
-  node(id: $id) { ... on PullRequest { baseRefOid headRefOid commits { totalCount } } }
+const PR_DETAILS: &str = "query($id: ID!) {
+  node(id: $id) {
+    ... on PullRequest {
+      baseRefOid
+      headRefOid
+      isDraft
+      mergeable
+      reviewDecision
+      commits(last: 1) {
+        totalCount
+        nodes {
+          commit {
+            statusCheckRollup {
+              state
+            }
+          }
+        }
+      }
+    }
+  }
 }";
 /// A review comment as GitHub has it now: what it says, whether the user wrote it, and whether its
 /// review is pending.
@@ -364,9 +419,6 @@ const COMMENT_NOW: &str = "query($id: ID!) {
     ... on PullRequestReviewComment { body viewerDidAuthor pullRequestReview { state } }
   }
 }";
-const BASE_OID: &str = "/data/node/baseRefOid";
-const HEAD_OID: &str = "/data/node/headRefOid";
-const COMMIT_COUNT: &str = "/data/node/commits/totalCount";
 const STARTED_REVIEW: &str = "/data/addPullRequestReview/pullRequestReview/id";
 const ADDED_THREAD: &str = "/data/addPullRequestReviewThread/thread/comments/nodes/0/id";
 const ADDED_REPLY: &str = "/data/addPullRequestReviewComment/comment/id";
@@ -520,33 +572,21 @@ impl GitHub for Gh {
         args.extend(["--json", "id,number,url,baseRefName,state"]);
         let view: View = serde_json::from_str(&self.run(&args)?)
             .map_err(|e| Error::Gh(format!("Couldn't read gh's description of the PR: {e}")))?;
-        let output = self.graphql(PR_COMMITS, &[("id", &view.id)], &[], None)?;
-        let oid = |pointer: &str, what: &str| {
-            let oid = required(&output, pointer, what)?;
-            oid.as_str().map(str::to_owned).ok_or_else(|| {
-                Error::Gh(format!(
-                    "Couldn't {what}: GitHub replied with {oid} where a commit should be"
-                ))
-            })
-        };
-        let base_oid = oid(BASE_OID, "find the PR's base commit")?;
-        let head_oid = oid(HEAD_OID, "find the PR's head commit")?;
-        let commits = required(&output, COMMIT_COUNT, "count the PR's commits")?;
-        let commits = commits.as_u64().ok_or_else(|| {
-            Error::Gh(format!(
-                "Couldn't count the PR's commits: GitHub replied with {commits} where a number \
-                 should be"
-            ))
-        })? as usize;
+        let output = self.graphql(PR_DETAILS, &[("id", &view.id)], &[], None)?;
+        let details = parse_pr_details(&output)?;
         Ok(GitHubPr {
-            commits,
+            commits: details.commits,
             id: view.id,
             number: view.number,
             url: view.url,
             base_ref: view.base_ref_name,
-            base_oid,
-            head_oid,
+            base_oid: details.base_oid,
+            head_oid: details.head_oid,
             state: view.state,
+            is_draft: details.is_draft,
+            checks: details.checks,
+            mergeable: details.mergeable,
+            review_decision: details.review_decision,
         })
     }
 
@@ -1111,6 +1151,82 @@ fn parse_viewed(output: &str) -> Result<HashMap<String, ViewedState>, String> {
         .collect()
 }
 
+struct PrDetails {
+    base_oid: String,
+    head_oid: String,
+    commits: usize,
+    is_draft: bool,
+    checks: Option<CheckState>,
+    mergeable: Option<MergeableState>,
+    review_decision: Option<ReviewDecision>,
+}
+
+fn parse_pr_details(output: &str) -> Res<PrDetails> {
+    #[derive(Deserialize)]
+    struct Response {
+        data: Data,
+    }
+    #[derive(Deserialize)]
+    struct Data {
+        node: Option<Node>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Node {
+        base_ref_oid: String,
+        head_ref_oid: String,
+        is_draft: bool,
+        mergeable: Option<MergeableState>,
+        review_decision: Option<ReviewDecision>,
+        commits: Commits,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Commits {
+        total_count: usize,
+        #[serde(default)]
+        nodes: Vec<CommitNode>,
+    }
+    #[derive(Deserialize)]
+    struct CommitNode {
+        commit: CommitStatus,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct CommitStatus {
+        status_check_rollup: Option<StatusCheckRollup>,
+    }
+    #[derive(Deserialize)]
+    struct StatusCheckRollup {
+        state: CheckState,
+    }
+
+    let response: Response = serde_json::from_str(output)
+        .map_err(|e| Error::Gh(format!("Couldn't read GitHub's description of the PR: {e}")))?;
+    let node = response.data.node.ok_or_else(|| {
+        Error::Gh(format!(
+            "Couldn't read GitHub's description of the PR: GitHub replied {}",
+            output.trim_end()
+        ))
+    })?;
+    let checks = node
+        .commits
+        .nodes
+        .into_iter()
+        .last()
+        .and_then(|c| c.commit.status_check_rollup)
+        .map(|rollup| rollup.state);
+    Ok(PrDetails {
+        base_oid: node.base_ref_oid,
+        head_oid: node.head_ref_oid,
+        commits: node.commits.total_count,
+        is_draft: node.is_draft,
+        checks,
+        mergeable: node.mergeable,
+        review_decision: node.review_decision,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1315,5 +1431,28 @@ mod tests {
                 ("d.txt".to_owned(), ViewedState::Dismissed),
             ])
         );
+    }
+
+    #[test]
+    fn parse_pr_details_reads_draft_checks_mergeable_and_review_decision() {
+        let output = r#"{"data":{"node":{"baseRefOid":"aaa","headRefOid":"bbb","isDraft":true,"mergeable":"CONFLICTING","reviewDecision":"CHANGES_REQUESTED","commits":{"totalCount":3,"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]}}}}"#;
+        let details = parse_pr_details(output).unwrap();
+        assert_eq!(details.base_oid, "aaa");
+        assert_eq!(details.head_oid, "bbb");
+        assert_eq!(details.commits, 3);
+        assert!(details.is_draft);
+        assert_eq!(details.checks, Some(CheckState::Failure));
+        assert_eq!(details.mergeable, Some(MergeableState::Conflicting));
+        assert_eq!(
+            details.review_decision,
+            Some(ReviewDecision::ChangesRequested)
+        );
+
+        let no_checks = r#"{"data":{"node":{"baseRefOid":"aaa","headRefOid":"bbb","isDraft":false,"mergeable":"MERGEABLE","reviewDecision":null,"commits":{"totalCount":1,"nodes":[{"commit":{"statusCheckRollup":null}}]}}}}"#;
+        let details = parse_pr_details(no_checks).unwrap();
+        assert!(!details.is_draft);
+        assert_eq!(details.checks, None);
+        assert_eq!(details.mergeable, Some(MergeableState::Mergeable));
+        assert_eq!(details.review_decision, None);
     }
 }

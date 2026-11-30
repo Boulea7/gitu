@@ -76,6 +76,14 @@ pub(super) struct FakeGitHub {
     pub(super) head_from: Shared<Option<std::path::PathBuf>>,
     /// Whether the PR is open, closed or merged.
     pub(super) state: Shared<crate::review::github::PrState>,
+    /// Whether the PR is a draft.
+    pub(super) is_draft: Shared<bool>,
+    /// Combined CI check status of the PR's head commit.
+    pub(super) checks: Shared<Option<crate::review::github::CheckState>>,
+    /// Whether GitHub can merge the PR cleanly.
+    pub(super) mergeable: Shared<Option<crate::review::github::MergeableState>>,
+    /// Review approval status of the PR.
+    pub(super) review_decision: Shared<Option<crate::review::github::ReviewDecision>>,
     /// The heads GitHub gives for the PR, one each time it is asked, before the one it has, as
     /// GitHub takes in a push a little after the push returns.
     pub(super) stale_heads: Shared<Vec<String>>,
@@ -135,6 +143,10 @@ impl GitHub for FakeGitHub {
             },
             commits: *self.commits.borrow(),
             state: *self.state.borrow(),
+            is_draft: *self.is_draft.borrow(),
+            checks: *self.checks.borrow(),
+            mergeable: *self.mergeable.borrow(),
+            review_decision: *self.review_decision.borrow(),
         })
     }
 
@@ -439,6 +451,10 @@ impl FakeGitHub {
             threads_delay: Shared::new(std::time::Duration::ZERO),
             head_from: Shared::new(None),
             state: Shared::new(crate::review::github::PrState::Open),
+            is_draft: Shared::new(false),
+            checks: Shared::new(None),
+            mergeable: Shared::new(None),
+            review_decision: Shared::new(None),
             stale_heads: Shared::new(vec![]),
             branches: Shared::new(HashMap::new()),
             held: Shared::new(false),

@@ -5,7 +5,10 @@
 use super::{
     ADDED_TO_DRAFT as ADDED, Backend, Comment, PendingReview, Place, Reaction, Side, Subject,
     Thread, ViewedState, Working,
-    github::{GitHub, GitHubBackend, GitHubPr, GitHubReview, GitHubReviewState, PrState},
+    github::{
+        CheckState, GitHub, GitHubBackend, GitHubPr, GitHubReview, GitHubReviewState,
+        MergeableState, PrState, ReviewDecision,
+    },
     missing_commit,
     remote::{self, Change, Consent},
     standing::{Divergence, OutOfStep, Shortfall, Theirs},
@@ -2516,12 +2519,46 @@ impl PrSummary {
                 match link.state {
                     Some(PrState::Closed) => format!("{number} (closed)"),
                     Some(PrState::Merged) => format!("{number} (merged)"),
-                    Some(PrState::Open) | None => number,
+                    Some(PrState::Open) | None => {
+                        if link.described.as_ref().is_some_and(|d| d.is_draft) {
+                            format!("{number} (draft)")
+                        } else {
+                            number
+                        }
+                    }
                 }
             }
             None => "not on GitHub".to_owned(),
         });
         parts.push(count(self.commits, "commit"));
+        if let Some(link) = &self.link
+            && matches!(link.state, Some(PrState::Open) | None)
+            && let Some(described) = &link.described
+        {
+            if let Some(checks) = described.checks {
+                parts.push(
+                    match checks {
+                        CheckState::Success => "CI ✓",
+                        CheckState::Failure | CheckState::Error => "CI ✗",
+                        CheckState::Pending | CheckState::Expected => "CI …",
+                    }
+                    .to_owned(),
+                );
+            }
+            if described.mergeable == Some(MergeableState::Conflicting) {
+                parts.push("conflicts".to_owned());
+            }
+            if let Some(decision) = described.review_decision {
+                parts.push(
+                    match decision {
+                        ReviewDecision::Approved => "approved",
+                        ReviewDecision::ChangesRequested => "changes requested",
+                        ReviewDecision::ReviewRequired => "review required",
+                    }
+                    .to_owned(),
+                );
+            }
+        }
         if let Some(pending) = self.pending {
             let comments = match pending.comments {
                 0 => "no comments".to_owned(),
@@ -3078,6 +3115,14 @@ pub(crate) struct DescribedPr {
     pub base_oid: String,
     pub head_oid: String,
     pub commits: usize,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_draft: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks: Option<CheckState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mergeable: Option<MergeableState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_decision: Option<ReviewDecision>,
 }
 
 impl GitHubLink {
@@ -3092,6 +3137,10 @@ impl GitHubLink {
                 base_oid: pr.base_oid.clone(),
                 head_oid: pr.head_oid.clone(),
                 commits: pr.commits,
+                is_draft: pr.is_draft,
+                checks: pr.checks,
+                mergeable: pr.mergeable,
+                review_decision: pr.review_decision,
             }),
         }
     }
@@ -3108,6 +3157,10 @@ impl GitHubLink {
             head_oid: described.head_oid,
             commits: described.commits,
             state: self.state?,
+            is_draft: described.is_draft,
+            checks: described.checks,
+            mergeable: described.mergeable,
+            review_decision: described.review_decision,
         })
     }
 }

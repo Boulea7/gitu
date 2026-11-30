@@ -146,6 +146,10 @@ impl GitHub for User {
             base_oid: oid("main"),
             head_oid: oid("feature"),
             state: crate::review::github::PrState::Open,
+            is_draft: false,
+            checks: None,
+            mergeable: None,
+            review_decision: None,
             commits: run(&remote, &["git", "rev-list", "--count", "main..feature"])
                 .trim()
                 .parse()
