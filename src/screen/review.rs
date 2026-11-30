@@ -186,6 +186,7 @@ pub(crate) fn with_threads(
             ..Default::default()
         });
     }
+    let notices_start = out.len();
     for error in &options.errors {
         out.push(Item {
             unselectable: true,
@@ -206,6 +207,13 @@ pub(crate) fn with_threads(
         out.push(Item {
             unselectable: true,
             rendered: Some(Rc::new(vec![(error, error_style)])),
+            ..Default::default()
+        });
+    }
+    if out.len() > notices_start {
+        out.push(Item {
+            unselectable: true,
+            rendered: Some(Rc::new(vec![])),
             ..Default::default()
         });
     }
@@ -347,9 +355,9 @@ fn warning_row(text: &str) -> Item {
     Item {
         unselectable: true,
         rendered: Some(Rc::new(vec![(
-            text.to_owned(),
+            format!("⚠️ {text}"),
             Style {
-                add_modifier: Modifier::DIM,
+                fg: Some(crate::style::Color::Yellow),
                 ..Style::new()
             },
         )])),
