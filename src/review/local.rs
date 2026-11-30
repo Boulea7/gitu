@@ -342,8 +342,9 @@ impl LocalBackend {
 
     /// Take GitHub's answer, `pr`, as [`ask`] gives it: link the local PR to GitHub's PR for
     /// the branch, as GitHub may have it at other commits since it was last asked, or have one
-    /// only now, as once sync creates it, and copy its reviews. A local PR linked to another
-    /// GitHub PR, or into another base, is an error, as is one whose GitHub PR has gone.
+    /// only now, as once sync creates it, and copy its reviews. A local PR into another base than
+    /// GitHub's PR is moved to GitHub's base, and is to be opened again. A local PR linked to
+    /// another GitHub PR is an error, as is one whose GitHub PR has gone.
     pub fn apply(&self, pr: Option<(GitHubPr, Fetched)>) -> Res<()> {
         let head = &self.head;
         let kept = drafts_kept(head, &Store::bases(self.repo.commondir(), head)?);
@@ -365,9 +366,12 @@ impl LocalBackend {
             )));
         }
         if pr.base_ref != self.base {
-            return Err(not_handled(&format!(
-                "{head}'s local PR is into {}, but GitHub's PR #{} is into {}{kept}",
-                self.base, pr.number, pr.base_ref
+            // This PR's diff is against the old base, so it is to be opened again.
+            self.store.move_to(&pr.base_ref)?;
+            return Err(Error::LocalPr(format!(
+                "GitHub's PR #{} is into {}, so {head}'s local PR has moved from {} to {}, with \
+                 its threads. Open it again to see it",
+                pr.number, pr.base_ref, self.base, pr.base_ref
             )));
         }
         self.record_link(&pr)?;
@@ -2383,12 +2387,9 @@ fn find_pr(
                 )));
             }
             if base != pr.base_ref {
-                return Err(not_handled(&format!(
-                    "{head}'s local PR is into {base}, but GitHub's PR #{} is into {}{kept}",
-                    pr.number, pr.base_ref
-                )));
+                Store::new(repo.commondir(), head, &base, reviewer).move_to(&pr.base_ref)?;
             }
-            Ok((base, Some(pr), None))
+            Ok((pr.base_ref.clone(), Some(pr), None))
         }
         (None, Some((_, Some(link)))) => Err(not_handled(&format!(
             "{head}'s local PR is linked to #{}, which GitHub no longer has open{kept}",
@@ -3240,15 +3241,15 @@ impl Store {
         // `...` is not in any branch name, and `%` and `/` are escaped so that the name is one
         // file name, from which the branch names can be read back.
         Self {
-            path: Self::dir(common_dir).join(format!(
-                "{}...{}.json",
-                escape_branch(head),
-                escape_branch(base)
-            )),
+            path: Self::dir(common_dir).join(Self::file_name(head, base)),
             head: head.to_owned(),
             base: base.to_owned(),
             reviewer: reviewer.to_owned(),
         }
+    }
+
+    fn file_name(head: &str, base: &str) -> String {
+        format!("{}...{}.json", escape_branch(head), escape_branch(base))
     }
 
     fn dir(common_dir: &Path) -> PathBuf {
@@ -3342,6 +3343,34 @@ impl Store {
         let _lock = Lock::acquire(&self.path.with_extension("json.lock"))?;
         let mut file = self.read()?;
         change(&mut file);
+        self.write(file)
+    }
+
+    /// Move the local PR to the base `base`, with its threads, drafts and messages, as when its
+    /// GitHub PR is into another base. The branch must have no local PR into `base`.
+    fn move_to(&self, base: &str) -> Res<()> {
+        let moved = Self {
+            path: self.path.with_file_name(Self::file_name(&self.head, base)),
+            head: self.head.clone(),
+            base: base.to_owned(),
+            reviewer: self.reviewer.clone(),
+        };
+        let _lock = Lock::acquire(&self.path.with_extension("json.lock"))?;
+        let _moved_lock = Lock::acquire(&moved.path.with_extension("json.lock"))?;
+        if moved.path.exists() {
+            return Err(not_handled(&format!(
+                "{} has local PRs into {} and {base}",
+                self.head, self.base
+            )));
+        }
+        let mut file = self.read()?;
+        file.base = base.to_owned();
+        moved.write(file)?;
+        fs::remove_file(&self.path).map_err(|e| self.error("remove", e))
+    }
+
+    /// Write `file`, while holding the lock.
+    fn write(&self, mut file: PrFile) -> Res<()> {
         file.version = VERSION;
         let text = serde_json::to_string_pretty(&file).expect("a PrFile is JSON");
         let temporary = self
