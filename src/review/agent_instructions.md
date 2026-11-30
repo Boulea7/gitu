@@ -200,8 +200,9 @@ message about the whole PR, as `delta tui review show` prints them but in `<comm
 command to answer it with. You don't need to run `review show`.
 
 Do what each message asks, and answer it with the command it gives. While you work on a message
-about a thread, show the person your progress in the thread, with what you have done so far on
-stdin:
+about a thread, show the person your progress in the thread at each step, not only at the start:
+for example before and after each command that takes more than a few seconds. Give what you have
+done so far, and what you are doing now, on stdin:
 
 ```sh
 delta tui review progress <thread-id> --agent <your-name> <<'EOF'

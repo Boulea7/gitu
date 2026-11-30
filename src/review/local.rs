@@ -2938,8 +2938,9 @@ fn answer_markdown(head: &str, base: &str, thread: Option<&str>) -> String {
         ),
     };
     format!(
-        "\nWhile you work, show your progress in the thread, with what you have done so far on \
-         stdin. Each progress replaces the last, and your reply replaces it:\n\n\
+        "\nWhile you work, show your progress in the thread at each step, not only at the start, \
+         with what you have done so far, and what you are doing now, on stdin. Each progress \
+         replaces the last, and your reply replaces it:\n\n\
          ```sh\n\
          delta tui review progress {thread} --head {head} --base {base} --agent <your-name> <<'EOF'\n\
          🤖 <your progress>\n\
