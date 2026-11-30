@@ -232,6 +232,7 @@ pub(crate) fn with_threads(
                 panel,
                 options,
                 &decoration(thread),
+                pulses.contains_key(&thread.id),
                 in_thread,
             ));
         }
@@ -670,6 +671,8 @@ const MIN_TEXT_WIDTH: usize = 20;
 /// and the next. The first row is the first comment's first, and folds the rest; a box, or lines over and under, stay around it while it is folded.
 /// The thread's first row says whether the thread is resolved or outdated, and when it is not
 /// `on_line` though it has a line, which line. A comment in a draft review, or local-only, says so.
+/// An agent's unfinished comment says it is being written while the thread is `pulsing`, and
+/// otherwise that it is unfinished.
 /// `editor`, a box replying to the thread or editing one of its comments, goes in the box: a
 /// reply after the last comment, an edit in place of the comment it changes.
 #[allow(clippy::too_many_arguments)]
@@ -681,6 +684,7 @@ fn thread_rows(
     panel: Panel,
     options: &CommentOptions,
     decoration: &DecorationStyle,
+    pulsing: bool,
     mut editor: Option<&mut CommentEditor>,
 ) -> Vec<Item> {
     if thread.comments.is_empty() {
@@ -745,6 +749,9 @@ fn thread_rows(
             ));
         } else if comment.local_only {
             notes.push("local-only".to_owned());
+        }
+        if comment.unfinished {
+            notes.push(if pulsing { "writing" } else { "unfinished" }.to_owned());
         }
         let notes = (!notes.is_empty()).then(|| format!("({})", notes.join(", ")));
         let comment_item = |row_i: usize, depth: usize, row: Row| Item {
@@ -834,7 +841,13 @@ pub(crate) fn thread_view(
     let pattern: Vec<String> = pattern.split_whitespace().map(str::to_lowercase).collect();
     let panel = Panel { column: 0, width };
     let mut items = vec![];
-    for thread in pr.threads.borrow().iter() {
+    let threads = pr.threads.borrow();
+    let now = pr
+        .now
+        .get()
+        .unwrap_or_else(|| chrono::Local::now().fixed_offset());
+    let pulses = pulses(&threads, &pr.working.borrow(), now, options.pulse_timeout);
+    for thread in threads.iter() {
         let text = thread_text(thread).to_lowercase();
         if !pattern.iter().all(|word| text.contains(word.as_str())) {
             continue;
@@ -863,6 +876,7 @@ pub(crate) fn thread_view(
             panel,
             options,
             &options.decoration,
+            pulses.contains_key(&thread.id),
             None,
         ));
     }
@@ -950,8 +964,9 @@ const PULSE_PERIOD_SECONDS: f64 = 2.0;
 /// How far through its pulse each thread an agent is working on is at `now`, by id, from 0, as
 /// comment-decoration-style draws it, to 1, as comment-pulse-style does. A thread pulses from
 /// when `listen` prints a message about it to an agent, or, for a message about the whole PR,
-/// each unresolved thread whose last comment is the user's, until an agent comments in it or
-/// `timeout` has passed.
+/// each unresolved thread whose last comment, other than an agent's unfinished one, is the
+/// user's, until an agent comments in it, other than with an unfinished comment, or `timeout`
+/// has passed.
 fn pulses(
     threads: &[Thread],
     working: &[review::Working],
@@ -967,14 +982,15 @@ fn pulses(
                     !thread.resolved
                         && thread
                             .comments
-                            .last()
+                            .iter()
+                            .rfind(|c| !c.unfinished)
                             .is_some_and(|c| c.editable && c.agent.is_none())
                 }
             };
             let answered = thread
                 .comments
                 .iter()
-                .any(|c| c.agent.is_some() && c.created_at > message.since);
+                .any(|c| c.agent.is_some() && !c.unfinished && c.created_at > message.since);
             if about && !answered {
                 // The latest message's pulse, when several are about the thread.
                 let latest = since.entry(thread.id.clone()).or_insert(message.since);

@@ -993,6 +993,7 @@ impl LocalBackend {
                         created_at: comment.created_at,
                         draft: draft(&comment.review),
                         local_only: comment.review.is_none(),
+                        unfinished: comment.unfinished,
                         reactions: comment.reactions.clone(),
                         // In the TUI the user edits their own comments, and replies to an
                         // agent's; they can delete any local comment.
@@ -1285,6 +1286,7 @@ impl LocalBackend {
                         url: c.url.clone(),
                         posting_since: None,
                         reactions: c.reactions.clone(),
+                        unfinished: false,
                     })
                     .collect();
                 let Some(first) = thread.comments.first().map(|c| c.id.clone()) else {
@@ -1367,6 +1369,7 @@ impl LocalBackend {
                         "id": c.id,
                         "review": c.review,
                         "local_only": c.review.is_none(),
+                        "unfinished": c.unfinished,
                         "author": c.author,
                         "agent": c.agent,
                         "body": c.body,
@@ -1532,6 +1535,14 @@ impl LocalBackend {
                 result = Err(Error::LocalPr(STOPPED_POSTING.to_owned()));
                 return;
             }
+            if !local && comment.unfinished {
+                result = Err(Error::LocalPr(
+                    "Couldn't move the comment: it is an agent's unfinished comment, which stays \
+                     local-only until its reply replaces it"
+                        .to_owned(),
+                ));
+                return;
+            }
             result = Ok(());
             if local {
                 comment.review = None;
@@ -1608,6 +1619,7 @@ impl LocalBackend {
                 url: None,
                 posting_since: None,
                 reactions: vec![],
+                unfinished: false,
             };
             added = add(&mut file.threads, comment);
             if added && !local && draft.is_none() {
@@ -1628,7 +1640,7 @@ impl LocalBackend {
 
     /// Add `body` as a reply to the review thread `thread_id`, returning the reply's id. A reply
     /// is local-only if its thread's first comment is, unless [`LocalBackend::with_bucket`] says
-    /// otherwise.
+    /// otherwise. An agent's reply replaces its unfinished comment in the thread, if it has one.
     pub fn add_reply(&self, thread_id: &str, body: &str) -> Res<String> {
         let local = match self.local {
             Some(local) => local,
@@ -1642,10 +1654,38 @@ impl LocalBackend {
                 .is_some_and(|c| c.review.is_none()),
         };
         self.add_comment(body, local, |threads, comment| {
-            let thread = threads.iter_mut().find(|t| t.id == thread_id);
-            thread.map(|thread| thread.comments.push(comment)).is_some()
+            let Some(thread) = threads.iter_mut().find(|t| t.id == thread_id) else {
+                return false;
+            };
+            replace_unfinished(thread, comment);
+            true
         })?
         .ok_or_else(|| Error::LocalPr(format!("Couldn't reply: there is no thread {thread_id}")))
+    }
+
+    /// Write `body` as the agent's unfinished comment in the thread `thread_id`, local-only,
+    /// replacing what its unfinished comment there said, if it has one. The agent's reply
+    /// replaces it.
+    pub fn progress(&self, thread_id: &str, body: &str) -> Res<()> {
+        if self.agent.is_none() {
+            return Err(Error::LocalPr(
+                "Couldn't write the progress: give --agent".to_owned(),
+            ));
+        }
+        self.add_comment(body, true, |threads, mut comment| {
+            let Some(thread) = threads.iter_mut().find(|t| t.id == thread_id) else {
+                return false;
+            };
+            comment.unfinished = true;
+            replace_unfinished(thread, comment);
+            true
+        })?
+        .ok_or_else(|| {
+            Error::LocalPr(format!(
+                "Couldn't write the progress: there is no thread {thread_id}"
+            ))
+        })
+        .map(|_| ())
     }
 
     /// The PR's review threads as markdown, for `delta tui review show` (see
@@ -2075,9 +2115,14 @@ fn threads_markdown(mut threads: Vec<MarkdownThread>) -> String {
                 (_, true) => "local-only, ",
                 _ => "",
             };
+            let unfinished = if comment.unfinished {
+                "unfinished, "
+            } else {
+                ""
+            };
             let time = comment.created_at.format("%Y-%m-%d %H:%M");
             out += &format!(
-                "\n**{}** ({bucket}{time})\n\n{}\n",
+                "\n**{}** ({bucket}{unfinished}{time})\n\n{}\n",
                 comment.agent.as_ref().unwrap_or(&comment.author),
                 comment.body.trim_end()
             );
@@ -2131,6 +2176,22 @@ fn is_local(drafts: &HashSet<String>, comment: &StoredComment) -> bool {
 
 /// How many lines before and after a comment's line its anchor records.
 const CONTEXT: usize = 3;
+
+/// Put `comment` in `thread` in place of its agent's unfinished comment there, keeping that
+/// comment's id, or after the thread's comments if it has none.
+fn replace_unfinished(thread: &mut StoredThread, mut comment: StoredComment) {
+    let unfinished = thread
+        .comments
+        .iter_mut()
+        .find(|c| c.unfinished && comment.agent.is_some() && c.agent == comment.agent);
+    match unfinished {
+        Some(unfinished) => {
+            comment.id = std::mem::take(&mut unfinished.id);
+            *unfinished = comment;
+        }
+        None => thread.comments.push(comment),
+    }
+}
 
 /// An id for a new review, thread or comment, unique in all likelihood.
 fn new_id() -> String {
@@ -2880,7 +2941,14 @@ fn answer_markdown(head: &str, base: &str, thread: Option<&str>) -> String {
         ),
     };
     format!(
-        "\nTo answer, {what}, local-only, with the reply on stdin:\n\n\
+        "\nWhile you work, show your progress in the thread, with what you have done so far on \
+         stdin. Each progress replaces the last, and your reply replaces it:\n\n\
+         ```sh\n\
+         delta tui review progress {thread} --head {head} --base {base} --agent <your-name> <<'EOF'\n\
+         🤖 <your progress>\n\
+         EOF\n\
+         ```\n\
+         \nTo answer, {what}, local-only, with the reply on stdin:\n\n\
          ```sh\n\
          delta tui review reply {thread} --head {head} --base {base} --local --agent <your-name> <<'EOF'\n\
          🤖 <your reply>\n\
@@ -3128,6 +3196,10 @@ struct StoredComment {
     /// For a copy of a comment on GitHub, the reactions to it there.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     reactions: Vec<Reaction>,
+    /// For an agent's local-only comment, whether it is the progress `review progress` writes,
+    /// which the agent's reply replaces.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unfinished: bool,
 }
 
 /// Where a thread is: a line of a file, on the old or the new side of the diff, numbered as in

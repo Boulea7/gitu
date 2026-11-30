@@ -174,6 +174,8 @@ pub(crate) struct Comment {
     pub draft: bool,
     /// Whether the comment is local-only: in no review, so that sync never posts it.
     pub local_only: bool,
+    /// Whether it is an agent's unfinished comment, which its reply replaces.
+    pub unfinished: bool,
     /// The reactions to it on GitHub, one for each emoji.
     pub reactions: Vec<Reaction>,
     /// Whether the comment is in the user's pending review on GitHub, which only they see until
@@ -548,6 +550,15 @@ pub(crate) mod cli {
                 let id = pr.add_reply(thread, &body)?;
                 writeln!(out, "{id}")
                     .map_err(|e| Error::LocalPr(format!("Couldn't print the reply's id: {e}")))
+            }
+            ReviewCommand::Progress {
+                thread,
+                agent,
+                head,
+                base,
+            } => {
+                let body = read_body(input, "progress")?;
+                pr_by(repo, Arc::clone(&github), head, base, agent)?.progress(thread, &body)
             }
             ReviewCommand::Move {
                 comment,

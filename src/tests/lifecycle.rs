@@ -204,6 +204,7 @@ impl GitHub for User {
                             pending: *visible.get(id.as_str())?,
                             submitted: !*visible.get(id.as_str())?,
                             local_only: false,
+                            unfinished: false,
                             reactions: vec![],
                             agent: None,
                         })

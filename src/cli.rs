@@ -255,6 +255,20 @@ pub enum ReviewCommand {
         #[clap(long)]
         base: Option<String>,
     },
+    /// Show an agent's progress on a thread, with the progress read from stdin, as its unfinished
+    /// comment there, which is local-only. Each progress replaces the last, and the agent's
+    /// reply replaces it.
+    Progress {
+        /// The thread's id, as `delta tui review show` prints it.
+        thread: String,
+        /// The name of the agent writing the progress, shown with it.
+        #[clap(long)]
+        agent: Option<String>,
+        #[clap(long)]
+        head: Option<String>,
+        #[clap(long)]
+        base: Option<String>,
+    },
     /// Wait for messages to agents, which the person sends from the PR in delta tui with @, print
     /// them, and exit. Each message is printed once, by the first listen after it is sent.
     Listen {

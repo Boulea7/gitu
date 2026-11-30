@@ -199,16 +199,18 @@ looking at. Then come what the message says, the thread it is about, or every th
 message about the whole PR, as `delta tui review show` prints them but in `<commit>`, and the
 command to answer it with. You don't need to run `review show`.
 
-Do what each message asks. As soon as you start on it, answer it with the command it gives,
-saying in a sentence what you are going to do. The command prints your reply's id. While you work, and when you have
-finished, replace your reply's text with what you have done so far, so that the person can follow
-your progress, using `review edit` with the id:
+Do what each message asks, and answer it with the command it gives. While you work on a message
+about a thread, show the person your progress in the thread, with what you have done so far on
+stdin:
 
 ```sh
-delta tui review edit <comment-id> <<'EOF'
-🤖 Done in the latest commit: the lock is now released before returning.
+delta tui review progress <thread-id> --agent <your-name> <<'EOF'
+🤖 Found it: the lock is held across the early return. Fixing it now.
 EOF
 ```
+
+Each progress replaces the last, and your reply replaces it, so the person sees one comment that
+grows into your answer. Give the same `--agent` to `review progress` and `review reply`.
 
 Then run `delta tui review listen` again. A message sent while you work
 is kept, and the next listen prints it at once. Each message is printed only once, so run one

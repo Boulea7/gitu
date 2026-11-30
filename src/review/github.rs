@@ -912,6 +912,7 @@ fn parse_threads(output: &str) -> serde_json::Result<Vec<Thread>> {
                             pending: comment.state.as_deref() == Some("PENDING"),
                             submitted: comment.state.as_deref() != Some("PENDING"),
                             local_only: false,
+                            unfinished: false,
                             agent: None,
                         })
                     })
