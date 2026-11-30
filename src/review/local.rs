@@ -411,7 +411,18 @@ impl LocalBackend {
         pr: Option<&GitHubPr>,
         purpose: Purpose,
     ) -> Res<Checked> {
-        self.compare(pr, || self.github.branch_commit(&self.head), purpose)
+        self.standing(pr, purpose)?
+            .map_err(|out_of_step| Error::Gh(out_of_step.to_string()))
+    }
+
+    /// Compare this branch against GitHub for `purpose`, returning the structured [`OutOfStep`]
+    /// when the branch falls short and cannot go on.
+    pub(crate) fn standing(
+        &self,
+        pr: Option<&GitHubPr>,
+        purpose: Purpose,
+    ) -> Res<Result<Checked, OutOfStep>> {
+        self.compare_standing(pr, || self.github.branch_commit(&self.head), purpose)
     }
 
     /// [`LocalBackend::compare_with_github`], with `githubs_branch` giving where GitHub has the
@@ -422,6 +433,16 @@ impl LocalBackend {
         githubs_branch: impl FnOnce() -> Res<Option<String>>,
         purpose: Purpose,
     ) -> Res<Checked> {
+        self.compare_standing(pr, githubs_branch, purpose)?
+            .map_err(|out_of_step| Error::Gh(out_of_step.to_string()))
+    }
+
+    fn compare_standing(
+        &self,
+        pr: Option<&GitHubPr>,
+        githubs_branch: impl FnOnce() -> Res<Option<String>>,
+        purpose: Purpose,
+    ) -> Res<Result<Checked, OutOfStep>> {
         let remote = self.remote_name()?;
         let head = self.head_commit()?;
         let out_of_step = |shortfall, theirs| {
@@ -434,11 +455,11 @@ impl LocalBackend {
                 remote: remote.clone(),
             };
             match out_of_step.can_go_on() {
-                true => Ok(Checked {
+                true => Ok(Ok(Checked {
                     warning: Some(out_of_step.to_string()),
                     note: None,
-                }),
-                false => Err(Error::Gh(out_of_step.to_string())),
+                })),
+                false => Ok(Err(out_of_step)),
             }
         };
         let Some(pr) = pr else {
@@ -454,7 +475,7 @@ impl LocalBackend {
             };
             return match shortfall {
                 Some(shortfall) => out_of_step(shortfall, Theirs::Branch),
-                None => Ok(Checked::default()),
+                None => Ok(Ok(Checked::default())),
             };
         };
         let theirs = Theirs::Pr(pr.number, pr.state);
@@ -499,7 +520,7 @@ impl LocalBackend {
                 .graph_descendant_of(here, on_github)
                 .map_err(error)?
         {
-            return Ok(Checked::default());
+            return Ok(Ok(Checked::default()));
         }
         let note = Some(format!(
             "GitHub's PR #{} includes {} from {base}: GitHub saved where {base} was when the PR \
@@ -508,10 +529,10 @@ impl LocalBackend {
             self.commits_between(on_github, here)?.join(", "),
             base = self.base,
         ));
-        Ok(Checked {
+        Ok(Ok(Checked {
             note,
             warning: None,
-        })
+        }))
     }
 
     /// How the branch's commit, `head`, falls short of GitHub's, `githubs`, which `what` names,
@@ -2296,23 +2317,34 @@ fn joined<T>(handle: std::thread::ScopedJoinHandle<'_, T>) -> T {
         .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
-/// Ask GitHub for the branch `head`'s PR, which takes plain values so that it can run off the
-/// main thread. After a push, GitHub is asked again every half second, for at most 10 seconds,
-/// until it has the PR at the commit `pushed`, as GitHub takes a push in a little after the push
-/// returns.
-pub(crate) fn ask(github: &dyn GitHub, head: &str, pushed: Option<&str>) -> Res<Answer> {
+/// Ask GitHub for the branch `head`'s PR. After a push, GitHub is asked again every half second,
+/// for at most 10 seconds, until it has the PR at the commit `pushed`, as GitHub takes a push in a
+/// little after the push returns.
+pub(crate) fn wait_for_pr_head(
+    github: &dyn GitHub,
+    head: &str,
+    pushed: Option<&str>,
+) -> Res<Option<GitHubPr>> {
     let deadline = Instant::now() + Duration::from_secs(10);
-    let pr = loop {
+    loop {
         let pr = github.pr_for_branch(head)?;
         let behind = match (&pr, pushed) {
             (Some(pr), Some(pushed)) => pr.head_oid != pushed,
             _ => false,
         };
         if !behind || Instant::now() >= deadline {
-            break pr;
+            return Ok(pr);
         }
         std::thread::sleep(Duration::from_millis(500));
-    };
+    }
+}
+
+/// Ask GitHub for the branch `head`'s PR, which takes plain values so that it can run off the
+/// main thread. After a push, GitHub is asked again every half second, for at most 10 seconds,
+/// until it has the PR at the commit `pushed`, as GitHub takes a push in a little after the push
+/// returns.
+pub(crate) fn ask(github: &dyn GitHub, head: &str, pushed: Option<&str>) -> Res<Answer> {
+    let pr = wait_for_pr_head(github, head, pushed)?;
     match pr {
         Some(pr) => {
             let fetched = Fetched::ask(github, &pr)?;

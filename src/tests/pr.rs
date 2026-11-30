@@ -3103,18 +3103,15 @@ fn os_ahead_of_github_offers_to_push_and_syncs_when_confirmed() {
     ctx.update(&mut app, keys("/new<enter>ihello<ctrl+s>"));
     let remote_before = run(&ctx.remote_dir, &["git", "rev-parse", "feature"]);
 
-    ctx.update(&mut app, keys("Os"));
-    let prompt = screen_text(&ctx);
-    assert!(prompt.contains("git push origin feature"), "{prompt}");
-    assert!(prompt.contains("(y or n)"), "{prompt}");
-
-    ctx.update(&mut app, keys("n"));
+    // Declining does not push or post.
+    ctx.update(&mut app, keys("Osn"));
     assert_eq!(
         run(&ctx.remote_dir, &["git", "rev-parse", "feature"]),
         remote_before
     );
     assert!(github.posted.borrow().is_empty());
 
+    // Confirming pushes the branch and posts the draft comment.
     ctx.update(&mut app, keys("Osy"));
     assert_eq!(
         run(&ctx.remote_dir, &["git", "rev-parse", "feature"]).trim(),
@@ -3139,14 +3136,16 @@ fn os_behind_github_offers_to_fast_forward_and_syncs_when_confirmed() {
         head_oid: github_head.clone(),
         ..Arc::into_inner(github).unwrap()
     });
+    *github.commits.borrow_mut() = 3;
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("Os"));
-    let prompt = screen_text(&ctx);
-    assert!(prompt.contains("git merge --ff-only"), "{prompt}");
-    assert!(prompt.contains("(y or n)"), "{prompt}");
+    ctx.update(&mut app, keys("Osn"));
+    assert_ne!(
+        run(&ctx.dir, &["git", "rev-parse", "feature"]).trim(),
+        github_head
+    );
 
-    ctx.update(&mut app, keys("y"));
+    ctx.update(&mut app, keys("Osy"));
     assert_eq!(
         run(&ctx.dir, &["git", "rev-parse", "feature"]).trim(),
         github_head

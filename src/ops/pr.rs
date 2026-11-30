@@ -14,7 +14,7 @@ use crate::{
     prompt::HistoryKind,
     review::{
         self, Backend, CommentEditor, EditorTarget, OpenPr, Side, ViewedState,
-        github::PrState,
+        github::{GitHubPr, PrState},
         local::{self, LocalBackend, NOT_DRAFT, Purpose},
         remote::Consent,
     },
@@ -217,9 +217,10 @@ fn confirm_authors(app: &mut App, term: &mut Term, local: &LocalBackend) -> Res<
     Ok(())
 }
 
-/// Sync the current branch's PR with GitHub (see [`review::post::sync`]): add every draft comment
-/// to the user's pending review there, and fetch. With no PR on GitHub, it asks before creating
-/// one, once the branch is where GitHub has it.
+/// Sync the current branch's PR with GitHub (see [`review::post::sync`]): if the branch is out of
+/// step with GitHub and a safe git command can reconcile it (fetch, non-forced push, or
+/// fast-forward), ask to run it first; then add every draft comment to the user's pending review
+/// on GitHub and fetch. With no PR on GitHub, ask before creating one.
 pub(crate) struct PrSync;
 impl OpTrait for PrSync {
     fn get_action(&self, _target: &ItemData) -> Option<Action> {
@@ -239,12 +240,9 @@ impl OpTrait for PrSync {
                     &for_current_branch
                 }
             };
-            // Creating a PR makes the branch visible to everyone who can see the repository. What
-            // would stop it is said before asking.
-            let create_pr = if app.state.github.pr_for_branch(local.head())?.is_none() {
-                local
-                    .compare_with_github(None, Purpose::Post)
-                    .map_err(|e| Error::Gh(format!("Couldn't create a PR: {e}")))?;
+            let pr = reconcile_for_sync(app, term, local)?;
+            // Creating a PR makes the branch visible to everyone who can see the repository.
+            let create_pr = if pr.is_none() {
                 let default_title = local.default_pr_title()?;
                 let title = app.prompt(
                     term,
@@ -282,7 +280,84 @@ impl OpTrait for PrSync {
     }
 
     fn display(&self, _state: &State) -> String {
-        "sync reviews with GitHub".into()
+        "sync with GitHub".into()
+    }
+}
+
+/// Reconcile the local branch with GitHub before `O s` syncs reviews, asking `y/n` before running
+/// any safe git command (fetch, non-forced push, or fast-forward). Refuses without prompting when
+/// the branch has diverged or its base has unpushed commits.
+fn reconcile_for_sync(
+    app: &mut App,
+    term: &mut Term,
+    local: &LocalBackend,
+) -> Res<Option<GitHubPr>> {
+    let mut last_shortfall = None;
+    let mut pushed: Option<String> = None;
+    loop {
+        let pr =
+            local::wait_for_pr_head(app.state.github.as_ref(), local.head(), pushed.as_deref())?;
+        pushed = None;
+        match local.standing(pr.as_ref(), Purpose::Post)? {
+            Ok(_) => return Ok(pr),
+            Err(out_of_step) => {
+                let failed_to_advance = last_shortfall.as_ref() == Some(&out_of_step.shortfall);
+                let Some((shown, cmd, is_push)) = (!failed_to_advance)
+                    .then(|| sync_fix_command(&out_of_step, pr.as_ref()))
+                    .flatten()
+                else {
+                    let prefix = if pr.is_none() {
+                        "Couldn't create a PR"
+                    } else {
+                        "Couldn't sync"
+                    };
+                    return Err(Error::Gh(format!("{prefix}: {out_of_step}")));
+                };
+                let prompt = format!("{}. Run `{shown}`? (y or n)", out_of_step.problem());
+                app.confirm(term, prompt)?;
+                app.run_cmd(term, &[], cmd)?;
+                last_shortfall = Some(out_of_step.shortfall);
+                if is_push {
+                    pushed = local.pushed()?;
+                }
+            }
+        }
+    }
+}
+
+/// The safe git command that resolves `out_of_step` for `O s`, together with how to display it and
+/// whether it pushes commits to GitHub. Returns `None` when the user must reconcile manually.
+fn sync_fix_command(
+    out_of_step: &crate::review::standing::OutOfStep,
+    pr: Option<&GitHubPr>,
+) -> Option<(String, std::process::Command, bool)> {
+    use crate::review::standing::Shortfall;
+    let (branch, remote) = (&out_of_step.branch, &out_of_step.remote);
+    let mut cmd = std::process::Command::new("git");
+    match &out_of_step.shortfall {
+        Shortfall::NotHere { .. } | Shortfall::BaseBehind => {
+            cmd.args(["fetch", remote]);
+            Some((format!("git fetch {remote}"), cmd, false))
+        }
+        Shortfall::Ahead { .. } => {
+            cmd.args(["push", remote, branch]);
+            Some((format!("git push {remote} {branch}"), cmd, true))
+        }
+        Shortfall::NotOnGitHub => {
+            cmd.args(["push", "-u", remote, branch]);
+            Some((format!("git push -u {remote} {branch}"), cmd, true))
+        }
+        Shortfall::Behind { .. } => {
+            if let Some(pr) = pr {
+                let short = &pr.head_oid[..pr.head_oid.len().min(7)];
+                cmd.args(["merge", "--ff-only", &pr.head_oid]);
+                Some((format!("git merge --ff-only {short}"), cmd, false))
+            } else {
+                cmd.args(["pull", "--ff-only", remote, branch]);
+                Some((format!("git pull --ff-only {remote} {branch}"), cmd, false))
+            }
+        }
+        Shortfall::Diverged(_) | Shortfall::BaseNotOnGitHub { .. } => None,
     }
 }
 

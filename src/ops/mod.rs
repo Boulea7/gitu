@@ -389,7 +389,7 @@ impl Op {
             Op::PrOpenOnGithub => "Open the PR on GitHub",
             Op::PrOther => "Check out a GitHub PR you choose by number or URL, and open it",
             Op::PrSync => {
-                "Sync reviews with GitHub: post your draft comments, and fetch its reviews"
+                "Sync the PR with GitHub: offer to push or pull if needed, post your draft comments, and fetch its reviews"
             }
             Op::PrThreads => "Show the PR's threads, narrowed as you type, and go to one",
             Op::ToggleViewed => "Tick or untick the PR file's Viewed checkbox on GitHub",
