@@ -2799,9 +2799,11 @@ fn oo_on_a_branch_linked_to_another_github_pr_is_an_error() {
     );
 }
 
-/// A local PR into another base than its GitHub PR's is not handled yet.
+/// When GitHub's PR for the branch is into another base than its local PR, as once the PR is
+/// retargeted, the local PR moves to GitHub's base, with its threads. A PR drawn as last stored
+/// while GitHub was asked says so, and opens into the new base when opened again.
 #[test]
-fn oo_with_a_local_pr_into_another_base_than_githubs_is_an_error() {
+fn oo_moves_a_local_pr_into_another_base_than_githubs_to_githubs_base() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     run(&ctx.dir, &["git", "branch", "release", "main"]);
@@ -2814,9 +2816,40 @@ fn oo_with_a_local_pr_into_another_base_than_githubs_is_an_error() {
 
     let screen = ctx.redact_buffer();
     assert!(
-        screen.contains("is into release, but GitHub's PR #7 is"),
+        screen.contains("local PR has moved from release to"),
         "{screen}"
     );
+    assert!(!release_file_path(&ctx).exists());
+    let file = review_file(&ctx);
+    assert_eq!(file["threads"][0]["comments"][0]["body"], "hello", "{file}");
+
+    let mut app = init_app(&mut ctx);
+    app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
+    ctx.update(&mut app, keys("OO"));
+
+    let screen = ctx.redact_buffer();
+    assert!(!screen.contains("moved from"), "{screen}");
+    assert!(screen.contains("hello"), "{screen}");
+}
+
+/// The review command line, too, moves a local PR into another base than its GitHub PR's to
+/// GitHub's base.
+#[test]
+fn review_show_moves_a_local_pr_into_another_base_than_githubs_to_githubs_base() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    run(&ctx.dir, &["git", "branch", "release", "main"]);
+    comment_with_base(&ctx, Some("release"));
+    let github = github_at_head(&ctx);
+
+    let printed = review_cli_with_github(&ctx.dir, &["show"], "", github).unwrap();
+
+    assert!(
+        printed.starts_with("# Review of feature into main"),
+        "{printed}"
+    );
+    assert!(printed.contains("hello"), "{printed}");
+    assert!(!release_file_path(&ctx).exists());
 }
 
 /// A branch with more than one local PR, into different bases, is not handled yet.
