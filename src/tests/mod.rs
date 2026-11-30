@@ -663,6 +663,35 @@ fn mouse_select_hunk_line() {
 }
 
 #[test]
+fn mouse_left_click_on_hunk_line_positions_cursor_without_opening_editor() {
+    let mut ctx = setup_clone!();
+    ctx.config().general.mouse_support = true;
+
+    fs::write(ctx.dir.join("testfile"), "test\ntesttest\n").expect("error writing to file");
+    run(&ctx.dir, &["git", "add", "."]);
+    fs::write(ctx.dir.join("testfile"), "test\nmoretest\n").expect("error writing to file");
+
+    let mut app = ctx.init_app();
+    // Expand the unstaged file, select one hunk line, then click another line in the same hunk
+    // and click that same line again: neither should launch the editor.
+    ctx.update(
+        &mut app,
+        vec![
+            mouse_event(0, 5, MouseButton::Left),
+            mouse_event(0, 5, MouseButton::Left),
+            mouse_event(0, 8, MouseButton::Left),
+        ],
+    );
+    assert!(app.state.current_cmd_log.is_empty());
+
+    ctx.update(&mut app, vec![mouse_event(0, 9, MouseButton::Left)]);
+    assert!(app.state.current_cmd_log.is_empty());
+
+    ctx.update(&mut app, vec![mouse_event(0, 9, MouseButton::Left)]);
+    assert!(app.state.current_cmd_log.is_empty());
+}
+
+#[test]
 fn mouse_select_ignore_empty_lines() {
     let mut ctx = setup_clone!();
     ctx.config().general.mouse_support = true;
