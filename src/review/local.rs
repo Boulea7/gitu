@@ -1778,11 +1778,10 @@ impl LocalBackend {
         Ok(added.then_some(id))
     }
 
-    /// Add `body` as a reply to the review thread `thread_id`, returning the reply's id. A reply
-    /// is local-only if its thread's first comment is, unless [`LocalBackend::with_bucket`] says
-    /// otherwise. An agent's reply replaces its unfinished comment in the thread, if it has one.
-    pub fn add_reply(&self, thread_id: &str, body: &str) -> Res<String> {
-        let local = match self.local {
+    /// Whether a reply to `thread_id` is local-only: as [`LocalBackend::with_bucket`] says, or if
+    /// the thread's first comment is local-only.
+    fn reply_is_local(&self, thread_id: &str) -> Res<bool> {
+        Ok(match self.local {
             Some(local) => local,
             None => self
                 .store
@@ -1792,7 +1791,10 @@ impl LocalBackend {
                 .find(|t| t.id == thread_id)
                 .and_then(|t| t.comments.first())
                 .is_some_and(|c| c.review.is_none()),
-        };
+        })
+    }
+
+    fn add_reply_with(&self, thread_id: &str, body: &str, local: bool) -> Res<String> {
         self.add_comment(body, local, |threads, comment| {
             let Some(thread) = threads.iter_mut().find(|t| t.id == thread_id) else {
                 return false;
@@ -1801,6 +1803,14 @@ impl LocalBackend {
             true
         })?
         .ok_or_else(|| Error::LocalPr(format!("Couldn't reply: there is no thread {thread_id}")))
+    }
+
+    /// Add `body` as a reply to the review thread `thread_id`, returning the reply's id. A reply
+    /// is local-only if its thread's first comment is, unless [`LocalBackend::with_bucket`] says
+    /// otherwise. An agent's reply replaces its unfinished comment in the thread, if it has one.
+    pub fn add_reply(&self, thread_id: &str, body: &str) -> Res<String> {
+        let local = self.reply_is_local(thread_id)?;
+        self.add_reply_with(thread_id, body, local)
     }
 
     /// Write `body` as the agent's unfinished comment in the thread `thread_id`, local-only,
@@ -2574,6 +2584,8 @@ pub(crate) struct PrSummary {
     pub link: Option<GitHubLink>,
     pub commits: usize,
     pub pending: Option<PendingReview>,
+    /// Active `delta tui review listen` processes watching this PR.
+    pub listeners: Vec<Listener>,
 }
 
 /// The repository's name: its main worktree's directory's, which a linked worktree's directory
@@ -2641,6 +2653,7 @@ fn summarize(repo: &Repository, file: &PrFile, base_ref: &str, head: &str) -> Re
         pending: pending_review(file),
         link: file.github_pr.clone(),
         commits,
+        listeners: active_listeners(repo.commondir(), head, Some(&file.base))?,
     })
 }
 
@@ -2728,6 +2741,22 @@ impl PrSummary {
                 format!("pending review on GitHub with {comments}"),
                 with_fg(Color::Yellow),
             ));
+        }
+        if !self.listeners.is_empty() {
+            let label = if self.listeners.iter().all(|l| l.agent.is_none()) {
+                match self.listeners.len() {
+                    1 => "listening".to_owned(),
+                    n => format!("{n} listening"),
+                }
+            } else {
+                let names: Vec<&str> = self
+                    .listeners
+                    .iter()
+                    .map(|l| l.agent.as_deref().unwrap_or("agent"))
+                    .collect();
+                format!("listening: {}", names.join(", "))
+            };
+            parts.push((label, with_fg(Color::Cyan)));
         }
         if asking {
             parts.push(("asking GitHub".to_owned(), with_fg(Color::DarkGray)));
@@ -2977,8 +3006,12 @@ impl Backend for LocalBackend {
     }
 
     fn reply(&self, thread_id: &str, body: &str) -> Res<&'static str> {
-        self.add_reply(thread_id, body)?;
-        Ok(ADDED)
+        let local = self.reply_is_local(thread_id)?;
+        self.add_reply_with(thread_id, body, local)?;
+        Ok(match local {
+            true => ADDED_LOCAL,
+            false => ADDED,
+        })
     }
 
     /// A comment that would go into the draft review by default, but is on a line GitHub can't
@@ -2998,9 +3031,10 @@ impl Backend for LocalBackend {
             });
             true
         })?;
-        Ok(match unplaceable {
-            true => format!("Comment added, local-only: {UNPUSHABLE}"),
-            false => ADDED.to_owned(),
+        Ok(match (unplaceable, local) {
+            (true, _) => format!("{ADDED_LOCAL}: {UNPUSHABLE}"),
+            (false, true) => ADDED_LOCAL.to_owned(),
+            (false, false) => ADDED.to_owned(),
         })
     }
 
@@ -3095,6 +3129,199 @@ pub(crate) struct Checked {
     pub note: Option<String>,
 }
 
+/// An active `delta tui review listen` process, recorded under
+/// `<git common dir>/delta/review/listeners/`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Listener {
+    pub pid: u32,
+    pub head: String,
+    /// Set when listening to a specific review (`--base`); `None` when listening to the branch
+    /// (both its files review and its PR).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    pub started_at: chrono::DateTime<chrono::FixedOffset>,
+}
+
+/// Directory holding active listener records in a repository's common git dir.
+fn listeners_dir(common_dir: &Path) -> PathBuf {
+    common_dir.join("delta").join("review").join("listeners")
+}
+
+/// Holds an OS file lock alongside a listener's JSON record until dropped, removing both on exit.
+/// If the process is killed without dropping, the OS releases the lock and [`active_listeners`]
+/// cleans up the stale files.
+pub(crate) struct ListenerGuard {
+    json_path: PathBuf,
+    lock_path: PathBuf,
+    lock_file: Option<fs::File>,
+}
+
+impl ListenerGuard {
+    pub fn register(
+        common_dir: &Path,
+        head: &str,
+        base: Option<String>,
+        agent: Option<String>,
+        session: Option<String>,
+    ) -> Res<Self> {
+        let dir = listeners_dir(common_dir);
+        fs::create_dir_all(&dir).map_err(|e| {
+            Error::LocalPr(format!(
+                "Couldn't create listener directory {}: {e}",
+                dir.display()
+            ))
+        })?;
+        let pid = std::process::id();
+        let stem = format!("{pid}-{}", new_id());
+        let json_path = dir.join(format!("{stem}.json"));
+        let lock_path = dir.join(format!("{stem}.json.lock"));
+        let tmp_path = dir.join(format!("{stem}.tmp.lock"));
+
+        let lock_file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&lock_path)
+            .map_err(|e| Error::LocalPr(format!("Couldn't create {}: {e}", lock_path.display())))?;
+        lock_file
+            .try_lock()
+            .map_err(|e| Error::LocalPr(format!("Couldn't lock {}: {e}", lock_path.display())))?;
+
+        let listener = Listener {
+            pid,
+            head: head.to_owned(),
+            base,
+            agent,
+            session,
+            started_at: chrono::Local::now().fixed_offset(),
+        };
+        let text = serde_json::to_string_pretty(&listener).expect("a Listener is JSON");
+        if let Err(e) =
+            fs::write(&tmp_path, text + "\n").and_then(|()| fs::rename(&tmp_path, &json_path))
+        {
+            let _ = fs::remove_file(&tmp_path);
+            drop(lock_file);
+            let _ = fs::remove_file(&lock_path);
+            return Err(Error::LocalPr(format!(
+                "Couldn't write {}: {e}",
+                json_path.display()
+            )));
+        }
+
+        Ok(Self {
+            json_path,
+            lock_path,
+            lock_file: Some(lock_file),
+        })
+    }
+}
+
+impl Drop for ListenerGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.json_path);
+        // Close the locked handle before removing the lock file (required on Windows).
+        drop(self.lock_file.take());
+        let _ = fs::remove_file(&self.lock_path);
+    }
+}
+
+/// Active listeners for branch `head` (and matching `base`, if specified). Any listener file whose
+/// lock is no longer held is removed as stale.
+pub(crate) fn active_listeners(
+    common_dir: &Path,
+    head: &str,
+    base: Option<&str>,
+) -> Res<Vec<Listener>> {
+    let dir = listeners_dir(common_dir);
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => {
+            return Err(Error::LocalPr(format!(
+                "Couldn't read {}: {e}",
+                dir.display()
+            )));
+        }
+    };
+
+    let mut active = vec![];
+    for entry in entries {
+        let entry =
+            entry.map_err(|e| Error::LocalPr(format!("Couldn't read {}: {e}", dir.display())))?;
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("json") {
+            continue;
+        }
+        let lock_path = path.with_extension("json.lock");
+        let lock_file = match fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+        {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let _ = fs::remove_file(&path);
+                continue;
+            }
+            Err(e) => {
+                return Err(Error::LocalPr(format!(
+                    "Couldn't open {}: {e}",
+                    lock_path.display()
+                )));
+            }
+        };
+        match lock_file.try_lock() {
+            Err(fs::TryLockError::WouldBlock) => {
+                drop(lock_file);
+                let text = match fs::read_to_string(&path) {
+                    Ok(text) => text,
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                    Err(e) => {
+                        return Err(Error::LocalPr(format!(
+                            "Couldn't read {}: {e}",
+                            path.display()
+                        )));
+                    }
+                };
+                let listener: Listener = serde_json::from_str(&text).map_err(|e| {
+                    Error::LocalPr(format!("Couldn't read {}: {e}", path.display()))
+                })?;
+                if listener.head == head
+                    && listener
+                        .base
+                        .as_deref()
+                        .is_none_or(|b| base.is_none_or(|want| b == want))
+                {
+                    active.push(listener);
+                }
+            }
+            Ok(()) => {
+                drop(lock_file);
+                let _ = fs::remove_file(&path);
+                let _ = fs::remove_file(&lock_path);
+            }
+            Err(fs::TryLockError::Error(e)) => {
+                return Err(Error::LocalPr(format!(
+                    "Couldn't check lock on {}: {e}",
+                    lock_path.display()
+                )));
+            }
+        }
+    }
+
+    active.sort_by(|a, b| {
+        a.agent
+            .cmp(&b.agent)
+            .then_with(|| a.started_at.cmp(&b.started_at))
+            .then_with(|| a.pid.cmp(&b.pid))
+    });
+    Ok(active)
+}
+
 /// The messages to agents that no `listen` has printed in any of `reviews`, which are recorded in
 /// one directory, marked printed, with the index of the review each is in, once there are any.
 /// While there are none, it waits, watching the directory.
@@ -3167,6 +3394,9 @@ fn answer_markdown(head: &str, base: &str, thread: Option<&str>) -> String {
          ```\n"
     )
 }
+
+/// Status message when a comment or reply is saved as local-only.
+const ADDED_LOCAL: &str = "Comment added, local-only";
 
 /// Why a comment can't be posted to GitHub, as GitHub takes a comment only on a line in its diff of
 /// the PR, which has 3 lines of context.

@@ -284,6 +284,12 @@ pub enum ReviewCommand {
     /// Wait for messages to agents, which the person sends from the PR in delta tui with @, print
     /// them, and exit. Each message is printed once, by the first listen after it is sent.
     Listen {
+        /// The name of the agent listening, shown in the PR summary while it waits.
+        #[clap(long)]
+        agent: Option<String>,
+        /// Where the agent runs, such as its tmux pane.
+        #[clap(long, requires = "agent")]
+        agent_session: Option<String>,
         #[clap(long)]
         head: Option<String>,
         #[clap(long)]

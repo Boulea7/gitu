@@ -38,7 +38,7 @@ pub(crate) fn layout_item<'a>(
             layout_span(layout, (content.as_str().into(), base));
         }
         // The PR's screen gives its summary as rendered, so it is drawn above.
-        ItemData::PrSummary => {}
+        ItemData::PrSummary | ItemData::AgentListener { .. } => {}
         ItemData::AllUnstaged(count) => {
             layout_span(
                 layout,
@@ -201,6 +201,7 @@ pub(crate) fn layout_item<'a>(
                 SectionHeader::Stashes => "Stashes".into(),
                 SectionHeader::RecentCommits => "Recent commits".into(),
                 SectionHeader::Pr(summary) => summary.clone().into(),
+                SectionHeader::ListeningAgents => "Listening agents".into(),
                 SectionHeader::Walkthrough(title) => title.clone().into(),
                 SectionHeader::StashRef(stash_ref) => stash_ref.as_str().into(),
                 SectionHeader::StagedChanges(count) => format!("Staged changes ({count})").into(),

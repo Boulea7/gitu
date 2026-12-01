@@ -58,6 +58,10 @@ pub(crate) enum ItemData {
     Header(SectionHeader),
     /// The summary of the PR atop its screen.
     PrSummary,
+    /// An active `delta tui review listen` process shown in the status view.
+    AgentListener {
+        session: Option<String>,
+    },
     /// The upstream of the current branch, and how far ahead of and behind it
     /// the branch is.
     /// For a branch diverged from it, where they part, as [`crate::review::standing::parted`]
@@ -123,6 +127,7 @@ impl ItemData {
             ItemData::Stash { .. } => "Stash",
             ItemData::Header(_) => "Section",
             ItemData::PrSummary => "PR",
+            ItemData::AgentListener { .. } => "Agent",
             ItemData::BranchStatus(..) => "Branch",
             ItemData::Error(_) => "Error",
             ItemData::ReviewThread { .. }
@@ -247,6 +252,8 @@ pub(crate) enum SectionHeader {
     RecentCommits,
     /// The current branch's PR, as what the status view says of it.
     Pr(String),
+    /// Active `delta tui review listen` agents on the current branch.
+    ListeningAgents,
     /// A walkthrough chapter or step header.
     Walkthrough(String),
     StashRef(String),

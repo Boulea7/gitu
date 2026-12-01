@@ -26,6 +26,7 @@ enum SectionID {
     Stashes,
     RecentCommits,
     Pr,
+    ListeningAgents,
     BranchStatus,
     UnstagedChanges,
     StagedChanges,
@@ -42,6 +43,7 @@ impl Hash for SectionID {
             SectionID::Stashes => "stashes",
             SectionID::RecentCommits => "recent_commits",
             SectionID::Pr => "pr",
+            SectionID::ListeningAgents => "listening_agents",
             SectionID::BranchStatus => "branch_status",
             SectionID::UnstagedChanges => "unstaged_changes",
             SectionID::StagedChanges => "staged_changes",
@@ -107,6 +109,11 @@ pub(crate) fn create(
             // A local PR is an experimental feature's.
             .chain(
                 pr_items(&repo, status.branch_status.local.as_deref(), &config)
+                    .into_iter()
+                    .filter(|_| config.general.experimental),
+            )
+            .chain(
+                listener_items(&repo, status.branch_status.local.as_deref())
                     .into_iter()
                     .filter(|_| config.general.experimental),
             )
@@ -224,6 +231,97 @@ fn pr_items(repo: &Repository, branch: Option<&str>, config: &Config) -> Vec<Ite
         }
     };
     vec![items::blank_line(), item]
+}
+
+/// Active `delta tui review listen` agents on `branch`, shown as a foldable section in the status
+/// view with more detail than the PR summary line fits.
+fn listener_items(repo: &Repository, branch: Option<&str>) -> Vec<Item> {
+    let Some(branch) = branch else {
+        return vec![];
+    };
+    let listeners = match crate::review::local::active_listeners(repo.commondir(), branch, None) {
+        Ok(listeners) if listeners.is_empty() => return vec![],
+        Ok(listeners) => listeners,
+        Err(e) => {
+            let error = format!("Listening agents: {e}");
+            return vec![
+                items::blank_line(),
+                Item {
+                    id: hash(&error),
+                    depth: 0,
+                    data: ItemData::Error(error),
+                    ..Default::default()
+                },
+            ];
+        }
+    };
+    let mut out = vec![
+        items::blank_line(),
+        Item {
+            id: hash(SectionID::ListeningAgents),
+            depth: 0,
+            data: ItemData::Header(SectionHeader::ListeningAgents),
+            ..Default::default()
+        },
+    ];
+    for listener in listeners {
+        let rendered = listener_spans(&listener);
+        out.push(Item {
+            id: hash((
+                "listener",
+                listener.pid,
+                &listener.agent,
+                &listener.session,
+                &listener.base,
+            )),
+            depth: 1,
+            data: ItemData::AgentListener {
+                session: listener.session.clone(),
+            },
+            rendered: Some(Rc::new(rendered)),
+            ..Default::default()
+        });
+    }
+    out
+}
+
+fn listener_spans(listener: &crate::review::local::Listener) -> Vec<(String, crate::style::Style)> {
+    use crate::style::{Color, Style};
+
+    let cyan = Style {
+        fg: Some(Color::Cyan),
+        ..Style::new()
+    };
+    let muted = Style {
+        fg: Some(Color::DarkGray),
+        ..Style::new()
+    };
+
+    let name = listener.agent.as_deref().unwrap_or("agent").to_owned();
+    let scope = match listener.base.as_deref() {
+        None => None,
+        Some(base) if base == listener.head => Some("files".to_owned()),
+        Some(base) => Some(format!("PR into {base}")),
+    };
+    let age = chrono_humanize::HumanTime::from(listener.started_at).to_string();
+
+    let mut parts = vec![(name, cyan)];
+    if let Some(scope) = scope {
+        parts.push((scope, Style::new()));
+    }
+    if let Some(session) = &listener.session {
+        parts.push((format!("session {session}"), Style::new()));
+    }
+    parts.push((age, muted));
+
+    let mut spans = Vec::with_capacity(parts.len() * 2);
+    for (i, part) in parts.into_iter().enumerate() {
+        if i > 0 {
+            spans.push((" · ".to_owned(), muted));
+        }
+        spans.push(part);
+    }
+    spans
 }
 
 fn branch_status_items(

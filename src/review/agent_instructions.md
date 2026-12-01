@@ -41,11 +41,11 @@ how a review moves between them, see `delta tui --pr-state-machine-diagram=d2`.
 
 Rules:
 
-- Pass `--agent <your-name>` to `review comment` and `review reply`. Without it, your comments
-  look like the person's.
+- Pass `--agent <your-name>` to `review comment`, `review reply` and `review listen`. Without it,
+  your comments look like the person's.
 - If your instructions say how to identify your session, such as by the tmux pane you run in,
-  pass it as `--agent-session <session>` to `review comment`, `review reply` and
-  `review progress`. The person can then go to your session from the thread in delta tui.
+  pass it as `--agent-session <session>` to `review comment`, `review reply`, `review progress`
+  and `review listen`. The person can then go to your session from the thread in delta tui.
 - Write your side of a conversation with the person as local-only: pass `--local` to `review
   comment` and `review reply`. Use the draft review only for comments meant for GitHub, such as a
   review of the branch. A reply is local-only by default when its thread's first comment is.
@@ -192,7 +192,7 @@ The person can send you messages from a PR in `delta tui`, with `@`: about a thr
 whole PR. When they ask you to listen to delta, run this in the background:
 
 ```sh
-delta tui review listen
+delta tui review listen --agent <your-name>
 ```
 
 It waits for messages to the current branch's PR, prints them, and exits. Each message starts

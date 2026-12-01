@@ -676,15 +676,21 @@ pub(crate) mod cli {
                 writeln!(out, "{json}")
                     .map_err(|e| Error::LocalPr(format!("Couldn't print the review: {e}")))
             }
-            ReviewCommand::Listen { head, base } => {
+            ReviewCommand::Listen {
+                agent,
+                agent_session,
+                head,
+                base,
+            } => {
                 let repo = Rc::new(repo);
                 // The branch's files review, and its PR if it has one, unless --base says which.
                 // The PR is listened to though the branch has no commits yet.
                 let files =
                     LocalBackend::for_files(Rc::clone(&repo), Arc::clone(&github), head.clone())?;
+                let head_branch = files.head().to_owned();
                 let pr = || {
                     LocalBackend::for_messages(
-                        repo,
+                        Rc::clone(&repo),
                         Arc::clone(&github),
                         head.clone(),
                         base.clone(),
@@ -699,6 +705,13 @@ pub(crate) mod cli {
                         Err(e) => return Err(e),
                     },
                 };
+                let _listener = super::local::ListenerGuard::register(
+                    repo.commondir(),
+                    &head_branch,
+                    base.clone(),
+                    agent.clone(),
+                    agent_session.clone(),
+                )?;
                 let messages = super::local::wait_for_messages(&reviews)?;
                 // Made waiting again if they can't be printed, so that none is lost.
                 let printed = messages

@@ -237,3 +237,23 @@ fn an_agent_answers_in_the_files_review_whatever_github_has() {
     let shown = review_cli(&ctx.dir, &["show", "--base", "main"]);
     assert!(shown.contains("Done."), "{shown}");
 }
+
+/// Adding a comment or reply in the file view says it is local-only, not that it was added to a
+/// draft review.
+#[test]
+fn a_comment_and_reply_in_the_file_view_say_local_only_not_draft_review() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys(".notes<enter>/hello<enter>"));
+
+    ctx.update(&mut app, keys("imake it louder<ctrl+s>"));
+    let screen = super::pr::screen_text(&ctx);
+    assert!(screen.contains("Comment added, local-only"), "{screen}");
+    assert!(!screen.contains("draft review"), "{screen}");
+
+    ctx.update(&mut app, keys("/louder<enter>iactually keep it<ctrl+s>"));
+    let screen = super::pr::screen_text(&ctx);
+    assert!(screen.contains("Comment added, local-only"), "{screen}");
+    assert!(!screen.contains("draft review"), "{screen}");
+}

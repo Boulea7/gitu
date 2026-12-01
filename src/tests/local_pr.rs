@@ -4640,3 +4640,227 @@ fn a_command_needing_a_session_is_not_run_on_a_thread_without_one() {
     let screen = ctx.redact_buffer();
     assert!(screen.contains("{agent-session}"), "{screen}");
 }
+
+/// Replying to a local-only thread in a PR says the reply is local-only, not in a draft review.
+#[test]
+fn replying_to_a_local_only_thread_says_local_only_not_draft_review() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>/hello<enter>p"));
+
+    ctx.update(&mut app, keys("ithanks<ctrl+s>"));
+
+    let screen = super::pr::screen_text(&ctx);
+    assert!(screen.contains("Comment added, local-only"), "{screen}");
+    assert!(!screen.contains("draft review"), "{screen}");
+}
+
+/// Run `review listen` with `args` in `dir` on a background thread.
+fn listen_args_in_background(
+    dir: &std::path::Path,
+    args: &[&str],
+) -> std::thread::JoinHandle<Result<String, String>> {
+    let dir = dir.to_owned();
+    let args: Vec<String> = std::iter::once("listen".to_owned())
+        .chain(args.iter().map(|s| (*s).to_owned()))
+        .collect();
+    std::thread::spawn(move || {
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        review_cli_with_input(&dir, &refs, "").map_err(|e| e.to_string())
+    })
+}
+
+/// Wait until `.git/delta/review/listeners` has `expected` `.json` files.
+fn wait_for_listeners(dir: &std::path::Path, expected: usize) {
+    let listeners_dir = dir.join(".git/delta/review/listeners");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let count = fs::read_dir(&listeners_dir)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .filter(|e| e.path().extension().is_some_and(|ext| ext == "json"))
+            .count();
+        if count == expected {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "expected {expected} listener files in {}, found {count}",
+            listeners_dir.display()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// While `delta tui review listen --agent <name>` is running, both the PR screen summary and the
+/// status screen's PR summary show it; once it receives a message and exits, it disappears and its
+/// listener file is removed.
+#[test]
+fn pr_summary_shows_listening_agent_and_clears_when_it_exits() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let listen =
+        listen_args_in_background(&ctx.dir, &["--agent", "claude", "--agent-session", "%1"]);
+    wait_for_listeners(&ctx.dir, 1);
+
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    let screen = super::pr::screen_text(&ctx);
+    assert!(screen.contains("· listening: claude"), "{screen}");
+
+    // Status screen's PR summary shows it too.
+    ctx.update(&mut app, keys("qgr"));
+    let status = super::pr::screen_text(&ctx);
+    assert!(status.contains("· listening: claude"), "{status}");
+
+    // Sending a message wakes the listener and it exits, clearing the indicator.
+    ctx.update(&mut app, keys("OOgg@hi<enter>"));
+    let printed = listened(listen);
+    assert!(printed.contains("hi"), "{printed}");
+
+    wait_for_listeners(&ctx.dir, 0);
+    ctx.update(&mut app, keys("gr"));
+    let screen = super::pr::screen_text(&ctx);
+    assert!(!screen.contains("listening"), "{screen}");
+}
+
+/// An unnamed listener shows `listening`; multiple named listeners are shown in deterministic
+/// order.
+#[test]
+fn pr_summary_shows_unnamed_and_multiple_listening_agents() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+
+    let unnamed = listen_args_in_background(&ctx.dir, &[]);
+    wait_for_listeners(&ctx.dir, 1);
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("OO"));
+    let screen = super::pr::screen_text(&ctx);
+    assert!(screen.contains("· listening"), "{screen}");
+    assert!(!screen.contains("listening:"), "{screen}");
+
+    ctx.update(&mut app, keys("gg@wake<enter>"));
+    listened(unnamed);
+    wait_for_listeners(&ctx.dir, 0);
+
+    let codex = listen_args_in_background(&ctx.dir, &["--agent", "codex"]);
+    let claude = listen_args_in_background(&ctx.dir, &["--agent", "claude"]);
+    wait_for_listeners(&ctx.dir, 2);
+
+    ctx.update(&mut app, keys("gr"));
+    let screen = super::pr::screen_text(&ctx);
+    assert!(screen.contains("· listening: claude, codex"), "{screen}");
+
+    // Wake both listeners so threads exit cleanly.
+    ctx.update(&mut app, keys("gg@one<enter>"));
+    wait_for_listeners(&ctx.dir, 1);
+    ctx.update(&mut app, keys("gg@two<enter>"));
+    listened(codex);
+    listened(claude);
+    wait_for_listeners(&ctx.dir, 0);
+}
+
+/// A stale listener file whose lock is not held (e.g. after a crash or SIGKILL) is ignored and
+/// cleaned up automatically.
+#[test]
+fn stale_listener_file_without_lock_is_ignored_and_cleaned_up() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let dir = ctx.dir.join(".git/delta/review/listeners");
+    fs::create_dir_all(&dir).unwrap();
+    let json_path = dir.join("99999-stale.json");
+    let lock_path = dir.join("99999-stale.json.lock");
+    fs::write(
+        &json_path,
+        r#"{"pid":99999,"head":"feature","agent":"crashed","started_at":"2026-01-01T00:00:00Z"}"#,
+    )
+    .unwrap();
+    fs::write(&lock_path, "").unwrap();
+
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("OO"));
+
+    let screen = super::pr::screen_text(&ctx);
+    assert!(!screen.contains("crashed"), "{screen}");
+    assert!(!screen.contains("listening"), "{screen}");
+    assert!(!json_path.exists(), "stale json should be removed");
+    assert!(!lock_path.exists(), "stale lock should be removed");
+}
+
+/// Listeners for another branch or scoped to the files review are not shown in this PR's summary.
+#[test]
+fn listener_on_another_branch_or_base_is_not_shown_on_this_pr() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let other_branch =
+        listen_args_in_background(&ctx.dir, &["--head", "main", "--agent", "other-branch"]);
+    let files_only =
+        listen_args_in_background(&ctx.dir, &["--base", "feature", "--agent", "files-only"]);
+    wait_for_listeners(&ctx.dir, 2);
+
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("OO"));
+    let screen = super::pr::screen_text(&ctx);
+    assert!(!screen.contains("other-branch"), "{screen}");
+    assert!(!screen.contains("files-only"), "{screen}");
+    assert!(!screen.contains("listening"), "{screen}");
+
+    // Wake both listeners so threads exit cleanly.
+    ctx.update(&mut app, keys("q.lines<enter>@wake-files<enter>"));
+    let files_screen = super::pr::screen_text(&ctx);
+    assert!(files_screen.contains("Message sent"), "{files_screen}");
+    listened(files_only);
+    run(&ctx.dir, &["git", "checkout", "main"]);
+    let mut main_app = init_app(&mut ctx);
+    ctx.update(&mut main_app, keys(".initial<enter>@wake-main<enter>"));
+    let main_screen = super::pr::screen_text(&ctx);
+    assert!(main_screen.contains("Message sent"), "{main_screen}");
+    listened(other_branch);
+    wait_for_listeners(&ctx.dir, 0);
+}
+
+/// The status view has a "Listening agents" section showing each active listener's details
+/// (name, scope, session, pid) even before a local PR file exists, and `{agent-session}` commands
+/// can target a listener row directly.
+#[test]
+fn status_view_shows_listening_agents_section_with_details_and_session() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_session_command(&mut ctx);
+
+    let branch_listener =
+        listen_args_in_background(&ctx.dir, &["--agent", "claude", "--agent-session", "%7"]);
+    let files_listener =
+        listen_args_in_background(&ctx.dir, &["--base", "feature", "--agent", "codex"]);
+    wait_for_listeners(&ctx.dir, 2);
+
+    let mut app = init_app(&mut ctx);
+    let screen = super::pr::screen_text(&ctx);
+    assert!(screen.contains("Listening agents"), "{screen}");
+    assert!(screen.contains("claude"), "{screen}");
+    assert!(!screen.contains("PR + files"), "{screen}");
+    assert!(screen.contains("session %7"), "{screen}");
+    assert!(!screen.contains("pid "), "{screen}");
+    assert!(screen.contains("codex"), "{screen}");
+    assert!(screen.contains("files"), "{screen}");
+
+    // `{agent-session}` works on the listener row in the status view.
+    ctx.update(&mut app, keys("/claude<enter>t"));
+    let session = fs::read_to_string(ctx.dir.join(".git/session"))
+        .unwrap_or_else(|e| panic!("{e}: {}", ctx.redact_buffer()));
+    assert_eq!(session, "%7\n");
+
+    // Wake both listeners and verify the section disappears.
+    ctx.update(&mut app, keys(".lines<enter>@wake-one<enter>"));
+    wait_for_listeners(&ctx.dir, 1);
+    ctx.update(&mut app, keys("@wake-two<enter>"));
+    listened(branch_listener);
+    listened(files_listener);
+    wait_for_listeners(&ctx.dir, 0);
+
+    ctx.update(&mut app, keys("qgr"));
+    let screen = super::pr::screen_text(&ctx);
+    assert!(!screen.contains("Listening agents"), "{screen}");
+}
