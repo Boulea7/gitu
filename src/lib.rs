@@ -162,7 +162,10 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
     log::debug!("Paging the output of {git_argv:?}");
 
     log::debug!("Opening repo");
-    let repo = open_repo_from_env()?;
+    let repo = match &args.file {
+        Some(file) => open_repo_for_file(file)?,
+        None => open_repo_from_env()?,
+    };
     let config = Arc::new(config.resolved(repo.workdir().unwrap_or(repo.path()), None)?);
 
     let piped = paging
@@ -204,7 +207,25 @@ pub(crate) fn needs_terminal(stdout_is_terminal: bool) -> Res<()> {
 /// Whether gitu browses a patch on stdin, as git's pager, rather than opening
 /// the status view or a subcommand's screen.
 pub(crate) fn pages(args: &cli::Args, stdin_is_terminal: bool) -> bool {
-    args.command.is_none() && !stdin_is_terminal
+    args.command.is_none() && args.file.is_none() && !stdin_is_terminal
+}
+
+/// Discover the git repository containing `file`, falling back to the current directory.
+fn open_repo_for_file(file: &std::path::Path) -> Res<Repository> {
+    let abs = if file.is_absolute() {
+        file.to_path_buf()
+    } else {
+        std::env::current_dir().map_err(Error::Term)?.join(file)
+    };
+    let search_from = abs.parent().filter(|p| p.exists()).unwrap_or(&abs);
+    Repository::discover(search_from)
+        .or_else(|_| open_repo_from_env())
+        .map_err(|e| {
+            Error::LocalPr(format!(
+                "Couldn't open repository for {}: {e}",
+                file.display()
+            ))
+        })
 }
 
 fn run_app(app: &mut app::App, args: &cli::Args, term: &mut Term) -> Res<i32> {

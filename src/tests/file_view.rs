@@ -97,7 +97,10 @@ fn file_view_comments_follow_working_tree_edits() {
     let mut ctx = setup_clone!();
     setup_notes(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys(".notes<enter>/hello<enter>ifix this<ctrl+s>"));
+    ctx.update(
+        &mut app,
+        keys(".notes<enter>/hello<enter>ifix this<ctrl+s>"),
+    );
 
     // Insert two lines above "hello world" in the working tree (no commit).
     fs::write(

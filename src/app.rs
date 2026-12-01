@@ -149,6 +149,10 @@ impl App {
             streaming: enable_async_cmds,
             config: Arc::clone(&config),
         };
+        let github: Arc<dyn crate::review::github::GitHub> = Arc::new(crate::review::github::Gh {
+            workdir: repo.workdir().unwrap_or(repo.path()).to_path_buf(),
+        });
+
         let screens = match args.command {
             // A patch piped to gitu: git's output is already in hand, with the command it ran.
             _ if let Some(paged) = piped => {
@@ -157,6 +161,17 @@ impl App {
                     Rc::clone(&repo),
                     params,
                     paged,
+                )?]
+            }
+            None if let Some(ref file) = args.file => {
+                let rel = repo_relative_path(&repo, file)?;
+                vec![crate::ops::pr::file_screen(
+                    Arc::clone(&config),
+                    Rc::clone(&repo),
+                    Arc::clone(&github),
+                    params,
+                    rel,
+                    None,
                 )?]
             }
             Some(cli::Commands::Show { ref reference }) => {
@@ -200,10 +215,6 @@ impl App {
             .ok();
         let read_only = config.general.read_only.is_on(&repo);
         let prompt = prompt::Prompt::with_history(repo.path().join("delta"), read_only);
-
-        let github = Arc::new(crate::review::github::Gh {
-            workdir: repo.workdir().unwrap_or(repo.path()).to_path_buf(),
-        });
 
         let mut app = Self {
             state: State {
@@ -1751,4 +1762,36 @@ impl Default for PromptParams {
             on_key: None,
         }
     }
+}
+
+/// Resolve `file` to a `/`-separated path relative to `repo`'s working tree.
+fn repo_relative_path(repo: &Repository, file: &std::path::Path) -> Res<String> {
+    let workdir = repo.workdir().ok_or_else(|| {
+        Error::LocalPr(format!(
+            "Couldn't open {}: repository has no working tree",
+            file.display()
+        ))
+    })?;
+    let candidate = if file.is_absolute() {
+        file.to_path_buf()
+    } else {
+        match std::env::current_dir().ok().map(|d| d.join(file)) {
+            Some(p) if p.exists() => p,
+            _ => workdir.join(file),
+        }
+    };
+    let canon_workdir = std::fs::canonicalize(workdir).unwrap_or_else(|_| workdir.to_path_buf());
+    let canon_file = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+    let rel = canon_file.strip_prefix(&canon_workdir).map_err(|_| {
+        Error::LocalPr(format!(
+            "{} is outside the repository at {}",
+            file.display(),
+            workdir.display()
+        ))
+    })?;
+    Ok(rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/"))
 }

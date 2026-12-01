@@ -9,6 +9,9 @@ pub struct Args {
     #[command(subcommand)]
     pub command: Option<Commands>,
 
+    /// Open a file directly in the file view.
+    pub file: Option<PathBuf>,
+
     /// Send keys on startup (eg: `gitu -k ll`).
     ///     It is possible to send:
     ///     - single char-keys: a, b, c, ...

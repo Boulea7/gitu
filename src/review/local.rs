@@ -792,8 +792,25 @@ impl LocalBackend {
             .map_err(|e| Error::LocalPr(format!("Couldn't find where {} branched: {e}", self.head)))
     }
 
-    /// The lines of the file at `path` in `commit`, none if it has no such file.
+    /// The lines of the file at `path` in `commit`, or in the working tree for a files review;
+    /// none if it has no such file.
     fn file_lines(&self, commit: Oid, path: &str) -> Res<Vec<String>> {
+        if self.is_files() {
+            let workdir = self.repo.workdir().ok_or_else(|| {
+                Error::LocalPr(format!(
+                    "Couldn't read {path}: repository has no working tree"
+                ))
+            })?;
+            let bytes = match std::fs::read(workdir.join(path)) {
+                Ok(bytes) => bytes,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+                Err(e) => return Err(Error::LocalPr(format!("Couldn't read {path}: {e}"))),
+            };
+            return Ok(String::from_utf8_lossy(&bytes)
+                .lines()
+                .map(str::to_owned)
+                .collect());
+        }
         let error = |e: git2::Error| {
             Error::LocalPr(format!("Couldn't read {path} in commit {commit}: {e}"))
         };
@@ -1091,7 +1108,7 @@ impl LocalBackend {
                 // A thread on a whole file has no line, nor one fetched from GitHub already
                 // outdated.
                 None
-            } else if anchor.commit == commit.to_string() {
+            } else if !self.is_files() && anchor.commit == commit.to_string() {
                 Some(anchor.line)
             } else {
                 let key = (commit, anchor.path.clone());

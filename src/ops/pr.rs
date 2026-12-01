@@ -9,7 +9,6 @@ use crate::{
     error::Error,
     git::{self, diff::Diff},
     item_data::ItemData,
-    items::Item,
     picker::{PickerData, PickerItem, PickerState},
     prompt::HistoryKind,
     review::{
@@ -683,24 +682,41 @@ impl OpTrait for OpenFile {
     }
 }
 
-/// A file picked from those in HEAD's commit, or `None` if the picker is cancelled.
+/// A file picked from those in the repository's working tree (tracked or untracked, excluding
+/// ignored files), or `None` if the picker is cancelled.
 fn pick_file(app: &mut App, term: &mut Term) -> Res<Option<String>> {
-    let error = |e: git2::Error| Error::LocalPr(format!("Couldn't list the files committed: {e}"));
+    let error =
+        |e: git2::Error| Error::LocalPr(format!("Couldn't list the repository's files: {e}"));
     let repo = Rc::clone(&app.state.repo);
-    let tree = repo
-        .head()
-        .and_then(|head| head.peel_to_tree())
+    let workdir = repo.workdir().ok_or_else(|| {
+        Error::LocalPr("Couldn't list files: repository has no working tree".into())
+    })?;
+    let mut paths = std::collections::BTreeSet::new();
+    if let Ok(tree) = repo.head().and_then(|head| head.peel_to_tree()) {
+        tree.walk(git2::TreeWalkMode::PreOrder, |dir, entry| {
+            if entry.kind() == Some(git2::ObjectType::Blob)
+                && let Some(name) = entry.name()
+            {
+                let path = format!("{dir}{name}");
+                if workdir.join(&path).exists() {
+                    paths.insert(path);
+                }
+            }
+            git2::TreeWalkResult::Ok
+        })
         .map_err(error)?;
-    let mut paths = vec![];
-    tree.walk(git2::TreeWalkMode::PreOrder, |dir, entry| {
-        if entry.kind() == Some(git2::ObjectType::Blob)
-            && let Some(name) = entry.name()
-        {
-            paths.push(format!("{dir}{name}"));
+    }
+    let mut opts = git2::StatusOptions::new();
+    opts.include_untracked(true).recurse_untracked_dirs(true);
+    if let Ok(statuses) = repo.statuses(Some(&mut opts)) {
+        for entry in statuses.iter() {
+            if let Some(path) = entry.path()
+                && workdir.join(path).is_file()
+            {
+                paths.insert(path.to_owned());
+            }
         }
-        git2::TreeWalkResult::Ok
-    })
-    .map_err(error)?;
+    }
     let items = paths
         .into_iter()
         .map(|path| PickerItem::new(path.clone(), PickerData::Item(path)))
@@ -712,116 +728,79 @@ fn pick_file(app: &mut App, term: &mut Term) -> Res<Option<String>> {
     }
 }
 
-/// Open the file view: the file at `path` whole, as in the branch's last commit, at `line`, with
-/// the threads of the branch's files review under their lines.
+/// Build the file view screen for `path` (relative to `repo`'s working tree), at `line` if given,
+/// with the threads of the branch's files review under their lines when experimental features are
+/// enabled.
+pub(crate) fn file_screen(
+    config: Arc<crate::config::Config>,
+    repo: Rc<git2::Repository>,
+    github: Arc<dyn crate::review::github::GitHub>,
+    mut params: crate::items::RenderParams,
+    path: String,
+    line: Option<u32>,
+) -> Res<crate::screen::Screen> {
+    let mut screen = if config.general.experimental {
+        let backend = LocalBackend::for_files(Rc::clone(&repo), github, None)?;
+        let pr = Rc::new(OpenPr::new(Rc::new(backend))?);
+        let threads_pr = Rc::clone(&pr);
+        params.size.0 = params.size.0.saturating_sub(review::FILE_PREFIX_WIDTH);
+        let mut screen = screen::pager::whole(
+            Arc::clone(&config),
+            Rc::clone(&repo),
+            params,
+            path.clone(),
+            Rc::new(move |params, items| {
+                let config = &params.config;
+                let dir = repo.workdir().unwrap_or(repo.path());
+                let options = comment_options(&threads_pr, config, dir, &params.features);
+                let layout = screen::review::Layout {
+                    width: params.width(),
+                    top_margin: config.general.pr_summary_top_margin,
+                };
+                let error_style = Style::from(&config.style.error_msg);
+                let summary_style = Style::from(&config.style.pr_summary);
+                screen::review::with_threads(
+                    items,
+                    &threads_pr,
+                    layout,
+                    &options,
+                    summary_style,
+                    error_style,
+                )
+            }),
+        )?;
+        screen.show_pr(pr);
+        screen
+    } else {
+        screen::pager::whole(
+            config,
+            repo,
+            params,
+            path.clone(),
+            Rc::new(|_params, items| items),
+        )?
+    };
+    screen.file = Some(path);
+    if let Some(line) = line {
+        screen.select_matching(|data| new_line_of(data) == Some(line));
+    }
+    Ok(screen)
+}
+
+/// Open the file view: the file at `path` whole, as in the working tree, at `line`, with the
+/// threads of the branch's files review under their lines.
 fn open_file(app: &mut App, term: &mut Term, path: String, line: Option<u32>) -> Res<()> {
-    if !app.state.config.general.experimental {
-        return open_file_alone(app, term, path, line);
-    }
-    let repo = Rc::clone(&app.state.repo);
-    let backend = LocalBackend::for_files(Rc::clone(&repo), Arc::clone(&app.state.github), None)?;
-    let pr = Rc::new(OpenPr::new(Rc::new(backend))?);
-    // The commit the file is read in is the one its threads are placed in.
-    let pinned = Rc::clone(&pr);
-    let commit: Rc<dyn Fn() -> Res<git2::Oid>> = Rc::new(move || {
-        pinned
-            .version
-            .get()
-            .map(|version| version.head)
-            .ok_or_else(|| Error::LocalPr("The branch has no commit to open the file in".into()))
-    });
-    let (threads_pr, shown) = (Rc::clone(&pr), path.clone());
-    let (width, height) = term.size().map_err(Error::Term)?;
-    let mut screen = screen::pager::whole(
+    let size = term.size().map_err(Error::Term)?;
+    let screen = file_screen(
         Arc::clone(&app.state.config),
-        Rc::clone(&repo),
-        app.render_params((width.saturating_sub(review::FILE_PREFIX_WIDTH), height)),
-        path.clone(),
-        commit,
-        Rc::new(move |params, items| {
-            let config = &params.config;
-            let dir = repo.workdir().unwrap_or(repo.path());
-            let options = comment_options(&threads_pr, config, dir, &params.features);
-            let layout = screen::review::Layout {
-                width: params.width(),
-                top_margin: config.general.pr_summary_top_margin,
-            };
-            let error_style = Style::from(&config.style.error_msg);
-            let summary_style = Style::from(&config.style.pr_summary);
-            let mut rows = uncommitted_note(&repo, &shown, error_style);
-            rows.extend(items);
-            screen::review::with_threads(
-                rows,
-                &threads_pr,
-                layout,
-                &options,
-                summary_style,
-                error_style,
-            )
-        }),
+        Rc::clone(&app.state.repo),
+        Arc::clone(&app.state.github),
+        app.render_params(size),
+        path,
+        line,
     )?;
-    screen.show_pr(pr);
-    screen.file = Some(path);
     app.state.screens.push(screen);
-    if let Some(line) = line {
-        app.screen_mut()
-            .select_matching(|data| new_line_of(data) == Some(line));
-    }
     Ok(())
-}
-
-/// The file view without comments, as experimental features are off: the file at `path` whole,
-/// as in HEAD's commit, at `line`.
-fn open_file_alone(app: &mut App, term: &mut Term, path: String, line: Option<u32>) -> Res<()> {
-    let repo = Rc::clone(&app.state.repo);
-    let head = Rc::clone(&repo);
-    let commit: Rc<dyn Fn() -> Res<git2::Oid>> = Rc::new(move || {
-        head.head()
-            .and_then(|head| head.peel_to_commit())
-            .map(|commit| commit.id())
-            .map_err(|e| Error::LocalPr(format!("Couldn't read HEAD's commit: {e}")))
-    });
-    let shown = path.clone();
-    let (width, height) = term.size().map_err(Error::Term)?;
-    let mut screen = screen::pager::whole(
-        Arc::clone(&app.state.config),
-        Rc::clone(&repo),
-        app.render_params((width, height)),
-        path.clone(),
-        commit,
-        Rc::new(move |params, items| {
-            let error_style = Style::from(&params.config.style.error_msg);
-            let mut rows = uncommitted_note(&repo, &shown, error_style);
-            rows.extend(items);
-            rows
-        }),
-    )?;
-    screen.file = Some(path);
-    app.state.screens.push(screen);
-    if let Some(line) = line {
-        app.screen_mut()
-            .select_matching(|data| new_line_of(data) == Some(line));
-    }
-    Ok(())
-}
-
-/// A row saying that the file at `path` has changes not committed, which the file view doesn't
-/// show, if it has.
-fn uncommitted_note(repo: &git2::Repository, path: &str, style: Style) -> Vec<Item> {
-    let changed = repo
-        .status_file(std::path::Path::new(path))
-        .is_ok_and(|status| status != git2::Status::CURRENT && status != git2::Status::IGNORED);
-    if !changed {
-        return vec![];
-    }
-    vec![Item {
-        unselectable: true,
-        rendered: Some(Rc::new(vec![(
-            format!("{path} has changes not committed, which aren't shown"),
-            style,
-        )])),
-        ..Default::default()
-    }]
 }
 
 /// The new side's number of the line `data` is, if it is a line of a diff.

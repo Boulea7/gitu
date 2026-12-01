@@ -70,10 +70,9 @@ pub(crate) fn whole(
     repo: Rc<Repository>,
     params: RenderParams,
     path: String,
-    commit: Rc<dyn Fn() -> Res<git2::Oid>>,
     decorate: Decorate,
 ) -> Res<Screen> {
-    let source = Source::File { path, commit };
+    let source = Source::File { path };
     of_source(config, repo, params, source, Some(decorate))
 }
 
@@ -221,31 +220,29 @@ pub(crate) fn live_in(
     )
 }
 
-/// Read the UTF-8 contents of `path` in `commit`. A file in no commit, or that is binary or not
-/// UTF-8, is an error, as it has no lines to show.
-fn whole_file_content(repo: &Repository, commit: git2::Oid, path: &str) -> Res<String> {
-    let error = |e: git2::Error| Error::LocalPr(format!("Couldn't read {path} in {commit}: {e}"));
-    let tree = repo
-        .find_commit(commit)
-        .and_then(|commit| commit.tree())
-        .map_err(error)?;
-    let entry = match tree.get_path(std::path::Path::new(path)) {
-        Ok(entry) => entry,
-        Err(e) if e.code() == git2::ErrorCode::NotFound => {
+/// Read the UTF-8 contents of `path` from the repository's working tree. A missing, binary, or
+/// non-UTF-8 file is an error, as it has no lines to show.
+fn whole_file_content(repo: &Repository, path: &str) -> Res<String> {
+    let workdir = repo.workdir().ok_or_else(|| {
+        Error::LocalPr(format!(
+            "Couldn't read {path}: repository has no working tree"
+        ))
+    })?;
+    let bytes = match std::fs::read(workdir.join(path)) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Err(Error::LocalPr(format!(
-                "{path} is in no commit: commit it to open it"
+                "{path} does not exist in the working tree"
             )));
         }
-        Err(e) => return Err(error(e)),
+        Err(e) => return Err(Error::LocalPr(format!("Couldn't read {path}: {e}"))),
     };
-    let blob = repo.find_blob(entry.id()).map_err(error)?;
-    if blob.is_binary() {
+    if bytes.iter().take(8000).any(|&b| b == 0) {
         return Err(Error::LocalPr(format!(
             "{path} is binary, which can't be opened"
         )));
     }
-    std::str::from_utf8(blob.content())
-        .map(str::to_owned)
+    String::from_utf8(bytes)
         .map_err(|_| Error::LocalPr(format!("{path} is not UTF-8, which can't be opened")))
 }
 
@@ -292,12 +289,8 @@ enum Source {
     /// no structure of its own to impose, so the renderer draws it and what it
     /// says about the rows it drew decides what they are.
     Unstructured { text: String, truncated: bool },
-    /// The file at `path` whole, as in the commit `commit` gives, read again each time, as the
-    /// commit may have moved on (see [`whole_file`]).
-    File {
-        path: String,
-        commit: Rc<dyn Fn() -> Res<git2::Oid>>,
-    },
+    /// The file at `path` whole, as in the working tree, read again on each refresh.
+    File { path: String },
     /// A PR screen that renders either its full diff, its since-last-reviewed diff, or its
     /// guided walkthrough chapters depending on `pr.view`.
     Pr {
@@ -429,7 +422,7 @@ impl Source {
                 };
                 (Input::Text(text.clone()), shape, None)
             }
-            Source::File { path, commit } => {
+            Source::File { path } => {
                 let shape = Shape::Diff {
                     diff_type: DiffType::TreeToTree,
                     named_commit: false,
@@ -437,7 +430,7 @@ impl Source {
                     truncated: false,
                     whole_file: true,
                 };
-                let raw = whole_file_content(repo, commit()?, path)?;
+                let raw = whole_file_content(repo, path)?;
                 let patch = whole_file_patch(path, &raw);
                 if is_markdown_path(path) && !config.general.markdown_renderer.command.is_empty() {
                     let renderer = crate::diff_renderer::markdown_renderer_command(
@@ -669,6 +662,29 @@ fn built(
                 if let Some(preamble) = preamble(&snapshot.text, &diff.text) {
                     items.extend(items::plain_rows(&render(config, params, &preamble)));
                 }
+                let drawn = if *whole_file {
+                    let mut in_hunk_header = false;
+                    drawn
+                        .into_iter()
+                        .filter(|item| {
+                            if matches!(item.data, crate::item_data::ItemData::Hunk { .. }) {
+                                in_hunk_header = true;
+                                return false;
+                            }
+                            if in_hunk_header {
+                                if item.unselectable
+                                    && matches!(item.data, crate::item_data::ItemData::Raw(_))
+                                {
+                                    return false;
+                                }
+                                in_hunk_header = false;
+                            }
+                            !(item.unselectable && item.depth == 1 && item.decorates_next)
+                        })
+                        .collect()
+                } else {
+                    drawn
+                };
                 items.extend(if headed_by_stat {
                     items::headed_by_counted_stat(drawn, params.width(), true)
                 } else {
