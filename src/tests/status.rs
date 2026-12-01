@@ -377,3 +377,29 @@ fn status_log_args_formats_recent_commits() {
     let shown = ctx.redact_buffer();
     assert!(shown.contains("+hello"), "{shown}");
 }
+
+/// `status-log-args` passes the `tui-status-log` delta feature via `DELTA_FEATURES` so users can
+/// style recent commits in status independently of `git log`.
+#[test]
+fn status_log_enables_tui_status_log_feature() {
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "hello.txt", "hello\n");
+    let config = crate::config::configured(
+        "",
+        "[delta]\n\tstatus-log-args = --format=▸ %h %s\n",
+    );
+    ctx.config().general = config.general;
+    ctx.config().general.diff_renderer.command = [
+        "sh",
+        "-c",
+        r#"awk -v f="$DELTA_FEATURES" '/^▸ /{printf "\033]1717;1;C;;;%s\033\134%s [%s]\n", $2, $0, f; next} {print}'"#,
+    ]
+    .map(String::from)
+    .to_vec();
+    let mut app = ctx.init_app();
+
+    ctx.update(&mut app, keys(""));
+
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("tui-status-log"), "{screen}");
+}
