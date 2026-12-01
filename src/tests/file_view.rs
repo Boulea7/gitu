@@ -73,22 +73,67 @@ fn dot_in_the_file_view_picks_a_file() {
     assert!(screen.contains("Open file"), "{screen}");
 }
 
-/// The file view shows the file as committed, and says when it has changes not committed.
+/// The file view shows the working tree version of the file, including uncommitted edits,
+/// without a synthetic `@@` hunk header.
 #[test]
-fn the_file_view_says_when_the_file_has_changes_not_committed() {
+fn the_file_view_shows_working_tree_changes_without_hunk_header() {
     let mut ctx = setup_clone!();
     setup_notes(&mut ctx);
-    fs::write(ctx.dir.join("notes.md"), "# Notes\nchanged\n").unwrap();
+    fs::write(ctx.dir.join("notes.md"), "# Notes\nchanged in worktree\n").unwrap();
     let mut app = init_app(&mut ctx);
 
     ctx.update(&mut app, keys(".notes<enter>"));
 
     let screen = super::pr::screen_text(&ctx);
-    assert!(screen.contains("hello world"), "{screen}");
+    assert!(screen.contains("changed in worktree"), "{screen}");
+    assert!(!screen.contains("hello world"), "{screen}");
+    assert!(!screen.contains("@@"), "{screen}");
+}
+
+/// Comments in the file view follow their line when the working tree file is edited without
+/// committing.
+#[test]
+fn file_view_comments_follow_working_tree_edits() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys(".notes<enter>/hello<enter>ifix this<ctrl+s>"));
+
+    // Insert two lines above "hello world" in the working tree (no commit).
+    fs::write(
+        ctx.dir.join("notes.md"),
+        "# Notes\nline a\nline b\nhello world\nthe end\n",
+    )
+    .unwrap();
+
+    let shown = review_cli(&ctx.dir, &["show", "--base", "feature"]);
     assert!(
-        screen.contains("notes.md has changes not committed, which aren't shown"),
-        "{screen}"
+        shown.contains("## notes.md:4"),
+        "expected comment to follow line 2 -> line 4:\n{shown}"
     );
+    assert!(shown.contains("fix this"), "{shown}");
+}
+
+/// `delta tui <file>` opens the file directly in the file view.
+#[test]
+fn cli_file_argument_opens_file_directly() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+    fs::write(ctx.dir.join("draft.md"), "# Draft\nuntracked content\n").unwrap();
+
+    let args = crate::cli::try_parse_with(
+        <crate::cli::Args as clap::CommandFactory>::command(),
+        ["gitu", "draft.md"],
+    )
+    .unwrap();
+    assert_eq!(args.file.as_deref(), Some(std::path::Path::new("draft.md")));
+    assert!(args.command.is_none());
+
+    let mut app = ctx.init_app_with_args(ctx.dir.clone(), args);
+    ctx.update(&mut app, vec![]);
+    let screen = super::pr::screen_text(&ctx);
+    assert!(screen.contains("untracked content"), "{screen}");
+    assert!(!screen.contains("@@"), "{screen}");
 }
 
 /// A comment on a line of the file view is local-only, in the branch's files review: there is no
