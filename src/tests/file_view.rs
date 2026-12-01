@@ -567,3 +567,24 @@ fn comment_submit_and_message_saves_comment_and_sends_agent_message() {
         Some("Please respond to this thread")
     );
 }
+
+/// By default in the comment box, `enter` saves the comment while `shift+enter` and `ctrl+j`
+/// insert newlines.
+#[test]
+fn enter_saves_comment_and_shift_enter_or_ctrl_j_inserts_newline() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(
+        &mut app,
+        keys(".notes<enter>/hello<enter>iline one<shift+enter>line two<ctrl+j>line three<enter>"),
+    );
+
+    let review = files_review(&ctx);
+    assert_eq!(review["threads"].as_array().unwrap().len(), 1, "{review}");
+    assert_eq!(
+        review["threads"][0]["comments"][0]["body"].as_str(),
+        Some("line one\nline two\nline three")
+    );
+}
