@@ -2580,3 +2580,15 @@ fn a_piped_patch_without_prefixes_is_not_applied() {
     let buffer = ctx.redact_buffer();
     assert!(buffer.contains("no a/ and b/ prefixes"), "{buffer}");
 }
+
+/// As git's pager, `git log <file>` without `--` succeeds instead of failing
+/// because `--src-prefix=a/` was placed after the path argument.
+#[test]
+fn paging_git_log_with_bare_path_succeeds() {
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "README.md", "hello\n");
+
+    let _app = ctx.init_app_as_pager_of(&["git", "log", "README.md"]);
+    let buffer = ctx.redact_buffer();
+    assert!(buffer.contains("add README.md"), "{buffer}");
+}
