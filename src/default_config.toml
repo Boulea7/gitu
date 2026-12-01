@@ -482,11 +482,16 @@ push_menu.quit = ["q", "esc", "left"]
 # Check out a GitHub PR with gh and review its diff, or review the current
 # branch as a local PR.
 root.pr_menu = ["O"]
+root.pr_toggle_walkthrough = ["W"]
 pr_menu.pr_current = ["O"]
 pr_menu.pr_open_on_github = ["o"]
 pr_menu.pr_other = ["c"]
 pr_menu.pr_sync = ["s"]
 pr_menu.pr_threads = ["t"]
+pr_menu.pr_toggle_walkthrough = ["w"]
+pr_menu.pr_checkpoint = ["m"]
+pr_menu.pr_since_reviewed = ["d"]
+pr_menu.pr_clear_walkthrough = ["x"]
 pr_menu.quit = ["q", "esc", "left"]
 
 root.rebase_menu = ["r"]

@@ -197,6 +197,26 @@ pub(crate) fn with_threads(
     if let Some(out_of_step) = &*pr.out_of_step.borrow() {
         out.push(warning_row(out_of_step));
     }
+    if pr.view.get() == review::PrView::SinceReviewed
+        && let (Some(last), Some(version)) = (*pr.last_reviewed.borrow(), pr.version.get())
+    {
+        let banner = format!(
+            "Since last reviewed ({}..{}) — O d for full PR diff",
+            review::walkthrough::short_oid(last),
+            review::walkthrough::short_oid(version.head),
+        );
+        out.push(Item {
+            unselectable: true,
+            rendered: Some(Rc::new(vec![(
+                banner,
+                summary_style.patch(Style {
+                    add_modifier: Modifier::BOLD,
+                    ..Default::default()
+                }),
+            )])),
+            ..Default::default()
+        });
+    }
     // In the file view, which shows one file, a thread on another is as expected.
     let files_review = pr.backend.as_local().is_some_and(|local| local.is_files());
     let not_shown = match files_review {
@@ -1478,6 +1498,274 @@ fn wrap<T: Clone>(text: &[(char, T)], first: usize, rest: usize) -> Vec<Vec<(cha
         }
     }
     rows.push(row);
+    rows
+}
+
+/// Maximum box width for walkthrough overview and step prose cards, so text stays readable on
+/// wide terminals.
+const MAX_WALKTHROUGH_BOX_WIDTH: usize = 90;
+
+/// Assemble the Walkthrough view: past chapters folded at the top, the latest chapter open below
+/// it, each step headed by its `[i/N]` title and boxed prose card (reusing the comment `Frame`
+/// styling, capped to a readable width), and the delta-rendered diff items nested under each step
+/// so folding and review threads both work natively.
+pub(crate) fn build_walkthrough_items(
+    diff_items: Vec<Item>,
+    emitted: &[review::walkthrough::EmittedSpan],
+    chapters: &[review::walkthrough::Walkthrough],
+    pr: &OpenPr,
+    repo: &Repository,
+    params: &crate::items::RenderParams,
+    options: &CommentOptions,
+) -> Vec<Item> {
+    use crate::item_data::SectionHeader;
+    use review::walkthrough::Attention;
+
+    let config = &params.config;
+    let summary_style = Style::from(&config.style.pr_summary);
+    let start_folded = config.general.start_folded;
+    let box_panel = Panel {
+        column: 0,
+        width: params.width().min(MAX_WALKTHROUGH_BOX_WIDTH),
+    };
+
+    // Group `diff_items` by their `file_i` (each emitted span is one `diff --git` section).
+    let mut by_file: HashMap<usize, Vec<Item>> = HashMap::new();
+    let mut pending_decor: Vec<Item> = Vec::new();
+    let mut current_file: Option<usize> = None;
+    for item in diff_items {
+        if item.decorates_next && current_file.is_none() {
+            pending_decor.push(item);
+            continue;
+        }
+        if let ItemData::Delta { file_i, .. } = item.data {
+            current_file = Some(file_i);
+            let entry = by_file.entry(file_i).or_default();
+            entry.append(&mut pending_decor);
+            entry.push(item);
+        } else if item.decorates_next {
+            pending_decor.push(item);
+        } else if let Some(file_i) = current_file {
+            let entry = by_file.entry(file_i).or_default();
+            entry.append(&mut pending_decor);
+            entry.push(item);
+        }
+    }
+
+    // Index rendered items by `(chapter_i, step_i, span_i)`.
+    let mut by_span: HashMap<(usize, usize, usize), Vec<Item>> = HashMap::new();
+    for (file_i, span_ref) in emitted.iter().enumerate() {
+        if let Some(items) = by_file.remove(&file_i) {
+            by_span.insert(
+                (span_ref.chapter_i, span_ref.step_i, span_ref.span_i),
+                items,
+            );
+        }
+    }
+
+    let head_oid = pr.version.get().map(|v| v.head);
+    let head_str = head_oid.map(|o| o.to_string());
+    let bold = Style {
+        add_modifier: Modifier::BOLD,
+        ..Default::default()
+    };
+    let dim = Style {
+        add_modifier: Modifier::DIM,
+        ..Default::default()
+    };
+    let mut out: Vec<Item> = Vec::new();
+
+    if let (Some(latest), Some(head_s), Some(head)) = (chapters.last(), &head_str, head_oid)
+        && latest.to_oid != *head_s
+    {
+        let to_short = &latest.to_oid[..latest.to_oid.len().min(7)];
+        let head_short = review::walkthrough::short_oid(head);
+        out.push(warning_row(&format!(
+            "Walkthrough is for {to_short} (HEAD is {head_short}) — O d for changes since checkpoint, W for full diff, O x to clear"
+        )));
+    }
+
+    let chapter_count = chapters.len();
+    for (chapter_i, chapter) in chapters.iter().enumerate() {
+        let is_past = chapter_i + 1 < chapter_count;
+        let from_short = &chapter.from_oid[..chapter.from_oid.len().min(7)];
+        let to_short = &chapter.to_oid[..chapter.to_oid.len().min(7)];
+        let superseded = match (head_oid, git2::Oid::from_str(&chapter.to_oid).ok()) {
+            (Some(head), Some(to)) if to != head => {
+                !repo.graph_descendant_of(head, to).unwrap_or(false)
+            }
+            _ => false,
+        };
+        let by = chapter
+            .agent
+            .as_deref()
+            .map(|a| format!(" · {a}"))
+            .unwrap_or_default();
+        let sup = if superseded { " [superseded]" } else { "" };
+        let steps_word = if chapter.steps.len() == 1 {
+            "step"
+        } else {
+            "steps"
+        };
+        let meta = format!(
+            "({} {steps_word}, {from_short}..{to_short}{by}){sup}",
+            chapter.steps.len()
+        );
+        let unfolded_label = format!("Chapter {} {meta}", chapter_i + 1);
+        let preview = truncate_preview(&chapter.summary, 64);
+        let folded_label = format!("Chapter {}: {preview} {meta}", chapter_i + 1);
+        let chapter_style = if is_past {
+            summary_style.patch(dim)
+        } else {
+            summary_style.patch(bold)
+        };
+        out.push(Item {
+            id: hash(("walkthrough-chapter", &chapter.id)),
+            default_collapsed: is_past,
+            depth: 0,
+            data: ItemData::Header(SectionHeader::Walkthrough(unfolded_label.clone())),
+            rendered: Some(Rc::new(vec![(
+                format!("▾ {unfolded_label}"),
+                chapter_style,
+            )])),
+            folded: Some(Rc::new(vec![(format!("▸ {folded_label}"), chapter_style)])),
+            ..Default::default()
+        });
+
+        // Overview prose box (`[0/N]`) at depth 1 using the comment Frame UI.
+        out.extend(walkthrough_box(
+            hash(("walkthrough-overview", &chapter.id)),
+            1,
+            &chapter.summary,
+            box_panel,
+            options.text,
+            &options.decoration,
+        ));
+
+        let total_steps = chapter.steps.len();
+        for (step_i, step) in chapter.steps.iter().enumerate() {
+            let step_num = step_i + 1;
+            let title_text = step
+                .title
+                .as_deref()
+                .filter(|t| !t.trim().is_empty())
+                .map(|t| t.trim().to_owned())
+                .unwrap_or_else(|| truncate_preview(&step.comment, 72));
+            let (suffix, step_style) = match step.attention {
+                Attention::High => (" ★", summary_style.patch(bold)),
+                Attention::Normal => ("", summary_style.patch(bold)),
+                Attention::Low => (" (low)", dim),
+            };
+            let step_label = format!("[{step_num}/{total_steps}] {title_text}{suffix}");
+            out.push(Item {
+                id: hash(("walkthrough-step", &chapter.id, step_i)),
+                default_collapsed: start_folded || step.attention == Attention::Low,
+                depth: 1,
+                data: ItemData::Header(SectionHeader::Walkthrough(step_label.clone())),
+                rendered: Some(Rc::new(vec![(format!("▾ {step_label}"), step_style)])),
+                folded: Some(Rc::new(vec![(format!("▸ {step_label}"), step_style)])),
+                ..Default::default()
+            });
+
+            // Step prose card at depth 2 using the comment Frame UI.
+            out.extend(walkthrough_box(
+                hash(("walkthrough-step-box", &chapter.id, step_i)),
+                2,
+                &step.comment,
+                box_panel,
+                options.text,
+                &options.decoration,
+            ));
+
+            // Step diff hunks at depth 2+, with unique ItemIds per (chapter, step, span).
+            for span_i in 0..step.spans.len() {
+                if let Some(span_items) = by_span.remove(&(chapter_i, step_i, span_i)) {
+                    for mut item in span_items {
+                        item.depth += 2;
+                        item.id = hash(("walkthrough-item", &chapter.id, step_i, span_i, item.id));
+                        out.push(item);
+                    }
+                }
+            }
+        }
+    }
+
+    out
+}
+
+/// Draw `text` inside the comment `Frame` box at `depth`, padded to `frame.text_width` with `style`.
+fn walkthrough_box(
+    id: ItemId,
+    depth: usize,
+    text: &str,
+    panel: Panel,
+    style: Style,
+    decoration: &DecorationStyle,
+) -> Vec<Item> {
+    let frame = Frame::new(panel, decoration);
+    let mut items = Vec::new();
+    if let Some(top) = frame.top(id, depth) {
+        items.push(top);
+    }
+    for line in wrap_plain(text, frame.text_width) {
+        let pad = frame.text_width.saturating_sub(line.width());
+        let content = vec![(format!("{line}{}", " ".repeat(pad)), style)];
+        items.push(Item {
+            id,
+            depth,
+            unselectable: true,
+            rendered: Some(Rc::new(frame.row(content))),
+            ..Default::default()
+        });
+    }
+    if let Some(bottom) = frame.bottom(id, depth) {
+        items.push(bottom);
+    }
+    items
+}
+
+/// Short single-line preview of `text`, truncated at a word boundary to at most `max_chars`.
+fn truncate_preview(text: &str, max_chars: usize) -> String {
+    let first = text.lines().next().unwrap_or("").trim();
+    if first.chars().count() <= max_chars {
+        return first.to_owned();
+    }
+    let mut out = String::new();
+    for word in first.split_whitespace() {
+        let next_len = if out.is_empty() {
+            word.chars().count()
+        } else {
+            out.chars().count() + 1 + word.chars().count()
+        };
+        if next_len + 1 > max_chars {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    if out.is_empty() {
+        out = first.chars().take(max_chars.saturating_sub(1)).collect();
+    }
+    out.push('…');
+    out
+}
+
+/// Wrap plain multi-line text to `width` columns per line.
+fn wrap_plain(text: &str, width: usize) -> Vec<String> {
+    let mut rows = Vec::new();
+    for para in text.trim().lines() {
+        let trimmed = para.trim();
+        if trimmed.is_empty() {
+            rows.push(String::new());
+            continue;
+        }
+        let chars: Vec<(char, ())> = trimmed.chars().map(|c| (c, ())).collect();
+        for wrapped_row in wrap(&chars, width, width) {
+            rows.push(wrapped_row.into_iter().map(|(c, _)| c).collect());
+        }
+    }
     rows
 }
 

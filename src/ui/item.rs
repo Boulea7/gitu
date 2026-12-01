@@ -201,6 +201,7 @@ pub(crate) fn layout_item<'a>(
                 SectionHeader::Stashes => "Stashes".into(),
                 SectionHeader::RecentCommits => "Recent commits".into(),
                 SectionHeader::Pr(summary) => summary.clone().into(),
+                SectionHeader::Walkthrough(title) => title.clone().into(),
                 SectionHeader::StashRef(stash_ref) => stash_ref.as_str().into(),
                 SectionHeader::StagedChanges(count) => format!("Staged changes ({count})").into(),
                 SectionHeader::UnstagedChanges(count) => {

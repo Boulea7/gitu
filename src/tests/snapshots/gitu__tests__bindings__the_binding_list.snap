@@ -1,8 +1,10 @@
 ---
 source: src/tests/bindings.rs
+assertion_line: 36
 expression: ctx.redact_buffer()
 ---
 ▌Root (bindings.root)                                                                                                                                 |
+▌ W                 pr-toggle-walkthrough  Toggle between the PR's walkthrough and standard diff                                                      |
 ▌ x                 toggle-viewed          Tick or untick the PR file's Viewed checkbox on GitHub                                                     |
 ▌ p                 toggle-local-only      Move the comment between your draft review, which sync posts, and local-only                               |
 ▌ o                 show-on-github         Open the PR file, hunk, line or comment on GitHub, to comment there                                        |
@@ -31,5 +33,4 @@ expression: ctx.redact_buffer()
 ▌ +                 wider-diff-context     Wider diff context                                                                                         |
 ▌ -                 narrower-diff-context  Narrower diff context                                                                                      |
 ▌ :                 edit-git-command       Edit the git command                                                                                       |
-▌ &                 file-patterns          Set which files to show                                                                                    |
 styles_hash: e39343c74ddcf565

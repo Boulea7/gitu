@@ -305,6 +305,64 @@ pub enum ReviewCommand {
         #[clap(long)]
         base: Option<String>,
     },
+    /// Record the PR's current head commit as the last-reviewed checkpoint, or clear it.
+    Checkpoint {
+        /// Clear the checkpoint instead of setting it.
+        #[clap(long)]
+        clear: bool,
+        #[clap(long)]
+        head: Option<String>,
+        #[clap(long)]
+        base: Option<String>,
+    },
+    /// Manage guided walkthrough chapters on the PR.
+    Walkthrough {
+        #[clap(subcommand)]
+        command: WalkthroughCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum WalkthroughCommand {
+    /// Validate a walkthrough JSON manifest (from stdin or --file) and attach it as a chapter.
+    /// Every +/- line in the commit range must be covered exactly once.
+    Set {
+        /// Cover changes since the review checkpoint (`last_reviewed..HEAD`).
+        #[clap(long, conflicts_with = "from")]
+        since_reviewed: bool,
+        /// Cover changes since this revision (`<rev>..HEAD`).
+        #[clap(long)]
+        from: Option<String>,
+        /// Read the manifest JSON from this file instead of stdin.
+        #[clap(long)]
+        file: Option<String>,
+        /// The name of the agent that wrote this walkthrough.
+        #[clap(long)]
+        agent: Option<String>,
+        #[clap(long)]
+        head: Option<String>,
+        #[clap(long)]
+        base: Option<String>,
+    },
+    /// Print the PR's walkthrough chapters.
+    Show {
+        #[clap(long, value_enum, default_value_t = ShowFormat::Markdown)]
+        format: ShowFormat,
+        #[clap(long)]
+        head: Option<String>,
+        #[clap(long)]
+        base: Option<String>,
+    },
+    /// Remove all walkthrough chapters, or one chapter by --id.
+    Clear {
+        /// Remove only the chapter with this id.
+        #[clap(long)]
+        id: Option<String>,
+        #[clap(long)]
+        head: Option<String>,
+        #[clap(long)]
+        base: Option<String>,
+    },
 }
 
 #[cfg(test)]

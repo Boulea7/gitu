@@ -12,6 +12,7 @@ use super::{
     missing_commit,
     remote::{self, Change, Consent},
     standing::{Divergence, OutOfStep, Shortfall, Theirs},
+    walkthrough::{self, Manifest, Walkthrough},
 };
 use crate::{Res, error::Error};
 use git2::{Oid, Repository};
@@ -943,6 +944,116 @@ impl LocalBackend {
             head: self.head_commit()?,
             merge_base: self.merge_base()?,
         })
+    }
+
+    /// The commit OID the reviewer last marked as reviewed up to, if any.
+    pub fn last_reviewed(&self) -> Res<Option<Oid>> {
+        let file = self.store.read()?;
+        file.last_reviewed
+            .as_deref()
+            .map(|id| {
+                Oid::from_str(id)
+                    .map_err(|e| Error::LocalPr(format!("Couldn't read checkpoint {id}: {e}")))
+            })
+            .transpose()
+    }
+
+    /// Record the PR's current head commit as the explicit review checkpoint.
+    pub fn set_checkpoint(&self) -> Res<Oid> {
+        let head = self.head_commit()?;
+        self.store.update(|file| {
+            file.last_reviewed = Some(head.to_string());
+        })?;
+        Ok(head)
+    }
+
+    /// Clear the explicit review checkpoint.
+    pub fn clear_checkpoint(&self) -> Res<()> {
+        self.store.update(|file| {
+            file.last_reviewed = None;
+        })
+    }
+
+    /// The walkthrough chapters attached to this PR, oldest first.
+    pub fn walkthroughs(&self) -> Res<Vec<Walkthrough>> {
+        Ok(self.store.read()?.walkthroughs)
+    }
+
+    /// Validate `manifest` against `from_oid..head` and store it as a walkthrough chapter.
+    /// If a chapter for the exact same `(from_oid, to_oid)` already exists, it is replaced;
+    /// otherwise the new chapter is appended. Returns the 1-indexed chapter number and stored
+    /// chapter.
+    pub fn set_walkthrough(
+        &self,
+        from: Option<&str>,
+        since_reviewed: bool,
+        manifest: Manifest,
+        agent: Option<String>,
+    ) -> Res<(usize, Walkthrough)> {
+        let version = self.version()?;
+        let from_oid = if let Some(rev) = from {
+            self.repo
+                .revparse_single(rev)
+                .and_then(|obj| obj.peel_to_commit())
+                .map(|c| c.id())
+                .map_err(|e| Error::LocalPr(format!("Couldn't resolve --from {rev}: {e}")))?
+        } else if since_reviewed {
+            self.last_reviewed()?.ok_or_else(|| {
+                Error::LocalPr(
+                    "No review checkpoint is set: run `delta tui review checkpoint` first, or omit --since-reviewed"
+                        .into(),
+                )
+            })?
+        } else {
+            version.merge_base
+        };
+        let to_oid = version.head;
+
+        walkthrough::validate(&self.repo, from_oid, to_oid, &manifest)?;
+
+        let from_str = from_oid.to_string();
+        let to_str = to_oid.to_string();
+        let chapter = Walkthrough {
+            id: new_id(),
+            from_oid: from_str.clone(),
+            to_oid: to_str.clone(),
+            summary: manifest.summary,
+            steps: manifest.steps,
+            agent,
+            created_at: chrono::Local::now().fixed_offset(),
+        };
+
+        let mut chapter_num = 0;
+        let stored = chapter.clone();
+        self.store.update(|file| {
+            if let Some(pos) = file
+                .walkthroughs
+                .iter()
+                .position(|w| w.from_oid == from_str && w.to_oid == to_str)
+            {
+                file.walkthroughs[pos] = chapter.clone();
+                chapter_num = pos + 1;
+            } else {
+                file.walkthroughs.push(chapter.clone());
+                chapter_num = file.walkthroughs.len();
+            }
+        })?;
+        Ok((chapter_num, stored))
+    }
+
+    /// Clear all walkthrough chapters, or only the chapter with `id`. Returns how many were
+    /// removed.
+    pub fn clear_walkthroughs(&self, id: Option<&str>) -> Res<usize> {
+        let mut removed = 0;
+        self.store.update(|file| {
+            let before = file.walkthroughs.len();
+            match id {
+                Some(id) => file.walkthroughs.retain(|w| w.id != id),
+                None => file.walkthroughs.clear(),
+            }
+            removed = before - file.walkthroughs.len();
+        })?;
+        Ok(removed)
     }
 
     /// The PR's threads, on their lines in `version`. A thread is on the line its anchor records
@@ -3114,6 +3225,12 @@ struct PrFile {
     github_viewed: Option<BTreeMap<String, ViewedState>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     messages: Vec<StoredMessage>,
+    /// The commit OID the reviewer explicitly marked as reviewed up to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_reviewed: Option<String>,
+    /// Guided walkthrough chapters attached to this PR, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    walkthroughs: Vec<Walkthrough>,
 }
 
 impl StoredMessage {
@@ -3429,6 +3546,8 @@ impl Store {
                     github_pr: None,
                     github_viewed: None,
                     messages: vec![],
+                    last_reviewed: None,
+                    walkthroughs: vec![],
                 });
             }
             Err(e) => return Err(self.error("read", e)),

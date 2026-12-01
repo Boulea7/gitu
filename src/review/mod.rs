@@ -14,6 +14,7 @@ pub(crate) mod local;
 pub(crate) mod post;
 pub(crate) mod remote;
 pub(crate) mod standing;
+pub(crate) mod walkthrough;
 
 use crate::screen::review::CommentOptions;
 use crate::text_area::TextArea;
@@ -230,6 +231,18 @@ pub(crate) struct PendingReview {
     pub comments: usize,
 }
 
+/// Which view of a PR is shown on screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PrView {
+    /// Standard full PR diff (`base...head`).
+    #[default]
+    Full,
+    /// Inter-iteration diff since the explicit review checkpoint (`last_reviewed..head`).
+    SinceReviewed,
+    /// Guided walkthrough view (latest chapter open, past chapters folded above it).
+    Walkthrough,
+}
+
 /// A PR opened for review on a screen, with the checkbox state of each of its files, by path, and
 /// its review threads.
 pub(crate) struct OpenPr {
@@ -265,6 +278,12 @@ pub(crate) struct OpenPr {
     /// The git command the PR's screen shows its diff with, whose range [`OpenPr::repin`] keeps
     /// at `version`.
     pub git: RefCell<Option<Rc<RefCell<crate::calling_process::GitCommand>>>>,
+    /// Which view of the PR is currently active.
+    pub view: std::cell::Cell<PrView>,
+    /// The explicit review checkpoint commit OID, if set on a local PR.
+    pub last_reviewed: RefCell<Option<git2::Oid>>,
+    /// Guided walkthrough chapters attached to this PR, oldest first.
+    pub walkthroughs: RefCell<Vec<walkthrough::Walkthrough>>,
 }
 
 /// A comment being written, in a box in the diff.
@@ -336,6 +355,26 @@ impl OpenPr {
             .map(local::LocalBackend::version)
             .transpose()?;
         let threads = threads_in(backend.as_ref(), version)?;
+        let last_reviewed = backend
+            .as_local()
+            .map(local::LocalBackend::last_reviewed)
+            .transpose()?
+            .flatten();
+        let walkthroughs = backend
+            .as_local()
+            .map(local::LocalBackend::walkthroughs)
+            .transpose()?
+            .unwrap_or_default();
+        let has_fresh_walkthrough = version.is_some_and(|v| {
+            walkthroughs
+                .last()
+                .is_some_and(|w| w.to_oid == v.head.to_string())
+        });
+        let initial_view = if has_fresh_walkthrough {
+            PrView::Walkthrough
+        } else {
+            PrView::Full
+        };
         Ok(Self {
             unpushable: RefCell::new(unpushable(backend.as_ref(), &threads)?),
             viewed: RefCell::new(backend.viewed()?),
@@ -351,6 +390,9 @@ impl OpenPr {
             now: std::cell::Cell::new(None),
             pulsing: std::cell::Cell::new(false),
             asking: std::cell::Cell::new(false),
+            view: std::cell::Cell::new(initial_view),
+            last_reviewed: RefCell::new(last_reviewed),
+            walkthroughs: RefCell::new(walkthroughs),
             backend,
         })
     }
@@ -364,7 +406,24 @@ impl OpenPr {
         *self.pending_review.borrow_mut() = self.backend.pending_review()?;
         *self.out_of_step.borrow_mut() = out_of_step(self.backend.as_ref())?;
         *self.summary.borrow_mut() = self.backend.summary()?;
+        if let Some(local) = self.backend.as_local() {
+            *self.last_reviewed.borrow_mut() = local.last_reviewed()?;
+            *self.walkthroughs.borrow_mut() = local.walkthroughs()?;
+        }
+        if self.view.get() == PrView::Walkthrough && self.walkthroughs.borrow().is_empty() {
+            self.view.set(PrView::Full);
+        }
+        if self.view.get() == PrView::SinceReviewed && self.since_reviewed_range().is_none() {
+            self.view.set(PrView::Full);
+        }
         Ok(())
+    }
+
+    /// The `last_reviewed..head` git diff range when a checkpoint is set and differs from HEAD.
+    pub fn since_reviewed_range(&self) -> Option<String> {
+        let last = (*self.last_reviewed.borrow())?;
+        let head = self.version.get()?.head;
+        (last != head).then(|| format!("{last}..{head}"))
     }
 
     /// Read a local PR's commits again, as its branch may have moved, have its screen's diff show
@@ -670,6 +729,86 @@ pub(crate) mod cli {
                 out.write_all(markdown.as_bytes())
                     .map_err(|e| Error::LocalPr(format!("Couldn't print the review: {e}")))
             }
+            ReviewCommand::Checkpoint { clear, head, base } => {
+                let pr = pr_by(repo, Arc::clone(&github), head, base, &None, &None)?;
+                if *clear {
+                    pr.clear_checkpoint()?;
+                    writeln!(out, "Checkpoint cleared")
+                        .map_err(|e| Error::LocalPr(format!("Couldn't print the result: {e}")))
+                } else {
+                    let oid = pr.set_checkpoint()?;
+                    writeln!(
+                        out,
+                        "Checkpoint set at {}",
+                        super::walkthrough::short_oid(oid)
+                    )
+                    .map_err(|e| Error::LocalPr(format!("Couldn't print the result: {e}")))
+                }
+            }
+            ReviewCommand::Walkthrough { command } => match command {
+                crate::cli::WalkthroughCommand::Set {
+                    since_reviewed,
+                    from,
+                    file,
+                    agent,
+                    head,
+                    base,
+                } => {
+                    let raw = match file {
+                        Some(path) => std::fs::read_to_string(path).map_err(|e| {
+                            Error::LocalPr(format!("Couldn't read walkthrough file {path}: {e}"))
+                        })?,
+                        None => {
+                            let mut buf = String::new();
+                            input.read_to_string(&mut buf).map_err(|e| {
+                                Error::LocalPr(format!("Couldn't read walkthrough manifest: {e}"))
+                            })?;
+                            buf
+                        }
+                    };
+                    let manifest: super::walkthrough::Manifest = serde_json::from_str(&raw)
+                        .map_err(|e| {
+                            Error::LocalPr(format!("Invalid walkthrough manifest JSON: {e}"))
+                        })?;
+                    let pr = pr_by(repo, Arc::clone(&github), head, base, &None, &None)?;
+                    let (chapter_num, chapter) = pr.set_walkthrough(
+                        from.as_deref(),
+                        *since_reviewed,
+                        manifest,
+                        agent.clone(),
+                    )?;
+                    let from_short = &chapter.from_oid[..chapter.from_oid.len().min(7)];
+                    let to_short = &chapter.to_oid[..chapter.to_oid.len().min(7)];
+                    writeln!(
+                        out,
+                        "Walkthrough chapter {chapter_num} saved ({} steps, {from_short}..{to_short})",
+                        chapter.steps.len()
+                    )
+                    .map_err(|e| Error::LocalPr(format!("Couldn't print the result: {e}")))
+                }
+                crate::cli::WalkthroughCommand::Show {
+                    format: ShowFormat::Json,
+                    head,
+                    base,
+                } => {
+                    let pr = pr_by(repo, Arc::clone(&github), head, base, &None, &None)?;
+                    let json = serde_json::to_string_pretty(&pr.walkthroughs()?).expect("JSON");
+                    writeln!(out, "{json}")
+                        .map_err(|e| Error::LocalPr(format!("Couldn't print walkthroughs: {e}")))
+                }
+                crate::cli::WalkthroughCommand::Show { head, base, .. } => {
+                    let pr = pr_by(repo, Arc::clone(&github), head, base, &None, &None)?;
+                    let md = super::walkthrough::format_markdown(&pr.walkthroughs()?);
+                    out.write_all(md.as_bytes())
+                        .map_err(|e| Error::LocalPr(format!("Couldn't print walkthroughs: {e}")))
+                }
+                crate::cli::WalkthroughCommand::Clear { id, head, base } => {
+                    let pr = pr_by(repo, Arc::clone(&github), head, base, &None, &None)?;
+                    let removed = pr.clear_walkthroughs(id.as_deref())?;
+                    writeln!(out, "Cleared {removed} walkthrough chapter(s)")
+                        .map_err(|e| Error::LocalPr(format!("Couldn't print the result: {e}")))
+                }
+            },
         }
     }
 

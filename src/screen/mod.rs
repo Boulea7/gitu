@@ -748,6 +748,40 @@ impl Screen {
             .filter(|item| item.depth == outermost)
             .map(|item| item.id)
             .collect();
+        // On a walkthrough screen, `shift+tab` toggles the depth-1 step outline (leaving any
+        // already-folded past chapters folded) so the user can see all `[1/N]..[N/N]` steps at
+        // once before unfolding them.
+        let walkthrough_steps: Vec<ItemId> = sections()
+            .filter(|item| {
+                item.depth == outermost + 1
+                    && matches!(
+                        item.data,
+                        ItemData::Header(crate::item_data::SectionHeader::Walkthrough(_))
+                    )
+            })
+            .map(|item| item.id)
+            .collect();
+        if !walkthrough_steps.is_empty() {
+            let folded_chapters: Vec<ItemId> = headings
+                .iter()
+                .copied()
+                .filter(|id| self.collapsed.contains(id))
+                .collect();
+            let all_steps_folded = walkthrough_steps
+                .iter()
+                .all(|id| self.collapsed.contains(id));
+            self.collapsed.clear();
+            self.collapsed.extend(folded_chapters);
+            if !all_steps_folded {
+                self.collapsed.extend(walkthrough_steps);
+            }
+            if let Some(heading) = self.hidden_by(self.cursor, 0) {
+                self.cursor = heading;
+            }
+            self.invalidate();
+            self.update_cursor();
+            return;
+        }
         let files: Vec<ItemId> = sections()
             .filter(|item| item.depth > outermost && matches!(item.data, ItemData::Delta { .. }))
             .map(|item| item.id)

@@ -179,27 +179,25 @@ pub(crate) fn live(
     live_in(config, repo, params, git_argv, String::new())
 }
 
-/// [`live`], with `decorate` adding rows of gitu's own each time the rows are
-/// built.
-pub(crate) fn live_decorated(
+/// A PR screen backed by `pr`, switching between its full diff, its since-last-reviewed diff,
+/// and its guided walkthrough view on rebuild.
+pub(crate) fn pr_decorated(
     config: Arc<Config>,
     repo: Rc<Repository>,
     params: RenderParams,
+    pr: Rc<crate::review::OpenPr>,
     git_argv: Vec<String>,
     decorate: Decorate,
 ) -> Res<Screen> {
-    create_decorated(
-        config,
-        repo,
-        params,
-        Paged {
-            text: String::new(),
-            git_argv: Some(git_argv),
-            prefix: String::new(),
-            truncated: false,
-        },
-        Some(decorate),
-    )
+    let git = GitCommand::of(git_argv)
+        .ok_or_else(|| Error::LocalPr("Invalid git diff command".into()))?;
+    let mut patterns = git.file_patterns();
+    patterns.extend(config.general.hide.iter().map(|glob| format!("!{glob}")));
+    let source = Source::Pr {
+        pr,
+        git: Rc::new(RefCell::new(git.asking_for(&patterns))),
+    };
+    of_source(config, repo, params, source, Some(decorate))
 }
 
 /// [`live`], for a command run in `prefix` (see [`GitCommand::prefix`]).
@@ -282,6 +280,12 @@ enum Source {
         path: String,
         commit: Rc<dyn Fn() -> Res<git2::Oid>>,
     },
+    /// A PR screen that renders either its full diff, its since-last-reviewed diff, or its
+    /// guided walkthrough chapters depending on `pr.view`.
+    Pr {
+        pr: Rc<crate::review::OpenPr>,
+        git: Rc<RefCell<GitCommand>>,
+    },
 }
 
 impl Source {
@@ -324,7 +328,7 @@ impl Source {
     /// The command being asked, where there is one to edit.
     fn git_command(&self) -> Option<Rc<RefCell<GitCommand>>> {
         match self {
-            Source::Live { git, .. } => Some(Rc::clone(git)),
+            Source::Live { git, .. } | Source::Pr { git, .. } => Some(Rc::clone(git)),
             Source::Patch { .. } | Source::Unstructured { .. } | Source::File { .. } => None,
         }
     }
@@ -424,6 +428,37 @@ impl Source {
                 },
                 None,
             ),
+            Source::Pr { pr, git } => match pr.view.get() {
+                crate::review::PrView::Full => {
+                    return Source::Live {
+                        git: Rc::clone(git),
+                    }
+                    .start(config, repo, params);
+                }
+                crate::review::PrView::SinceReviewed => {
+                    let mut since_git = git.borrow().clone();
+                    if let (Ok(full_range), Some(since_range)) =
+                        (pr.diff_range(), pr.since_reviewed_range())
+                    {
+                        since_git.replace_arg(&full_range, &since_range);
+                    }
+                    return Source::Live {
+                        git: Rc::new(RefCell::new(since_git)),
+                    }
+                    .start(config, repo, params);
+                }
+                crate::review::PrView::Walkthrough => {
+                    let chapters = pr.walkthroughs.borrow().clone();
+                    let (patch, emitted) =
+                        crate::review::walkthrough::build_combined_diff(repo, &chapters);
+                    let shape = Shape::Walkthrough {
+                        pr: Rc::clone(pr),
+                        chapters,
+                        emitted,
+                    };
+                    (Input::Text(patch), shape, None)
+                }
+            },
         };
 
         let renderer = (!config.general.diff_renderer.command.is_empty())
@@ -465,6 +500,12 @@ enum Shape {
     },
     /// Output with no diff in it, which the renderer draws.
     Rows { truncated: bool },
+    /// Synthesized walkthrough diff rendered through delta and wrapped with chapter/step headers.
+    Walkthrough {
+        pr: Rc<crate::review::OpenPr>,
+        chapters: Vec<crate::review::walkthrough::Walkthrough>,
+        emitted: Vec<crate::review::walkthrough::EmittedSpan>,
+    },
 }
 
 /// The rows for what the output and the renderer have produced so far.
@@ -475,6 +516,26 @@ fn built(
     shape: &Shape,
     snapshot: Snapshot,
 ) -> Res<Vec<Item>> {
+    if let Shape::Walkthrough {
+        pr,
+        chapters,
+        emitted,
+    } = shape
+    {
+        let diff_shape = Shape::Diff {
+            diff_type: DiffType::TreeToTree,
+            named_commit: false,
+            stat: Stat::No,
+            truncated: false,
+            whole_file: false,
+        };
+        let diff_items = built(config, repo, params, &diff_shape, snapshot)?;
+        let dir = repo.workdir().unwrap_or(repo.path());
+        let options = crate::ops::pr::comment_options(pr, config, dir, &params.features);
+        return Ok(super::review::build_walkthrough_items(
+            diff_items, emitted, chapters, pr, repo, params, &options,
+        ));
+    }
     if let Some(refused) = snapshot.refused {
         return Err(Error::GitRefusedTheCommand(refused));
     }
@@ -488,6 +549,7 @@ fn built(
     let failed = snapshot.renderer_failed.clone();
     let (mut items, truncated) = match shape {
         Shape::Rows { truncated } => (rows(repo, drawn), *truncated),
+        Shape::Walkthrough { .. } => unreachable!("handled above"),
         Shape::Diff {
             diff_type,
             named_commit,

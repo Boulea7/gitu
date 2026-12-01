@@ -251,3 +251,115 @@ the person asks for your review to be posted on its own, do this, syncing only b
 3. Tell the person to submit the pending review on GitHub, with a body such as "Review by an
    agent".
 4. Once they have, move their comments back with `review move <comment-id> --draft`.
+
+## 5. Write a walkthrough of a branch
+
+A walkthrough turns a diff into a narrative-ordered sequence of steps, stored as a chapter on the
+local PR. When a fresh walkthrough exists for HEAD, `delta tui` opens the PR in Walkthrough view
+(`W` toggles back to the standard diff; past chapters stay folded above the latest chapter).
+
+`delta tui review walkthrough set` enforces an exact-once coverage invariant: every `+` and `-`
+line in the commit range must be claimed by exactly one span. If any line is missing or claimed
+twice, the command refuses and prints the exact `path: old/new lines` to fix.
+
+1. Read the diff and the changed files in full: `git diff <base>...<branch>` for a full PR
+   walkthrough, or the diff since the person's review checkpoint for a follow-up chapter.
+
+2. Pipe a JSON manifest to `walkthrough set`:
+
+   ```sh
+   delta tui review walkthrough set --agent <your-name> <<'EOF'
+   {
+     "summary": "Teaches the parser to handle nested sections and validates their bounds.",
+     "steps": [
+       {
+         "title": "Parse nested sections",
+         "comment": "Adds parse_section(), which will be called from the main loop in step 2.",
+         "attention": "normal",
+         "spans": [
+           { "path": "src/parser.rs", "new_lines": [10, 35], "context_before": 3, "context_after": 3 }
+         ]
+       },
+       {
+         "title": "Wire parser into handler",
+         "comment": "Replaces the flat loop with parse_section() from step 1.",
+         "attention": "high",
+         "spans": [
+           { "path": "src/main.rs", "old_lines": [20, 25], "new_lines": [20, 22] }
+         ]
+       },
+       {
+         "title": "Update test fixtures",
+         "comment": "Mechanical updates to snapshot fixtures.",
+         "attention": "low",
+         "spans": [
+           { "path": "tests/fixtures.txt" }
+         ]
+       }
+     ]
+   }
+   EOF
+   ```
+
+   For a follow-up round after the person has marked a checkpoint (`O m` or
+   `delta tui review checkpoint`), cover only the new commits since that checkpoint:
+
+   ```sh
+   delta tui review walkthrough set --since-reviewed --agent <your-name> <<'EOF'
+   ...
+   EOF
+   ```
+
+   Other commands:
+
+   ```sh
+   delta tui review walkthrough show
+   delta tui review walkthrough show --format json
+   delta tui review walkthrough clear
+   delta tui review checkpoint
+   delta tui review checkpoint --clear
+   ```
+
+3. Manifest rules:
+   - Each span selects `-` lines with `old_lines: [start, end]` (1-indexed inclusive in the old
+     commit) and `+` lines with `new_lines: [start, end]` (in the new commit). Give both on a
+     replacement so removed and added lines stay together. Omit both to claim every changed line
+     in `path`.
+   - One step can contain multiple spans (including across files) when they form one concept.
+   - `attention` sets reading priority: `"high"` (marked `★` for key steps), `"normal"` (default),
+     or `"low"` (starts folded, for mechanical/boilerplate changes).
+
+4. Narrative design guidelines:
+   - **Start with a gentle overview.** The walkthrough should feel welcoming to a reader who does
+     not yet know why the change exists. Use `summary` and early steps to establish what problem
+     this branch is solving, why the old behavior was insufficient, and the broad shape of the
+     solution. Prefer explanatory framing like "This branch teaches history how to..." or "The
+     core challenge is..." over abrupt changelog formulations like "Adds X" unless the change is
+     truly tiny.
+   - **Keep each step short and lucid.** Write 1–3 short, plain sentences explaining *what* the
+     change does and *why*. Do not recite every function, struct, or field name the reader is
+     about to see in the diff directly below.
+   - **Order steps as a story.** Start with the entry point or the most important concept, then
+     follow the execution flow or logical dependencies.
+   - **Group related changes into one step.** An addition and the removal it replaces belong
+     together so the reader sees old and new side by side. A function and the import it requires
+     are one logical change. Aim for one step per *concept*, not one step per contiguous block of
+     `+`/`-` lines.
+   - **Orient the reader in the call graph.** Connect each step to what the reader has already
+     seen or will see next ("This is the validate() function called in step 2" or "This helper
+     will be called from the main handler in step 4"). The reader should never wonder "when does
+     this get called?"
+   - **Choose context amounts semantically.** A step introducing a new function in an unfamiliar
+     file needs more `context_before`/`context_after` than a one-line edit in a function the
+     reader just saw.
+   - **Flag questionable code only when something looks wrong.** Your primary job is narrative
+     explanation, not code review. If you encounter something that looks wrong, risky, or
+     suspicious — a potential bug, race condition, missing error check, or security concern —
+     prefix that step's `comment` with `❗` and briefly say what concerns you.
+   - **Account for mechanical changes without cluttering the story.** Less interesting changes
+     (imports, formatting, boilerplate, test fixtures) still need steps to satisfy the coverage
+     invariant — give them brief comments, place them later, and mark them `"attention": "low"`.
+   - **Present the result clearly.** When telling the person the walkthrough is ready (and that
+     `O O` opens it), lead with a short paragraph on the user-visible goal and main challenge,
+     followed by a concise narrative-arc summary (how many steps, what the major sections cover)
+     rather than dropping straight into file lists.

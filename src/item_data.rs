@@ -247,6 +247,8 @@ pub(crate) enum SectionHeader {
     RecentCommits,
     /// The current branch's PR, as what the status view says of it.
     Pr(String),
+    /// A walkthrough chapter or step header.
+    Walkthrough(String),
     StashRef(String),
     StagedChanges(usize),
     UnstagedChanges(usize),

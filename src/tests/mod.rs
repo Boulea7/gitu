@@ -67,6 +67,7 @@ mod terminal_input;
 mod theme;
 mod unstage;
 mod view;
+mod walkthrough;
 
 pub use keys::*;
 

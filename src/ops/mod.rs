@@ -116,6 +116,10 @@ pub(crate) enum Op {
     PrOther,
     PrSync,
     PrThreads,
+    PrToggleWalkthrough,
+    PrCheckpoint,
+    PrSinceReviewed,
+    PrClearWalkthrough,
     ToggleViewed,
     ToggleLocalOnly,
     ShowOnGithub,
@@ -267,6 +271,10 @@ impl Op {
             Op::PrOther => "Checking out and opening a GitHub PR",
             Op::PrSync => "Syncing with GitHub",
             Op::PrThreads => "Showing the PR's threads",
+            Op::PrToggleWalkthrough => "Switching walkthrough view",
+            Op::PrCheckpoint => "Setting review checkpoint",
+            Op::PrSinceReviewed => "Switching since-reviewed diff",
+            Op::PrClearWalkthrough => "Clearing walkthroughs",
             Op::ToggleViewed => "Setting the Viewed checkbox on GitHub",
             Op::ToggleLocalOnly => "Moving the comment",
             Op::ShowOnGithub => "Opening GitHub",
@@ -394,6 +402,10 @@ impl Op {
                 "Sync the PR with GitHub: offer to push or pull if needed, post your draft comments, and fetch its reviews"
             }
             Op::PrThreads => "Show the PR's threads, narrowed as you type, and go to one",
+            Op::PrToggleWalkthrough => "Toggle between the PR's walkthrough and standard diff",
+            Op::PrCheckpoint => "Mark the PR's current commit as reviewed (checkpoint)",
+            Op::PrSinceReviewed => "Toggle between the full PR diff and changes since last reviewed",
+            Op::PrClearWalkthrough => "Clear walkthrough chapters on the PR",
             Op::ToggleViewed => "Tick or untick the PR file's Viewed checkbox on GitHub",
             Op::ToggleLocalOnly => {
                 "Move the comment between your draft review, which sync posts, and local-only"
@@ -638,6 +650,10 @@ impl Op {
             Op::PrOther => Box::new(pr::PrOther),
             Op::PrSync => Box::new(pr::PrSync),
             Op::PrThreads => Box::new(pr::PrThreads),
+            Op::PrToggleWalkthrough => Box::new(pr::PrToggleWalkthrough),
+            Op::PrCheckpoint => Box::new(pr::PrCheckpoint),
+            Op::PrSinceReviewed => Box::new(pr::PrSinceReviewed),
+            Op::PrClearWalkthrough => Box::new(pr::PrClearWalkthrough),
             Op::ToggleViewed => Box::new(pr::ToggleViewed),
             Op::ToggleLocalOnly => Box::new(pr::ToggleLocalOnly),
             Op::ShowOnGithub => Box::new(pr::ShowOnGithub),

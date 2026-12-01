@@ -259,13 +259,29 @@ impl DiffIndex {
     /// on the old-file line number (two consecutive deletions share a new-file
     /// number, so only the old-file number distinguishes them — spec §5.3).
     pub(crate) fn line(&self, meta: &LineMetadata) -> Option<(usize, usize, usize)> {
-        self.lines(meta).into_iter().next()
+        self.line_in(None, meta)
+    }
+
+    pub(crate) fn line_in(
+        &self,
+        current_file: Option<usize>,
+        meta: &LineMetadata,
+    ) -> Option<(usize, usize, usize)> {
+        self.lines_in(current_file, meta).into_iter().next()
     }
 
     /// The content lines a rendered row is, as [`Self::line`]: one, or for a row drawn as
     /// unchanged that stands for a removed and an added line, those two.
     pub(crate) fn lines(&self, meta: &LineMetadata) -> Vec<(usize, usize, usize)> {
-        let Some(&file) = self.files.get(&meta.file) else {
+        self.lines_in(None, meta)
+    }
+
+    pub(crate) fn lines_in(
+        &self,
+        current_file: Option<usize>,
+        meta: &LineMetadata,
+    ) -> Vec<(usize, usize, usize)> {
+        let Some(file) = current_file.or_else(|| self.files.get(&meta.file).copied()) else {
             return vec![];
         };
         if meta.kind == LineKind::Context
@@ -305,7 +321,15 @@ impl DiffIndex {
     /// renderer's hunk header as the anchor for that hunk (collapse, whole-hunk
     /// staging) instead of drawing `@@`.
     pub(crate) fn hunk(&self, meta: &LineMetadata) -> Option<(usize, usize)> {
-        let file = *self.files.get(&meta.file)?;
+        self.hunk_in(None, meta)
+    }
+
+    pub(crate) fn hunk_in(
+        &self,
+        current_file: Option<usize>,
+        meta: &LineMetadata,
+    ) -> Option<(usize, usize)> {
+        let file = current_file.or_else(|| self.files.get(&meta.file).copied())?;
         let &hunk = self.hunks.get(&(file, meta.new_line))?;
         Some((file, hunk))
     }

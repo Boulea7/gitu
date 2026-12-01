@@ -108,6 +108,133 @@ impl OpTrait for PrOpenOnGithub {
     }
 }
 
+/// Toggle between the PR's guided walkthrough view and its standard full diff.
+pub(crate) struct PrToggleWalkthrough;
+impl OpTrait for PrToggleWalkthrough {
+    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+        Some(Rc::new(|app, _term| {
+            let Some(pr) = app.screen().pr.clone() else {
+                app.display_error(NO_REVIEW);
+                return Ok(());
+            };
+            if pr.view.get() == review::PrView::Walkthrough {
+                pr.view.set(review::PrView::Full);
+            } else {
+                pr.reread_threads()?;
+                if pr.walkthroughs.borrow().is_empty() {
+                    app.display_error("No walkthrough for this PR");
+                    return Ok(());
+                }
+                pr.view.set(review::PrView::Walkthrough);
+            }
+            app.screen_mut().refresh()?;
+            Ok(())
+        }))
+    }
+
+    fn display(&self, _state: &State) -> String {
+        "walkthrough".into()
+    }
+}
+
+/// Explicitly record the PR's current head commit as the last-reviewed checkpoint.
+pub(crate) struct PrCheckpoint;
+impl OpTrait for PrCheckpoint {
+    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+        Some(Rc::new(|app, _term| {
+            let Some(pr) = app.screen().pr.clone() else {
+                app.display_error(NO_REVIEW);
+                return Ok(());
+            };
+            let Some(local) = pr.backend.as_local() else {
+                app.display_error("Checkpoints are only supported on local PRs");
+                return Ok(());
+            };
+            let oid = local.set_checkpoint()?;
+            *pr.last_reviewed.borrow_mut() = Some(oid);
+            if pr.view.get() == review::PrView::SinceReviewed {
+                pr.view.set(review::PrView::Full);
+                app.screen_mut().refresh()?;
+            }
+            app.display_info(format!(
+                "Checkpoint set at {}",
+                review::walkthrough::short_oid(oid)
+            ));
+            Ok(())
+        }))
+    }
+
+    fn display(&self, _state: &State) -> String {
+        "mark reviewed".into()
+    }
+}
+
+/// Toggle between the full PR diff and changes since the last review checkpoint
+/// (`last_reviewed..HEAD`).
+pub(crate) struct PrSinceReviewed;
+impl OpTrait for PrSinceReviewed {
+    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+        Some(Rc::new(|app, _term| {
+            let Some(pr) = app.screen().pr.clone() else {
+                app.display_error(NO_REVIEW);
+                return Ok(());
+            };
+            if pr.view.get() == review::PrView::SinceReviewed {
+                pr.view.set(review::PrView::Full);
+            } else {
+                pr.reread_threads()?;
+                let Some(last) = *pr.last_reviewed.borrow() else {
+                    app.display_error("No review checkpoint set: O m marks one");
+                    return Ok(());
+                };
+                if pr.since_reviewed_range().is_none() {
+                    app.display_info(format!(
+                        "No commits since last reviewed ({})",
+                        review::walkthrough::short_oid(last)
+                    ));
+                    return Ok(());
+                }
+                pr.view.set(review::PrView::SinceReviewed);
+            }
+            app.screen_mut().refresh()?;
+            Ok(())
+        }))
+    }
+
+    fn display(&self, _state: &State) -> String {
+        "since reviewed".into()
+    }
+}
+
+/// Clear all walkthrough chapters on the PR and return to the standard diff.
+pub(crate) struct PrClearWalkthrough;
+impl OpTrait for PrClearWalkthrough {
+    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+        Some(Rc::new(|app, _term| {
+            let Some(pr) = app.screen().pr.clone() else {
+                app.display_error(NO_REVIEW);
+                return Ok(());
+            };
+            let Some(local) = pr.backend.as_local() else {
+                app.display_error("Walkthroughs are only supported on local PRs");
+                return Ok(());
+            };
+            let removed = local.clear_walkthroughs(None)?;
+            pr.walkthroughs.borrow_mut().clear();
+            if pr.view.get() == review::PrView::Walkthrough {
+                pr.view.set(review::PrView::Full);
+                app.screen_mut().refresh()?;
+            }
+            app.display_info(format!("Cleared {removed} walkthrough chapter(s)"));
+            Ok(())
+        }))
+    }
+
+    fn display(&self, _state: &State) -> String {
+        "clear walkthrough".into()
+    }
+}
+
 /// Check out the GitHub PR `selector` refers to, and open it as `O O` opens the current branch's.
 /// Uncommitted changes stop it, rather than being carried onto the PR's branch.
 fn open_pr(app: &mut App, term: &mut Term, selector: Option<&str>) -> Res<()> {
@@ -496,10 +623,11 @@ fn show_pr(app: &mut App, term: &mut Term, backend: Rc<dyn Backend>) -> Res<Rc<O
 
     let (threads_pr, repo) = (Rc::clone(&pr), Rc::clone(&app.state.repo));
     let (width, height) = term.size().map_err(Error::Term)?;
-    let mut screen = screen::pager::live_decorated(
+    let mut screen = screen::pager::pr_decorated(
         Arc::clone(&app.state.config),
         Rc::clone(&app.state.repo),
         app.render_params((width.saturating_sub(review::FILE_PREFIX_WIDTH), height)),
+        Rc::clone(&pr),
         vec!["git".into(), "diff".into(), pr.diff_range()?],
         Rc::new(move |params, items| {
             let config = &params.config;
@@ -874,7 +1002,7 @@ pub(crate) fn apply_answer(
 /// in force, and whether delta draws side by side. delta settles all its options to answer, so
 /// it is asked once for each set of features in force, and again after the review is read
 /// again, rather than each time the rows are built.
-fn comment_options(
+pub(crate) fn comment_options(
     pr: &OpenPr,
     config: &crate::config::Config,
     dir: &std::path::Path,

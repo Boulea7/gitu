@@ -701,7 +701,10 @@ fn rendered_diff_items(
                 if line.text.trim().is_empty() {
                     continue;
                 }
-                last_hunk = index.hunk(first);
+                let current_file = next_file.checked_sub(1);
+                last_hunk = index
+                    .hunk_in(current_file, first)
+                    .or_else(|| index.hunk(first));
                 if let Some(key) = last_hunk {
                     if let Some(row) = blank_above {
                         blank_by_hunk.entry(key).or_insert(row);
@@ -713,7 +716,11 @@ fn rendered_diff_items(
                 }
             }
             LineKind::Context | LineKind::Added | LineKind::Deleted => {
-                let Some((file_i, hunk_i, line_i)) = index.line(first) else {
+                let current_file = next_file.checked_sub(1);
+                let Some((file_i, hunk_i, line_i)) = index
+                    .line_in(current_file, first)
+                    .or_else(|| index.line(first))
+                else {
                     continue;
                 };
                 // A fused side-by-side change row also carries its replacement, so
@@ -721,7 +728,7 @@ fn rendered_diff_items(
                 let line_indices = line
                     .records
                     .iter()
-                    .flat_map(|meta| index.lines(meta))
+                    .flat_map(|meta| index.lines_in(Some(file_i), meta))
                     .filter(|(f, h, _)| (*f, *h) == (file_i, hunk_i))
                     .map(|(_, _, li)| li)
                     .collect();
