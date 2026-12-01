@@ -257,3 +257,122 @@ fn a_comment_and_reply_in_the_file_view_say_local_only_not_draft_review() {
     assert!(screen.contains("Comment added, local-only"), "{screen}");
     assert!(!screen.contains("draft review"), "{screen}");
 }
+
+/// A fake markdown renderer that checks `OSC1717=V1`, `--columns`, and `--file-name`, reads raw
+/// markdown on stdin, and emits OSC 1717 records for a heading + underline, a blank separator, and
+/// body lines.
+fn fake_markdown_renderer() -> Vec<String> {
+    [
+        "sh",
+        "-c",
+        r##"
+file=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --file-name) file="$2"; shift 2 ;;
+        --columns) shift 2 ;;
+        *) shift ;;
+    esac
+done
+[ "$OSC1717" = "V1" ] || { echo "missing OSC1717=V1" >&2; exit 1; }
+printf '\033]1717;1\033\\\n'
+n=0
+while IFS= read -r line; do
+    n=$((n + 1))
+    case "$line" in
+        "# "*)
+            title="${line#\# }"
+            printf '\033]1717;1;c;%d;;%s\033\\%s\n' "$n" "$file" "$title"
+            printf '\033]1717;1;c;%d;;%s\033\\═════\n' "$n" "$file"
+            ;;
+        "")
+            printf '\n'
+            ;;
+        *)
+            printf '\033]1717;1;c;%d;;%s\033\\%s\n' "$n" "$file" "$line"
+            ;;
+    esac
+done
+"##,
+        "fake-mdcat",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
+/// Opening a markdown file in the file view renders it with `markdown_renderer` (keeping blank
+/// separator lines), and commenting on rendered lines anchors to their source lines and places
+/// threads after continuation rows such as heading underlines.
+#[test]
+fn markdown_file_uses_markdown_renderer_and_takes_comments_on_source_lines() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    commit(&ctx.dir, "notes.md", "# Notes\n\nhello world\nthe end\n");
+    ctx.config().general.markdown_renderer.command = fake_markdown_renderer();
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys(".notes<enter>"));
+    let screen = super::pr::screen_text(&ctx);
+    assert!(screen.contains("Notes"), "{screen}");
+    assert!(screen.contains("═════"), "{screen}");
+    assert!(!screen.contains("# Notes"), "{screen}");
+    assert!(screen.contains("hello world"), "{screen}");
+
+    // The blank separator line between the heading underline and the paragraph is preserved.
+    let rows: Vec<&str> = screen.lines().collect();
+    let underline_i = rows
+        .iter()
+        .position(|l| l.contains("═════"))
+        .expect("underline row");
+    let hello_i = rows
+        .iter()
+        .position(|l| l.contains("hello world"))
+        .expect("hello row");
+    assert!(
+        hello_i > underline_i + 1,
+        "expected blank separator between underline and paragraph:\n{screen}"
+    );
+
+    // Comment on the heading (source line 1): thread renders below its underline.
+    ctx.update(&mut app, keys("/Notes<enter>irename heading<ctrl+s>"));
+    let screen = super::pr::screen_text(&ctx);
+    let rows: Vec<&str> = screen.lines().collect();
+    let underline_i = rows
+        .iter()
+        .position(|l| l.contains("═════"))
+        .expect("underline row");
+    let comment_i = rows
+        .iter()
+        .position(|l| l.contains("rename heading"))
+        .expect("comment row");
+    assert!(
+        comment_i > underline_i,
+        "comment on heading should appear below its underline:\n{screen}"
+    );
+
+    // Comment on the paragraph (source line 3).
+    ctx.update(&mut app, keys("/hello<enter>icheck wording<ctrl+s>"));
+
+    let shown = review_cli(&ctx.dir, &["show", "--base", "feature"]);
+    assert!(shown.contains("## notes.md:1"), "{shown}");
+    assert!(shown.contains("rename heading"), "{shown}");
+    assert!(shown.contains("## notes.md:3"), "{shown}");
+    assert!(shown.contains("check wording"), "{shown}");
+}
+
+/// Non-markdown files in the file view still use `diff_renderer`, not `markdown_renderer`.
+#[test]
+fn non_markdown_file_ignores_markdown_renderer() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    ctx.config().general.markdown_renderer.command =
+        ["sh", "-c", "echo SHOULD_NOT_RUN >&2; exit 1"]
+            .map(String::from)
+            .to_vec();
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys(".lines<enter>"));
+    let screen = super::pr::screen_text(&ctx);
+    assert!(screen.contains("old"), "{screen}");
+    assert!(!screen.contains("SHOULD_NOT_RUN"), "{screen}");
+}
