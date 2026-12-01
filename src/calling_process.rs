@@ -207,15 +207,8 @@ impl GitCommand {
         command.arg("--no-ext-diff");
         let arguments = &words[self.subcommand + 1..];
         if SUBCOMMANDS.contains(&words[self.subcommand]) {
-            // After the user's own options, so as to override a `--no-prefix`
-            // or `--src-prefix` typed in the command.
-            let end = arguments
-                .iter()
-                .position(|&arg| arg == "--")
-                .unwrap_or(arguments.len());
-            command.args(&arguments[..end]);
             command.args(["--src-prefix=a/", "--dst-prefix=b/"]);
-            command.args(&arguments[end..]);
+            command.args(without_prefixes(arguments.iter().copied()));
         } else {
             command.args(arguments);
         }
@@ -433,6 +426,37 @@ fn without_context<'a>(args: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
     kept
 }
 
+/// `args` with whatever they said about diff prefixes dropped before `--`, so
+/// that `--src-prefix=a/` and `--dst-prefix=b/` can be passed before any
+/// non-option arguments.
+fn without_prefixes<'a>(args: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut kept = Vec::new();
+    let mut value_follows = false;
+    let mut after_separator = false;
+
+    for arg in args {
+        if after_separator {
+            kept.push(arg);
+            continue;
+        }
+        if std::mem::take(&mut value_follows) {
+            continue;
+        }
+        match arg {
+            "--" => {
+                after_separator = true;
+                kept.push(arg);
+            }
+            "--src-prefix" | "--dst-prefix" => value_follows = true,
+            "--no-prefix" | "--default-prefix" => {}
+            _ if arg.starts_with("--src-prefix=") || arg.starts_with("--dst-prefix=") => {}
+            _ => kept.push(arg),
+        }
+    }
+
+    kept
+}
+
 /// The argv of the git command gitu is paging the output of, looked for in the
 /// two places it can be: above gitu, which is where git puts its pager, and
 /// beside it, which is where a shell pipeline puts it.
@@ -593,24 +617,28 @@ mod tests {
         argv
     }
 
-    /// gitu's prefixes come after the user's, so as to override them.
+    /// gitu's prefixes come before any non-option arguments and strip prefix
+    /// options from the user's command (before `--`).
     #[test]
     fn asking_again_forces_a_and_b_prefixes() {
-        let argv = argv(
+        let diff_argv = argv(
             &git(&[
                 "git",
                 "-c",
                 "diff.noprefix=true",
                 "diff",
                 "--no-prefix",
+                "--src-prefix=x/",
+                "--dst-prefix",
+                "y/",
                 "main",
                 "--",
-                "src",
+                "--no-prefix",
             ])
             .command(None),
         );
         assert_eq!(
-            argv,
+            diff_argv,
             [
                 "git",
                 "-c",
@@ -627,12 +655,34 @@ mod tests {
                 "diff.dstPrefix=b/",
                 "diff",
                 "--no-ext-diff",
-                "--no-prefix",
-                "main",
                 "--src-prefix=a/",
                 "--dst-prefix=b/",
+                "main",
                 "--",
-                "src"
+                "--no-prefix"
+            ]
+        );
+
+        let log_argv = argv(&git(&["git", "log", "README.md"]).command(None));
+        assert_eq!(
+            log_argv,
+            [
+                "git",
+                "-c",
+                "color.ui=always",
+                "-c",
+                "diff.noprefix=false",
+                "-c",
+                "diff.mnemonicPrefix=false",
+                "-c",
+                "diff.srcPrefix=a/",
+                "-c",
+                "diff.dstPrefix=b/",
+                "log",
+                "--no-ext-diff",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                "README.md"
             ]
         );
     }
