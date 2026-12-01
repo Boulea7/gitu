@@ -181,16 +181,26 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
         piped,
     )?;
 
+    run_with_app(&mut app, args, paging, term)
+}
+
+pub(crate) fn run_with_app(
+    app: &mut app::App,
+    args: &cli::Args,
+    paging: bool,
+    term: &mut Term,
+) -> Res<i32> {
     if args.quit_if_one_screen && paging && app.print_if_one_screen(term)? {
         return Ok(app.state.exit_code);
     }
 
     if args.print {
-        return run_app(&mut app, args, term);
+        return run_app(app, args, term);
     }
 
+    let config = Arc::clone(&app.state.config);
     term.setup_term(&config).map_err(Error::Term)?;
-    let result = run_app(&mut app, args, term);
+    let result = run_app(app, args, term);
     term.reset_term(&config).map_err(Error::Term)?;
     result
 }

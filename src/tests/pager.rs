@@ -1631,6 +1631,43 @@ fn a_patch_that_fits_is_printed_however_slow_the_renderer() {
     assert!(ctx.physical_screen().contains("+changed"));
 }
 
+#[test]
+fn an_empty_paged_diff_exits_zero_without_entering_the_tui() {
+    let mut ctx = setup_clone!();
+    let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
+    let args = crate::cli::Args::default();
+
+    let code = crate::run_with_app(&mut app, &args, true, &mut ctx.term).unwrap();
+    assert_eq!(code, 0);
+}
+
+#[test]
+fn an_empty_piped_patch_exits_zero_without_entering_the_tui() {
+    let mut ctx = setup_clone!();
+    let mut app = ctx.init_app_with_patch(String::new());
+    let args = crate::cli::Args::default();
+
+    let code = crate::run_with_app(&mut app, &args, true, &mut ctx.term).unwrap();
+    assert_eq!(code, 0);
+}
+
+#[test]
+fn a_non_empty_paged_diff_opens_the_tui_even_when_the_renderer_is_slow() {
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "firstfile", "testing\ntesttest\n");
+    fs::write(ctx.dir.join("firstfile"), "changed\ntesttest\n").unwrap();
+    ctx.config().general.diff_renderer.command = slow_to_start(annotating_renderer());
+
+    let mut app = ctx.init_app_streaming_as_pager_of(&["git", "diff"]);
+    let args = crate::cli::Args::default();
+
+    let result = crate::run_with_app(&mut app, &args, true, &mut ctx.term);
+    assert!(
+        matches!(result, Err(crate::error::Error::NoMoreEvents)),
+        "expected TUI event loop to run, got {result:?}"
+    );
+}
+
 /// `renderer`, an awk script, drawing nothing for its first two seconds.
 fn slow_to_start(renderer: Vec<String>) -> Vec<String> {
     renderer
