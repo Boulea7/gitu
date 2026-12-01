@@ -349,3 +349,31 @@ fn a_branch_diverged_from_its_upstream_says_where_they_part() {
         "{screen}"
     );
 }
+
+/// `status-log-args` formats the Recent commits section in status via `git log` and the renderer,
+/// keeping each commit selectable and openable.
+#[test]
+fn status_log_args_formats_recent_commits() {
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "hello.txt", "hello\n");
+    let config = crate::config::configured(
+        "",
+        "[delta]\n\tstatus-log-args = --format=▸ %h status-formatted %s\n",
+    );
+    ctx.config().general = config.general;
+    ctx.config().general.diff_renderer.command = super::pager::annotating_renderer();
+    let mut app = ctx.init_app();
+
+    ctx.update(&mut app, keys(""));
+
+    let screen = ctx.redact_buffer();
+    assert!(
+        screen.contains("status-formatted add hello.txt"),
+        "{screen}"
+    );
+
+    // Pressing enter on the formatted commit opens its commit view.
+    ctx.update(&mut app, keys("/status-formatted<enter><enter>"));
+    let shown = ctx.redact_buffer();
+    assert!(shown.contains("+hello"), "{shown}");
+}
