@@ -4,7 +4,8 @@ use crossterm::{
     QueueableCommand,
     cursor::{self, MoveTo},
     event::{
-        DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event,
+        DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+        Event, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
     },
     style::{Attribute, Colors, Print, ResetColor, SetAttribute, SetColors},
     terminal::{
@@ -545,6 +546,10 @@ impl TermBackend {
                 }
                 // A paste arrives whole rather than as keys, for a comment box to take.
                 crossterm_backend.buf.queue(EnableBracketedPaste)?;
+                // Ask modern terminals to distinguish shift+enter from enter.
+                crossterm_backend.buf.queue(PushKeyboardEnhancementFlags(
+                    KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES,
+                ))?;
             }
             TermBackend::Test { .. } => {}
         }
@@ -569,6 +574,7 @@ impl TermBackend {
                 if config.general.mouse_support {
                     crossterm_backend.buf.queue(DisableMouseCapture)?;
                 }
+                crossterm_backend.buf.queue(PopKeyboardEnhancementFlags)?;
                 crossterm_backend.buf.queue(DisableBracketedPaste)?;
                 crossterm_backend.buf.queue(cursor::Show)?;
                 crossterm_backend.buf.queue(LeaveAlternateScreen)?;
@@ -627,6 +633,7 @@ impl TermBackend {
                 if config.general.mouse_support {
                     crossterm_backend.buf.queue(DisableMouseCapture)?;
                 }
+                crossterm_backend.buf.queue(PopKeyboardEnhancementFlags)?;
                 crossterm_backend.buf.queue(DisableBracketedPaste)?;
                 crossterm_backend.buf.queue(cursor::Show)?;
                 disable_raw_mode()?;

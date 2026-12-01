@@ -2115,13 +2115,13 @@ fn keys_are_text_while_the_box_has_focus() {
 }
 
 #[test]
-fn enter_in_the_box_starts_a_new_line() {
+fn shift_enter_in_the_box_starts_a_new_line() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
     ctx.update(&mut app, keys("OO/new<enter>"));
 
-    ctx.update(&mut app, keys("ione<enter>two"));
+    ctx.update(&mut app, keys("ione<shift+enter>two"));
 
     let after = lines_after(&ctx, "one", 1);
     assert!(after[0].contains("two"), "{}", ctx.redact_buffer());

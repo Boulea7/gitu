@@ -1733,8 +1733,30 @@ pub(crate) fn editor_has_focus(app: &App) -> bool {
     })
 }
 
-/// Placeholder op for the `comment_editor.comment_submit_and_message` binding, handled directly by
-/// [`handle_editor_key`] while the comment box has focus.
+/// Placeholder ops for `comment_editor.*` bindings, handled directly by [`handle_editor_key`]
+/// while the comment box has focus.
+pub(crate) struct CommentSubmit;
+impl OpTrait for CommentSubmit {
+    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+        None
+    }
+
+    fn display(&self, _state: &State) -> String {
+        "Save comment".into()
+    }
+}
+
+pub(crate) struct CommentNewline;
+impl OpTrait for CommentNewline {
+    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+        None
+    }
+
+    fn display(&self, _state: &State) -> String {
+        "Insert newline".into()
+    }
+}
+
 pub(crate) struct CommentSubmitAndMessage;
 impl OpTrait for CommentSubmitAndMessage {
     fn get_action(&self, _target: &ItemData) -> Option<Action> {
@@ -1752,7 +1774,7 @@ pub(crate) fn handle_editor_key(app: &mut App, term: &mut Term, key: KeyEvent) -
     let Some(pr) = app.screen().pr.clone() else {
         return Ok(());
     };
-    let submit_and_message = app
+    let bound_op = app
         .state
         .config
         .bindings
@@ -1760,9 +1782,19 @@ pub(crate) fn handle_editor_key(app: &mut App, term: &mut Term, key: KeyEvent) -
             &crate::menu::Menu::CommentEditor,
             &[(key.modifiers, key.code)],
         )
-        .any(|b| b.op == crate::ops::Op::CommentSubmitAndMessage);
-    if submit_and_message {
-        return post_comment(app, term, true);
+        .map(|b| b.op.clone())
+        .next();
+    match bound_op {
+        Some(crate::ops::Op::CommentSubmitAndMessage) => return post_comment(app, term, true),
+        Some(crate::ops::Op::CommentSubmit) => return post_comment(app, term, false),
+        Some(crate::ops::Op::CommentNewline) => {
+            if let Some(editor) = pr.editor.borrow_mut().as_mut() {
+                editor.text.insert_str("\n");
+            }
+            show_editor(app);
+            return Ok(());
+        }
+        _ => {}
     }
     let outcome = {
         let mut slot = pr.editor.borrow_mut();

@@ -125,6 +125,8 @@ pub(crate) enum Op {
     ShowOnGithub,
     WriteComment,
     EditComment,
+    CommentSubmit,
+    CommentNewline,
     CommentSubmitAndMessage,
     MessageAgent,
     OpenFile,
@@ -281,6 +283,8 @@ impl Op {
             Op::ShowOnGithub => "Opening GitHub",
             Op::WriteComment => "Writing a comment",
             Op::EditComment => "Editing your comment",
+            Op::CommentSubmit => "Saving comment",
+            Op::CommentNewline => "Inserting newline",
             Op::CommentSubmitAndMessage => "Saving comment and messaging agent",
             Op::OpenFile => "Opening the file",
             Op::MessageAgent => "Sending an agent a message",
@@ -415,6 +419,8 @@ impl Op {
             Op::ShowOnGithub => "Open the PR file, hunk, line or comment on GitHub, to comment there",
             Op::WriteComment => "Write a comment, or a reply to the thread",
             Op::EditComment => "Edit your comment",
+            Op::CommentSubmit => "Save the comment being edited",
+            Op::CommentNewline => "Insert a newline in the comment being edited",
             Op::CommentSubmitAndMessage => {
                 "Save the comment being edited and ask the agent to respond to its thread"
             }
@@ -664,6 +670,8 @@ impl Op {
             Op::ShowOnGithub => Box::new(pr::ShowOnGithub),
             Op::WriteComment => Box::new(pr::WriteComment),
             Op::EditComment => Box::new(pr::EditComment),
+            Op::CommentSubmit => Box::new(pr::CommentSubmit),
+            Op::CommentNewline => Box::new(pr::CommentNewline),
             Op::CommentSubmitAndMessage => Box::new(pr::CommentSubmitAndMessage),
             Op::MessageAgent => Box::new(pr::MessageAgent),
             Op::OpenFile => Box::new(pr::OpenFile),

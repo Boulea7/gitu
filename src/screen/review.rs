@@ -1109,9 +1109,9 @@ fn editor_body(
         EditorTarget::Edit { .. } => "Edit comment".to_owned(),
     };
     let hint = if editor.focused && editor.text.value().is_empty() {
-        "(ctrl+s saves, esc cancels)"
+        "(enter saves, shift+enter/ctrl+j newline, esc cancels)"
     } else if editor.focused {
-        "(ctrl+s saves, esc leaves)"
+        "(enter saves, shift+enter/ctrl+j newline, esc leaves)"
     } else {
         "(i to go on writing)"
     };
