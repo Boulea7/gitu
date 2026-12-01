@@ -1108,10 +1108,8 @@ fn editor_body(
         } => format!("New comment on removed line {n}"),
         EditorTarget::Edit { .. } => "Edit comment".to_owned(),
     };
-    let hint = if editor.focused && editor.text.value().is_empty() {
-        "(enter saves, shift+enter/ctrl+j newline, esc cancels)"
-    } else if editor.focused {
-        "(enter saves, shift+enter/ctrl+j newline, esc leaves)"
+    let hint = if editor.focused {
+        "(editing)"
     } else {
         "(i to go on writing)"
     };
