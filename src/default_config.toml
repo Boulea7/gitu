@@ -111,6 +111,10 @@ log_args = []
 # (`format.pretty`).
 show_args = []
 
+# Arguments passed to git log for recent commits in status. When empty, recent
+# commits use the built-in compact layout.
+status_log_args = []
+
 # The command Gitu runs difftastic with, to show changes as difftastic sees
 # them while the delta feature named difftastic is enabled: Gitu adds `--display=json` and the two versions
 # of a file. difftastic's JSON output is unstable, and may change in any

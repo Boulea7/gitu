@@ -1351,6 +1351,58 @@ pub(crate) fn rendered_commit_rows(
         .collect())
 }
 
+/// Recent commits for the status screen: rendered through `git log` and the
+/// diff renderer when `status_log_args` is set, otherwise using the built-in
+/// compact layout.
+pub(crate) fn status_log(
+    config: &Config,
+    repo: &Repository,
+    params: &RenderParams,
+    limit: usize,
+) -> Vec<Item> {
+    if limit == 0 {
+        return vec![];
+    }
+    let fallback = || log(repo, limit, None, None).unwrap_or_default();
+    if config.general.status_log_args.is_empty() || config.general.diff_renderer.command.is_empty()
+    {
+        return fallback();
+    }
+    let dir = repo.workdir().unwrap_or_else(|| repo.path());
+    let Some(output) = Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "color.ui=always", "log", "-n", &limit.to_string()])
+        .args(&config.general.status_log_args)
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+    else {
+        return vec![];
+    };
+    let rendered = match crate::diff_renderer::run(
+        &config.general.diff_renderer.command,
+        Some(&String::from_utf8_lossy(&output.stdout)),
+        params,
+        Some(dir),
+    ) {
+        Ok(Some(rendered)) => rendered,
+        Ok(None) => return fallback(),
+        Err(err) => {
+            let mut items = vec![error_row(config, err)];
+            items.extend(fallback());
+            return items;
+        }
+    };
+    let Some(blocks) = commits_in(&rendered) else {
+        return fallback();
+    };
+    let references = commit_refs(repo).unwrap_or_default();
+    blocks
+        .iter()
+        .flat_map(|block| commit_block_items(repo, &references, block))
+        .collect()
+}
+
 /// One commit's rendered rows as items: blank rows leading the block stay
 /// separators, the first non-blank row is the commit itself, and the remaining
 /// rows nest under it (so folding the commit hides them).

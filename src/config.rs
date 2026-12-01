@@ -104,6 +104,9 @@ pub struct GeneralConfig {
     /// Arguments given to the `git show` gitu runs for a commit it opens.
     #[serde(default)]
     pub show_args: Vec<String>,
+    /// Arguments passed to `git log` for recent commits in status.
+    #[serde(default)]
+    pub status_log_args: Vec<String>,
     /// What heads each file of a patch: the file's diffstat row when the word `diffstat` is in
     /// delta's `file-style`, in `[delta]` or in any feature in force (see
     /// [`config_git::file_header`]). Set by [`Config::resolved`].

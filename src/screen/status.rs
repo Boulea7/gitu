@@ -147,7 +147,9 @@ pub(crate) fn create(
             let tail =
                 create_stash_list_section_items(repo.as_ref(), config.general.stash_list_limit)
                     .chain(create_log_section_items(
+                        &config,
                         repo.as_ref(),
+                        &params,
                         config.general.recent_commits_limit,
                     ))
                     .collect::<Vec<_>>();
@@ -464,7 +466,9 @@ fn create_stash_list_section_items<'a>(
 }
 
 fn create_log_section_items<'a>(
+    config: &Config,
     repo: &Repository,
+    params: &RenderParams,
     limit: usize,
 ) -> impl Iterator<Item = Item> + 'a {
     let (header, log) = if limit == 0 {
@@ -484,7 +488,7 @@ fn create_log_section_items<'a>(
                     ..Default::default()
                 },
             ],
-            items::log(repo, limit, None, None).unwrap(),
+            items::status_log(config, repo, params, limit),
         )
     };
 
