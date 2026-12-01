@@ -530,3 +530,40 @@ fn review_import_anchors_quotes_is_idempotent_and_shows_in_file_view() {
     assert!(screen.contains("Agree with decoupling."), "{screen}");
     assert!(screen.contains("Roey Berman"), "{screen}");
 }
+
+/// A key bound to `comment_editor.comment_submit_and_message` saves the comment and immediately
+/// sends a message to the agent for that thread without opening the `@` prompt.
+#[test]
+fn comment_submit_and_message_saves_comment_and_sends_agent_message() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+    ctx.config().bindings.push_test(
+        crate::bindings::Binding::parse(
+            crate::menu::Menu::CommentEditor,
+            "<alt+enter>",
+            crate::ops::Op::CommentSubmitAndMessage,
+        )
+        .unwrap(),
+    );
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(
+        &mut app,
+        keys(".notes<enter>/hello<enter>iexplain this<alt+enter>"),
+    );
+
+    let review = files_review(&ctx);
+    assert_eq!(review["threads"].as_array().unwrap().len(), 1, "{review}");
+    let thread_id = review["threads"][0]["id"].as_str().unwrap();
+    assert_eq!(
+        review["threads"][0]["comments"][0]["body"].as_str(),
+        Some("explain this")
+    );
+    let messages = review["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 1, "{review}");
+    assert_eq!(messages[0]["thread"].as_str(), Some(thread_id));
+    assert_eq!(
+        messages[0]["body"].as_str(),
+        Some("Please respond to this thread")
+    );
+}
