@@ -451,6 +451,119 @@ fn review_comments_work_on_lines_inside_walkthrough_view() {
 }
 
 #[test]
+fn at_at_opens_prompt_picker_with_builtins_and_sends_walkthrough_prompt() {
+    let mut ctx = setup_clone!();
+    local_pr::setup(&mut ctx);
+    let mut app = local_pr::init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("OOgg@@"));
+    let picker = ctx.redact_buffer();
+    assert!(
+        picker.contains("walkthrough"),
+        "expected builtin walkthrough:\n{picker}"
+    );
+    assert!(
+        picker.contains("walkthrough-since-reviewed"),
+        "expected builtin walkthrough-since-reviewed:\n{picker}"
+    );
+    assert!(
+        picker.contains("review"),
+        "expected builtin review:\n{picker}"
+    );
+    // Picker shows names only, not the prompt body.
+    assert!(
+        !picker.contains("delta tui review walkthrough set"),
+        "picker should show prompt name, not full body:\n{picker}"
+    );
+
+    // Now open @@ and pick `walkthrough` in one update (since pick() runs a nested loop).
+    ctx.update(&mut app, keys("@@walkthrough<enter>"));
+    let after = ctx.redact_buffer();
+    assert!(after.contains("Message sent"), "{after}");
+    let listened = review_cli(&ctx.dir, &["listen"], "").unwrap();
+    assert!(
+        listened.contains("delta tui review walkthrough set"),
+        "expected walkthrough prompt sent to agent:\n{listened}"
+    );
+    assert!(
+        !listened.contains("{range}"),
+        "expected {{range}} placeholder to be expanded:\n{listened}"
+    );
+}
+
+#[test]
+fn user_agent_prompts_inline_file_and_hotkey_work() {
+    let mut ctx = setup_clone!();
+    local_pr::setup(&mut ctx);
+
+    let prompt_file = ctx.dir.join("my-prompt.md");
+    std::fs::write(
+        &prompt_file,
+        "Please audit {range} on branch {head} into {base}.",
+    )
+    .unwrap();
+
+    ctx.config()
+        .general
+        .agent_prompts
+        .insert("custom-inline".into(), "Check {head} against {base}".into());
+    ctx.config()
+        .general
+        .agent_prompts
+        .insert("from-file".into(), format!("@{}", prompt_file.display()));
+    ctx.config()
+        .general
+        .diff_renderer
+        .feature_keys
+        .insert("from-file".into(), ')');
+    let mut app = local_pr::init_app(&mut ctx);
+
+    // 1. Send inline prompt via @@ picker.
+    ctx.update(&mut app, keys("OOgg@@custom-inline<enter>"));
+    let after1 = ctx.redact_buffer();
+    assert!(after1.contains("Message sent"), "{after1}");
+    let msg1 = review_cli(&ctx.dir, &["listen"], "").unwrap();
+    assert!(
+        msg1.contains("Check feature against main"),
+        "expected expanded inline prompt:\n{msg1}"
+    );
+
+    // 2. Send @<path> prompt via direct hotkey ).
+    ctx.update(&mut app, keys(")"));
+    let after2 = ctx.redact_buffer();
+    assert!(after2.contains("Message sent"), "{after2}");
+    let msg2 = review_cli(&ctx.dir, &["listen"], "").unwrap();
+    assert!(
+        msg2.contains("Please audit") && msg2.contains("on branch feature into main."),
+        "expected expanded file prompt via hotkey:\n{msg2}"
+    );
+    assert!(!msg2.contains("{range}"), "{msg2}");
+}
+
+#[test]
+fn missing_agent_prompt_file_reports_error_and_sends_nothing() {
+    let mut ctx = setup_clone!();
+    local_pr::setup(&mut ctx);
+    ctx.config()
+        .general
+        .agent_prompts
+        .insert("broken".into(), "@/nonexistent/path/prompt.md".into());
+    ctx.config()
+        .general
+        .diff_renderer
+        .feature_keys
+        .insert("broken".into(), ')');
+    let mut app = local_pr::init_app(&mut ctx);
+    ctx.update(&mut app, keys("OOgg)"));
+
+    let screen = ctx.redact_buffer();
+    assert!(
+        screen.contains("Couldn't read agent prompt file"),
+        "expected missing file error:\n{screen}"
+    );
+}
+
+#[test]
 fn walkthrough_does_not_duplicate_summary_and_wraps_prose_to_readable_width() {
     let mut ctx = setup_clone!();
     local_pr::setup(&mut ctx);

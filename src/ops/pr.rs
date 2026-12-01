@@ -1108,14 +1108,220 @@ impl OpTrait for ToggleLocalOnly {
     }
 }
 
+/// Built-in canned agent prompts offered by `@@` (and bindable via `feature-key`). Any
+/// user-defined `agent-prompt` with the same name overrides the built-in.
+const BUILTIN_PROMPTS: [(&str, &str); 3] = [
+    (
+        "walkthrough",
+        "Write a guided walkthrough of {range} using `delta tui review walkthrough set`. Start with a gentle overview of why the change exists, order steps by narrative flow, keep each step's explanation short and lucid (1-2 plain sentences — explain the idea, don't list every symbol visible in the diff), orient the reader in the call graph, and cover every +/- line exactly once.",
+    ),
+    (
+        "walkthrough-since-reviewed",
+        "Write a short, lucid follow-up walkthrough chapter covering changes since my last review checkpoint ({range}) using `delta tui review walkthrough set --since-reviewed`.",
+    ),
+    (
+        "review",
+        "Review {range} and leave review comments on the diff using `delta tui review comment`.",
+    ),
+];
+
+/// All available agent prompts (built-ins overridden by user-configured `agent-prompt` entries).
+fn all_agent_prompts(config: &crate::config::Config) -> std::collections::BTreeMap<String, String> {
+    let mut prompts: std::collections::BTreeMap<String, String> = BUILTIN_PROMPTS
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+    for (k, v) in &config.general.agent_prompts {
+        prompts.insert(k.clone(), v.clone());
+    }
+    prompts
+}
+
+/// Whether `name` is a built-in or user-configured agent prompt (when experimental features are
+/// enabled).
+pub(crate) fn is_agent_prompt(config: &crate::config::Config, name: &str) -> bool {
+    config.general.experimental
+        && (config.general.agent_prompts.contains_key(name)
+            || BUILTIN_PROMPTS.iter().any(|(k, _)| *k == name))
+}
+
+/// Resolve an agent prompt value: if it starts with `@`, read the prompt text from that file path
+/// (expanding leading `~/` and resolving relative paths against `workdir`).
+fn resolve_prompt_template(template: &str, workdir: &std::path::Path) -> Res<String> {
+    let trimmed = template.trim();
+    let Some(raw_path) = trimmed.strip_prefix('@') else {
+        return Ok(template.to_owned());
+    };
+    let raw_path = raw_path.trim();
+    let path = if let Some(rest) = raw_path.strip_prefix("~/") {
+        let home = std::env::var_os("HOME").ok_or_else(|| {
+            Error::LocalPr(format!(
+                "Couldn't read agent prompt file {raw_path}: HOME is not set"
+            ))
+        })?;
+        std::path::PathBuf::from(home).join(rest)
+    } else if raw_path == "~" {
+        let home = std::env::var_os("HOME").ok_or_else(|| {
+            Error::LocalPr("Couldn't read agent prompt file ~: HOME is not set".into())
+        })?;
+        std::path::PathBuf::from(home)
+    } else {
+        let p = std::path::PathBuf::from(raw_path);
+        if p.is_relative() { workdir.join(p) } else { p }
+    };
+    std::fs::read_to_string(&path).map_err(|e| {
+        Error::LocalPr(format!(
+            "Couldn't read agent prompt file {}: {e}",
+            path.display()
+        ))
+    })
+}
+
+/// Expand `{range}`, `{from}`, `{to}`, `{head}`, `{base}`, `{file}`, and `{input}` in `template`.
+fn expand_prompt_placeholders(
+    app: &mut App,
+    term: &mut Term,
+    name: &str,
+    template: &str,
+    pr: &OpenPr,
+    version: &local::Version,
+    file_under_cursor: Option<&str>,
+) -> Res<Option<String>> {
+    let Some(local) = pr.backend.as_local() else {
+        return Ok(Some(template.to_owned()));
+    };
+    let (range, from_oid) = if pr.view.get() == review::PrView::SinceReviewed
+        && let (Some(r), Some(last)) = (pr.since_reviewed_range(), *pr.last_reviewed.borrow())
+    {
+        (r, last)
+    } else {
+        (version.range(), version.merge_base)
+    };
+    let mut out = template
+        .replace("{range}", &range)
+        .replace("{from}", &from_oid.to_string())
+        .replace("{to}", &version.head.to_string())
+        .replace("{head}", local.head())
+        .replace("{base}", local.base());
+    if out.contains("{file}") {
+        let Some(path) = file_under_cursor else {
+            app.display_error(format!(
+                "Prompt {name} needs a file under the cursor for {{file}}"
+            ));
+            return Ok(None);
+        };
+        out = out.replace("{file}", path);
+    }
+    if out.contains("{input}") {
+        let input = match app.prompt(
+            term,
+            &PromptParams {
+                prompt: name.to_owned().into(),
+                ..Default::default()
+            },
+        ) {
+            Ok(v) => v,
+            Err(Error::PromptAborted) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        out = out.replace("{input}", &input);
+    }
+    Ok(Some(out))
+}
+
+/// Send the named canned prompt `name` to an agent for the PR on screen (about the thread under
+/// the cursor, or else the whole PR).
+pub(crate) fn send_named_prompt(app: &mut App, term: &mut Term, name: &str) -> Res<()> {
+    let Some(pr) = app.screen().pr.clone() else {
+        app.display_error(NO_REVIEW);
+        return Ok(());
+    };
+    let Some(local) = pr.backend.as_local() else {
+        app.display_error("Only a local PR can message an agent");
+        return Ok(());
+    };
+    let Some(version) = pr.version.get() else {
+        app.display_error(
+            "Couldn't send: the diff is not the PR's, as its command was changed with :",
+        );
+        return Ok(());
+    };
+    let prompts = all_agent_prompts(&app.state.config);
+    let Some(raw) = prompts.get(name) else {
+        app.display_error(format!("No agent prompt named {name}"));
+        return Ok(());
+    };
+    let workdir = app
+        .state
+        .repo
+        .workdir()
+        .unwrap_or_else(|| app.state.repo.path())
+        .to_owned();
+    let template = match resolve_prompt_template(raw, &workdir) {
+        Ok(t) => t,
+        Err(e) => {
+            app.display_error(e.to_string());
+            return Ok(());
+        }
+    };
+    let selected = app.screen().get_selected_item().data.clone();
+    let thread = comment_of(&selected).map(|(thread_id, _)| thread_id);
+    let file_path = file_of(&selected).map(|(diff, file_i)| review::file_path(diff, file_i));
+    let Some(body) = expand_prompt_placeholders(
+        app,
+        term,
+        name,
+        &template,
+        &pr,
+        &version,
+        file_path.as_deref(),
+    )?
+    else {
+        return Ok(());
+    };
+    local.send_message(
+        &body,
+        thread.as_deref(),
+        &version,
+        app.state.config.general.send_message_command.as_deref(),
+    )?;
+    app.display_info("Message sent");
+    Ok(())
+}
+
+/// Open the fuzzy picker listing built-in and user-configured agent prompts by name only, and
+/// send the chosen prompt.
+fn pick_and_send_prompt(app: &mut App, term: &mut Term) -> Res<()> {
+    let prompts = all_agent_prompts(&app.state.config);
+    let items: Vec<PickerItem> = prompts
+        .keys()
+        .map(|name| PickerItem::new(name.clone(), PickerData::Item(name.clone())))
+        .collect();
+    let chosen = match app.pick(term, PickerState::new("Agent prompt", items, false))? {
+        Some(PickerData::Item(name)) => name,
+        Some(PickerData::CustomInput(_)) => unreachable!("the picker takes no custom input"),
+        None => return Ok(()),
+    };
+    send_named_prompt(app, term, &chosen)
+}
+
 /// Send an agent a message about the thread under the cursor, or else the whole PR: with
-/// `send-message-command`, or else by leaving it for `delta tui review listen`.
+/// `send-message-command`, or else by leaving it for `delta tui review listen`. Pressing `@`
+/// again while the prompt is empty (`@@`) opens the canned prompt picker.
 pub(crate) struct MessageAgent;
 impl OpTrait for MessageAgent {
     fn get_action(&self, target: &ItemData) -> Option<Action> {
         let thread = comment_of(target).map(|(thread_id, _)| thread_id);
-        // On the rows `i` comments from: a comment, the PR's summary, or a diff.
-        if thread.is_none() && !matches!(target, ItemData::PrSummary) && file_of(target).is_none() {
+        let on_walkthrough_header = matches!(
+            target,
+            ItemData::Header(crate::item_data::SectionHeader::Walkthrough(_))
+        );
+        // On the rows `i` comments from: a comment, the PR's summary, walkthrough headers, or a diff.
+        if thread.is_none()
+            && !matches!(target, ItemData::PrSummary)
+            && !on_walkthrough_header
+            && file_of(target).is_none()
+        {
             return None;
         }
         Some(Rc::new(move |app, term| {
@@ -1137,16 +1343,36 @@ impl OpTrait for MessageAgent {
                 Some(_) => "Please respond to this thread",
                 None => "Please respond to the comments",
             };
+            let open_picker = Rc::new(std::cell::Cell::new(false));
+            let picker_flag = Rc::clone(&open_picker);
             let body = match app.prompt(
                 term,
                 &PromptParams {
                     prompt: "Send message".into(),
                     create_default_value: Box::new(move |_| Some(default.to_owned())),
                     history: Some(HistoryKind::AgentMessage),
+                    on_key: Some(Box::new(move |app, key| {
+                        if app.state.prompt.state.value.is_empty()
+                            && key.code == crossterm::event::KeyCode::Char('@')
+                            && matches!(
+                                key.modifiers,
+                                crossterm::event::KeyModifiers::NONE
+                                    | crossterm::event::KeyModifiers::SHIFT
+                            )
+                        {
+                            picker_flag.set(true);
+                            app.state.prompt.state.status = crate::text_input::Status::Aborted;
+                            return KeyUse::Taken;
+                        }
+                        KeyUse::Typed
+                    })),
                     ..Default::default()
                 },
             ) {
                 Ok(body) => body,
+                Err(Error::PromptAborted) if open_picker.get() => {
+                    return pick_and_send_prompt(app, term);
+                }
                 Err(Error::PromptAborted) => return Ok(()),
                 Err(e) => return Err(e),
             };

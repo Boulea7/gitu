@@ -171,6 +171,7 @@ commands = {}
 #       view = word-diff {command} --word-diff
 #       view = pickaxe git log -S {input}
 views = {}
+agent_prompts = {}
 
 # An editor that alt+enter opens a file, hunk or line in, besides the one enter
 # opens it in (GITU_SHOW_EDITOR, VISUAL, EDITOR or GIT_EDITOR). It is to open

@@ -674,6 +674,8 @@ impl App {
                         crate::ops::command::run(self, term, &name)?;
                     } else if self.state.config.general.views.contains_key(&name) {
                         crate::ops::command::open_view(self, term, &name)?;
+                    } else if crate::ops::pr::is_agent_prompt(&self.state.config, &name) {
+                        crate::ops::pr::send_named_prompt(self, term, &name)?;
                     } else {
                         crate::ops::editor::toggle_feature(self, &name)?;
                     }
@@ -1466,7 +1468,9 @@ impl App {
             {
                 self.feature_with_key(c).filter(|name| {
                     let general = &self.state.config.general;
-                    !general.commands.contains_key(name) && !general.views.contains_key(name)
+                    !general.commands.contains_key(name)
+                        && !general.views.contains_key(name)
+                        && !crate::ops::pr::is_agent_prompt(&self.state.config, name)
                 })
             }
             _ => None,

@@ -146,6 +146,10 @@ pub struct GeneralConfig {
     /// `{branch}` is filled in with the PR's branch.
     #[serde(default)]
     pub send_message_command: Option<String>,
+    /// Named prompts for agents, offered by `@@` and bindable via `feature-key`. A value starting
+    /// with `@` reads the prompt from that file path at send time.
+    #[serde(default)]
+    pub agent_prompts: BTreeMap<String, String>,
 }
 
 /// Whether gitu runs commands that change the repository (stage, commit,
@@ -770,11 +774,12 @@ const EXPERIMENTAL_OPS: [Op; 8] = [
 ];
 
 /// The settings of experimental features, by their names in git config.
-pub(crate) const EXPERIMENTAL_SETTINGS: [&str; 4] = [
+pub(crate) const EXPERIMENTAL_SETTINGS: [&str; 5] = [
     "experimental",
     "send-message-command",
     "pr-summary-style",
     "pr-summary-top-margin",
+    "agent-prompt",
 ];
 
 /// Whether `op`, in `menu`, is an experimental feature's (see [`EXPERIMENTAL_OPS`]): the PR menu's
@@ -1143,6 +1148,26 @@ mod tests {
         assert_eq!(
             config.general.views.into_iter().collect::<Vec<_>>(),
             [("diff-since".to_string(), "git diff {commit}...".to_string())]
+        );
+    }
+
+    #[test]
+    fn git_config_sets_agent_prompts_by_name() {
+        let config = configured(
+            "",
+            "[delta]\n\
+             \tagent-prompt = walkthrough @~/prompts/walkthrough.md\n\
+             \tagent-prompt = bugs Review {range} for bugs\n",
+        );
+        assert_eq!(
+            config.general.agent_prompts.into_iter().collect::<Vec<_>>(),
+            [
+                ("bugs".to_string(), "Review {range} for bugs".to_string()),
+                (
+                    "walkthrough".to_string(),
+                    "@~/prompts/walkthrough.md".to_string()
+                ),
+            ]
         );
     }
 
