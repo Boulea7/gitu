@@ -424,3 +424,105 @@ fn non_markdown_file_ignores_markdown_renderer() {
     assert!(screen.contains("new"), "{screen}");
     assert!(!screen.contains("SHOULD_NOT_RUN"), "{screen}");
 }
+
+/// `delta tui review import` imports structured threads (matching quotes or block context to
+/// working-tree lines, or attaching page-level threads to the file), is idempotent on re-import,
+/// and preserves local replies.
+#[test]
+fn review_import_anchors_quotes_is_idempotent_and_shows_in_file_view() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    fs::write(
+        ctx.dir.join("doc.md"),
+        "# Design\n\nWe should **decouple** streams from workflow tasks.\n\nSecond paragraph.\n",
+    )
+    .unwrap();
+
+    let payload = serde_json::json!({
+        "threads": [
+            {
+                "id": "notion-disc-1",
+                "quote": "decouple streams",
+                "context": "We should decouple streams from workflow tasks.",
+                "resolved": false,
+                "comments": [
+                    {
+                        "id": "notion-c-1",
+                        "author": "Roey Berman",
+                        "body": "Agree with decoupling.",
+                        "created_at": "2026-11-25T18:33:00Z"
+                    }
+                ]
+            },
+            {
+                "id": "notion-disc-2",
+                "resolved": true,
+                "comments": [
+                    {
+                        "id": "notion-c-2",
+                        "author": "Max",
+                        "body": "Overall looks good."
+                    }
+                ]
+            }
+        ]
+    });
+
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &["import", "--path", "doc.md"],
+        &payload.to_string(),
+    )
+    .unwrap();
+
+    // Re-importing with a new reply updates the existing thread without duplicating it.
+    let updated = serde_json::json!({
+        "threads": [
+            {
+                "id": "notion-disc-1",
+                "quote": "decouple streams",
+                "context": "We should decouple streams from workflow tasks.",
+                "resolved": false,
+                "comments": [
+                    {
+                        "id": "notion-c-1",
+                        "author": "Roey Berman",
+                        "body": "Agree with decoupling.",
+                        "created_at": "2026-11-25T18:33:00Z"
+                    },
+                    {
+                        "id": "notion-c-3",
+                        "author": "Dan Davison",
+                        "body": "Sounds good.",
+                        "created_at": "2026-11-25T19:00:00Z"
+                    }
+                ]
+            }
+        ]
+    });
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &["import", "--path", "doc.md"],
+        &updated.to_string(),
+    )
+    .unwrap();
+
+    let shown = review_cli(&ctx.dir, &["show", "--base", "feature"]);
+    assert!(shown.contains("## doc.md:3"), "{shown}");
+    assert_eq!(shown.matches("Agree with decoupling.").count(), 1, "{shown}");
+    assert!(shown.contains("Roey Berman"), "{shown}");
+    assert!(shown.contains("Sounds good."), "{shown}");
+    assert!(shown.contains("Overall looks good."), "{shown}");
+
+    // Opens directly in `delta tui doc.md` with the imported thread rendered inline.
+    let args = crate::cli::try_parse_with(
+        <crate::cli::Args as clap::CommandFactory>::command(),
+        ["gitu", "doc.md"],
+    )
+    .unwrap();
+    let mut app = ctx.init_app_with_args(ctx.dir.clone(), args);
+    ctx.update(&mut app, vec![]);
+    let screen = super::pr::screen_text(&ctx);
+    assert!(screen.contains("Agree with decoupling."), "{screen}");
+    assert!(screen.contains("Roey Berman"), "{screen}");
+}
