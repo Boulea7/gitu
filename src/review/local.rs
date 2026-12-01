@@ -1480,6 +1480,97 @@ impl LocalBackend {
     /// The local PR as JSON, for `delta tui review show --format json`: its reviews, each with
     /// its author and state (draft, pending, submitted or dismissed), and its threads, each with
     /// its file, side, line now (`null` once it has gone), and comments.
+    /// Import structured threads (e.g. exported from Notion) as local-only threads. Re-importing
+    /// with the same thread and comment ids updates existing threads without duplicating them.
+    pub fn import(&self, payload: ImportPayload, default_path: Option<&str>) -> Res<usize> {
+        let commit = self.head_commit()?;
+        let now = chrono::Local::now().fixed_offset();
+        let mut cached_lines: HashMap<String, Vec<String>> = HashMap::new();
+        let mut prepared = Vec::with_capacity(payload.threads.len());
+        for thread in payload.threads {
+            if thread.comments.is_empty() {
+                continue;
+            }
+            let path = thread
+                .path
+                .or_else(|| default_path.map(str::to_owned))
+                .ok_or_else(|| {
+                    Error::LocalPr("Imported thread has no `path` and no `--path` was given".into())
+                })?;
+            if !cached_lines.contains_key(&path) {
+                cached_lines.insert(path.clone(), self.file_lines(commit, &path)?);
+            }
+            let lines = &cached_lines[&path];
+            let matched_line = thread.line.or_else(|| {
+                find_line_for_quote(lines, thread.quote.as_deref(), thread.context.as_deref())
+            });
+            let (subject, anchor) = match matched_line {
+                Some(line) => (
+                    Subject::Line,
+                    self.anchor_at(commit, &path, (Side::New, line))?,
+                ),
+                None => (
+                    Subject::File,
+                    Anchor {
+                        path,
+                        side: Side::New,
+                        line: 1,
+                        start_line: None,
+                        commit: commit.to_string(),
+                        text: vec![],
+                        before: vec![],
+                        after: vec![],
+                    },
+                ),
+            };
+            prepared.push((thread.id, subject, anchor, thread.resolved, thread.comments));
+        }
+
+        let mut count = 0;
+        self.store.update(|file| {
+            for (thread_id, subject, anchor, resolved, comments) in prepared {
+                let to_stored = |c: ImportComment| StoredComment {
+                    id: c.id.unwrap_or_else(new_id),
+                    review: None,
+                    author: c.author,
+                    agent: None,
+                    session: None,
+                    body: c.body,
+                    created_at: c.created_at.unwrap_or(now),
+                    github: None,
+                    url: None,
+                    posting_since: None,
+                    reactions: vec![],
+                    unfinished: false,
+                };
+                if let Some(ref id) = thread_id
+                    && let Some(existing) = file.threads.iter_mut().find(|t| t.id == *id)
+                {
+                    existing.resolved = resolved;
+                    for c in comments {
+                        let cid = c.id.as_deref();
+                        if cid.is_some_and(|cid| existing.comments.iter().any(|e| e.id == cid)) {
+                            continue;
+                        }
+                        existing.comments.push(to_stored(c));
+                    }
+                    count += 1;
+                    continue;
+                }
+                file.threads.push(StoredThread {
+                    id: thread_id.unwrap_or_else(new_id),
+                    anchor,
+                    subject,
+                    resolved,
+                    github: None,
+                    comments: comments.into_iter().map(to_stored).collect(),
+                });
+                count += 1;
+            }
+        })?;
+        Ok(count)
+    }
+
     pub fn json(&self) -> Res<serde_json::Value> {
         let file = self.store.read()?;
         // Each thread's line, and first line if it is on several.
@@ -2358,6 +2449,100 @@ fn replace_unfinished(thread: &mut StoredThread, mut comment: StoredComment) {
 }
 
 /// An id for a new review, thread or comment, unique in all likelihood.
+/// JSON input for `delta tui review import`.
+#[derive(Deserialize)]
+pub struct ImportPayload {
+    pub threads: Vec<ImportThread>,
+}
+
+/// One thread in [`ImportPayload`].
+#[derive(Deserialize)]
+pub struct ImportThread {
+    pub id: Option<String>,
+    pub path: Option<String>,
+    pub line: Option<u32>,
+    pub quote: Option<String>,
+    pub context: Option<String>,
+    #[serde(default)]
+    pub resolved: bool,
+    pub comments: Vec<ImportComment>,
+}
+
+/// One comment in [`ImportThread`].
+#[derive(Deserialize)]
+pub struct ImportComment {
+    pub id: Option<String>,
+    pub author: String,
+    pub body: String,
+    pub created_at: Option<chrono::DateTime<chrono::FixedOffset>>,
+}
+
+/// Normalize text for matching plain-text quotes against markdown lines: strip common inline
+/// markdown delimiters and collapse whitespace.
+fn normalize_for_match(s: &str) -> String {
+    let stripped: String = s
+        .chars()
+        .filter(|&c| !matches!(c, '*' | '_' | '`' | '~'))
+        .collect();
+    stripped.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Find the 1-based line number in `lines` matching `quote` (preferring a line that also matches
+/// `context`), or falling back to `context`.
+fn find_line_for_quote(
+    lines: &[String],
+    quote: Option<&str>,
+    context: Option<&str>,
+) -> Option<u32> {
+    let quote = quote.map(str::trim).filter(|s| !s.is_empty());
+    let context = context.map(str::trim).filter(|s| !s.is_empty());
+    let normalized_lines: Vec<String> = lines.iter().map(|l| normalize_for_match(l)).collect();
+    let find_matches = |needle: &str| -> Vec<usize> {
+        let exact: Vec<usize> = lines
+            .iter()
+            .enumerate()
+            .filter_map(|(i, l)| l.contains(needle).then_some(i))
+            .collect();
+        if !exact.is_empty() {
+            return exact;
+        }
+        let norm = normalize_for_match(needle);
+        if norm.is_empty() {
+            return vec![];
+        }
+        normalized_lines
+            .iter()
+            .enumerate()
+            .filter_map(|(i, l)| l.contains(&norm).then_some(i))
+            .collect()
+    };
+
+    if let Some(q) = quote {
+        let hits = find_matches(q);
+        if hits.len() == 1 {
+            return Some(hits[0] as u32 + 1);
+        }
+        if !hits.is_empty() {
+            if let Some(ctx) = context {
+                let norm_ctx = normalize_for_match(ctx);
+                if let Some(&hit) = hits.iter().find(|&&i| {
+                    lines[i].contains(ctx)
+                        || (!norm_ctx.is_empty() && normalized_lines[i].contains(&norm_ctx))
+                }) {
+                    return Some(hit as u32 + 1);
+                }
+            }
+            return Some(hits[0] as u32 + 1);
+        }
+    }
+    if let Some(ctx) = context
+        && let Some(&hit) = find_matches(ctx).first()
+    {
+        return Some(hit as u32 + 1);
+    }
+    None
+}
+
 fn new_id() -> String {
     use sha2::{Digest, Sha256};
     use std::sync::atomic::{AtomicU64, Ordering};

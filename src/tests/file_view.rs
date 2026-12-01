@@ -509,7 +509,11 @@ fn review_import_anchors_quotes_is_idempotent_and_shows_in_file_view() {
 
     let shown = review_cli(&ctx.dir, &["show", "--base", "feature"]);
     assert!(shown.contains("## doc.md:3"), "{shown}");
-    assert_eq!(shown.matches("Agree with decoupling.").count(), 1, "{shown}");
+    assert_eq!(
+        shown.matches("Agree with decoupling.").count(),
+        1,
+        "{shown}"
+    );
     assert!(shown.contains("Roey Berman"), "{shown}");
     assert!(shown.contains("Sounds good."), "{shown}");
     assert!(shown.contains("Overall looks good."), "{shown}");
@@ -521,7 +525,7 @@ fn review_import_anchors_quotes_is_idempotent_and_shows_in_file_view() {
     )
     .unwrap();
     let mut app = ctx.init_app_with_args(ctx.dir.clone(), args);
-    ctx.update(&mut app, vec![]);
+    ctx.update(&mut app, keys("/Agree<enter>"));
     let screen = super::pr::screen_text(&ctx);
     assert!(screen.contains("Agree with decoupling."), "{screen}");
     assert!(screen.contains("Roey Berman"), "{screen}");

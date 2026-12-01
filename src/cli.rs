@@ -228,6 +228,18 @@ pub enum ReviewCommand {
         #[clap(long)]
         base: Option<String>,
     },
+    /// Import review threads as JSON from stdin into the branch's files review (or into a PR
+    /// when --base is given). Imported comments are local-only, and re-importing with the same
+    /// thread and comment ids updates existing threads without duplicating them.
+    Import {
+        /// Default file path (from the top of the repository) for threads that omit `path`.
+        #[clap(long)]
+        path: Option<String>,
+        #[clap(long)]
+        head: Option<String>,
+        #[clap(long)]
+        base: Option<String>,
+    },
     /// Sync reviews with GitHub: copy GitHub's reviews into the local PR, and add every draft
     /// comment to your pending review there. With no draft comments, it only copies GitHub's
     /// reviews. Local-only comments are never posted. It never pushes or pulls: the branch must be

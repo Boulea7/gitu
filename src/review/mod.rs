@@ -676,6 +676,22 @@ pub(crate) mod cli {
                 writeln!(out, "{json}")
                     .map_err(|e| Error::LocalPr(format!("Couldn't print the review: {e}")))
             }
+            ReviewCommand::Import { path, head, base } => {
+                let mut raw = String::new();
+                input
+                    .read_to_string(&mut raw)
+                    .map_err(|e| Error::LocalPr(format!("Couldn't read import JSON: {e}")))?;
+                let payload: super::local::ImportPayload = serde_json::from_str(&raw)
+                    .map_err(|e| Error::LocalPr(format!("Invalid import JSON: {e}")))?;
+                let pr = match base {
+                    Some(_) => review_of(Rc::new(repo), Arc::clone(&github), head, base)?,
+                    None => {
+                        LocalBackend::for_files(Rc::new(repo), Arc::clone(&github), head.clone())?
+                    }
+                };
+                pr.import(payload, path.as_deref())?;
+                Ok(())
+            }
             ReviewCommand::Listen {
                 agent,
                 agent_session,
