@@ -540,7 +540,7 @@ fn comment_submit_and_message_saves_comment_and_sends_agent_message() {
     ctx.config().bindings.push_test(
         crate::bindings::Binding::parse(
             crate::menu::Menu::CommentEditor,
-            "<alt+enter>",
+            "alt+enter",
             crate::ops::Op::CommentSubmitAndMessage,
         )
         .unwrap(),

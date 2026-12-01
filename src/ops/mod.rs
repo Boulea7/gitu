@@ -125,6 +125,7 @@ pub(crate) enum Op {
     ShowOnGithub,
     WriteComment,
     EditComment,
+    CommentSubmitAndMessage,
     MessageAgent,
     OpenFile,
     RebaseAbort,
@@ -280,6 +281,7 @@ impl Op {
             Op::ShowOnGithub => "Opening GitHub",
             Op::WriteComment => "Writing a comment",
             Op::EditComment => "Editing your comment",
+            Op::CommentSubmitAndMessage => "Saving comment and messaging agent",
             Op::OpenFile => "Opening the file",
             Op::MessageAgent => "Sending an agent a message",
             Op::RebaseAbort => "Aborting the rebase",
@@ -413,6 +415,9 @@ impl Op {
             Op::ShowOnGithub => "Open the PR file, hunk, line or comment on GitHub, to comment there",
             Op::WriteComment => "Write a comment, or a reply to the thread",
             Op::EditComment => "Edit your comment",
+            Op::CommentSubmitAndMessage => {
+                "Save the comment being edited and ask the agent to respond to its thread"
+            }
             Op::OpenFile => {
                 "Open the file under the cursor whole, as committed, to comment on for an agent, \
                  or else pick one"
@@ -659,6 +664,7 @@ impl Op {
             Op::ShowOnGithub => Box::new(pr::ShowOnGithub),
             Op::WriteComment => Box::new(pr::WriteComment),
             Op::EditComment => Box::new(pr::EditComment),
+            Op::CommentSubmitAndMessage => Box::new(pr::CommentSubmitAndMessage),
             Op::MessageAgent => Box::new(pr::MessageAgent),
             Op::OpenFile => Box::new(pr::OpenFile),
             Op::RebaseAbort => Box::new(rebase::RebaseAbort),
@@ -740,6 +746,7 @@ impl Display for Menu {
             Menu::Pull => "Pull",
             Menu::Push => "Push",
             Menu::Pr => "PR",
+            Menu::CommentEditor => "Comment editor",
             Menu::Rebase => "Rebase",
             Menu::RebaseTodo => "Rebase todo",
             Menu::Reset => "Reset",

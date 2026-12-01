@@ -201,6 +201,11 @@ impl Bindings {
         &self.table
     }
 
+    #[cfg(test)]
+    pub(crate) fn push_test(&mut self, binding: Binding) {
+        self.vec.push(binding);
+    }
+
     pub(crate) fn match_bindings<'a>(
         &'a self,
         pending: &'a Menu,

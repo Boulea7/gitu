@@ -500,6 +500,8 @@ pr_menu.pr_since_reviewed = ["d"]
 pr_menu.pr_clear_walkthrough = ["x"]
 pr_menu.quit = ["q", "esc", "left"]
 
+comment_editor.comment_submit_and_message = []
+
 root.rebase_menu = ["r"]
 rebase_menu.--keep-empty = ["-k"]
 rebase_menu.--preserve-merges = ["-p"]

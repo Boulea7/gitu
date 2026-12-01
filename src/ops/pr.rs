@@ -1733,12 +1733,37 @@ pub(crate) fn editor_has_focus(app: &App) -> bool {
     })
 }
 
+/// Placeholder op for the `comment_editor.comment_submit_and_message` binding, handled directly by
+/// [`handle_editor_key`] while the comment box has focus.
+pub(crate) struct CommentSubmitAndMessage;
+impl OpTrait for CommentSubmitAndMessage {
+    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+        None
+    }
+
+    fn display(&self, _state: &State) -> String {
+        "Save comment and message agent".into()
+    }
+}
+
 /// Edit the comment box that has focus as `key` says, or leave it: a box with nothing written in
 /// it goes when left.
 pub(crate) fn handle_editor_key(app: &mut App, term: &mut Term, key: KeyEvent) -> Res<()> {
     let Some(pr) = app.screen().pr.clone() else {
         return Ok(());
     };
+    let submit_and_message = app
+        .state
+        .config
+        .bindings
+        .match_bindings(
+            &crate::menu::Menu::CommentEditor,
+            &[(key.modifiers, key.code)],
+        )
+        .any(|b| b.op == crate::ops::Op::CommentSubmitAndMessage);
+    if submit_and_message {
+        return post_comment(app, term, true);
+    }
     let outcome = {
         let mut slot = pr.editor.borrow_mut();
         let Some(editor) = slot.as_mut() else {
@@ -1757,15 +1782,16 @@ pub(crate) fn handle_editor_key(app: &mut App, term: &mut Term, key: KeyEvent) -
     };
     match outcome {
         Outcome::Edited | Outcome::Moved | Outcome::Leave => show_editor(app),
-        Outcome::Submit => post_comment(app, term)?,
+        Outcome::Submit => post_comment(app, term, false)?,
         Outcome::Ignored => {}
     }
     Ok(())
 }
 
 /// Post the comment being written, as a reply to its thread or on its line, and read the threads
-/// again to show it, with the box gone. What was written is kept if it is not posted.
-fn post_comment(app: &mut App, term: &mut Term) -> Res<()> {
+/// again to show it, with the box gone. When `and_message` is true, also send the default agent
+/// message for the thread. What was written is kept if it is not posted.
+fn post_comment(app: &mut App, term: &mut Term, and_message: bool) -> Res<()> {
     app.take_github_answer(true)?;
     let Some(pr) = app.screen().pr.clone() else {
         return Ok(());
@@ -1806,6 +1832,35 @@ fn post_comment(app: &mut App, term: &mut Term) -> Res<()> {
     };
     *pr.editor.borrow_mut() = None;
     pr.reread_threads()?;
+    if and_message {
+        let thread_id = match &target {
+            EditorTarget::Reply { thread_id } | EditorTarget::Edit { thread_id, .. } => {
+                Some(thread_id.clone())
+            }
+            EditorTarget::Line { path, line } => pr
+                .threads
+                .borrow()
+                .iter()
+                .rev()
+                .find(|t| {
+                    t.path == *path
+                        && t.line == Some(*line)
+                        && t.comments.last().is_some_and(|c| c.body == body)
+                })
+                .map(|t| t.id.clone()),
+        };
+        if let (Some(local), Some(version)) = (pr.backend.as_local(), pr.version.get()) {
+            local.send_message(
+                "Please respond to this thread",
+                thread_id.as_deref(),
+                &version,
+                app.state.config.general.send_message_command.as_deref(),
+            )?;
+            app.screen_mut().redecorate();
+            app.display_info(format!("{message}; message sent"));
+            return Ok(());
+        }
+    }
     app.screen_mut().redecorate();
     app.display_info(message);
     Ok(())
