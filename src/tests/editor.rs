@@ -375,14 +375,35 @@ fn the_help_menu_sets_feature_keys_apart_from_submenus() {
     insta::assert_snapshot!(ctx.redact_buffer());
 }
 
-/// A key that does something already keeps doing it.
+/// A feature key that conflicts with a user-set top-level binding records a binding error and is
+/// dropped, without preventing startup.
 #[test]
 fn a_configured_feature_key_that_is_already_bound_is_a_config_error() {
     let dir = temp_dir::TempDir::new().unwrap();
     let path = dir.path().join("gitconfig");
-    fs::write(&path, "[delta]\n\tfeature-key = side-by-side s\n").unwrap();
+    fs::write(
+        &path,
+        "[delta]\n\tbind = root.stage s\n\tfeature-key = side-by-side s\n",
+    )
+    .unwrap();
 
-    assert!(crate::config::configured_with("", &fs::read_to_string(&path).unwrap(), None).is_err());
+    let config = crate::config::configured_with("", &fs::read_to_string(&path).unwrap(), None)
+        .expect("conflicting feature-key should not prevent startup");
+    assert!(
+        config
+            .binding_errors
+            .iter()
+            .any(|e| e.contains("side-by-side") && e.contains("bound already")),
+        "{:?}",
+        config.binding_errors
+    );
+    assert!(
+        !config
+            .general
+            .diff_renderer
+            .feature_keys
+            .contains_key("side-by-side")
+    );
 }
 
 /// The list is moved through, not searched: letters are keys.

@@ -277,11 +277,16 @@ mod tests {
     fn test_config() -> Config {
         use crate::config::{GeneralConfig, PickerBindingsConfig, StyleConfig};
 
+        let mut binding_errors = Vec::new();
         Config {
             general: GeneralConfig::default(),
             style: StyleConfig::default(),
-            bindings: BTreeMap::new().try_into().unwrap(),
-            picker_bindings: PickerBindingsConfig::default().try_into().unwrap(),
+            bindings: crate::bindings::Bindings::from_menus(BTreeMap::new(), &mut binding_errors),
+            picker_bindings: crate::config::PickerBindings::from_config(
+                PickerBindingsConfig::default(),
+                &mut binding_errors,
+            ),
+            binding_errors,
             file: figment::Figment::new(),
         }
     }

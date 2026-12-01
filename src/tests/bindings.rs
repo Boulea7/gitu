@@ -182,17 +182,17 @@ fn user_binding_overrides_conflicting_default_binding() {
     );
 }
 
-/// Binding two different actions to the same key in user config is an error.
+/// Binding two different actions to the same key in user config records a binding error without
+/// preventing startup.
 #[test]
 fn conflicting_user_bindings_are_an_error() {
-    let err = crate::config::configured_with(
+    let config = crate::config::configured_with(
         "",
         "[delta]\n\tbind = root.stage -\n\tbind = root.unstage -\n",
         None,
     )
-    .err()
-    .expect("conflicting user bindings should fail");
-    let message = err.to_string();
+    .expect("conflicting user bindings should not prevent startup");
+    let message = config.binding_errors.join("\n");
     assert!(
         message.contains("stage") && message.contains("unstage"),
         "{message}"
@@ -218,4 +218,48 @@ fn toggle_stage_stages_unstaged_and_unstages_staged() {
     ctx.update(&mut app, keys("gg/file.txt<enter>-"));
     let staged = run(&ctx.dir, &["git", "diff", "--cached", "--name-only"]);
     assert_eq!(staged.trim(), "");
+}
+
+/// A user-configured feature-key steals a conflicting default top-level binding without error.
+#[test]
+fn feature_key_steals_conflicting_default_binding() {
+    let config = crate::config::configured_with(
+        "",
+        "[delta]\n\texperimental = true\n\tfeature-key = comments-compact W\n",
+        None,
+    )
+    .expect("feature-key on a default top-level key should succeed");
+    assert_eq!(
+        config
+            .general
+            .diff_renderer
+            .feature_keys
+            .get("comments-compact"),
+        Some(&'W')
+    );
+    assert!(
+        !config.bindings.binds_at_top_level('W'),
+        "default top-level W binding should be displaced by feature-key"
+    );
+}
+
+/// Conflicting or invalid key bindings do not prevent delta tui from starting; the error is shown
+/// inside the TUI instead.
+#[test]
+fn bad_bindings_do_not_prevent_startup_and_show_error_in_tui() {
+    let config = crate::config::configured_with(
+        "",
+        "[delta]\n\tbind = root.stage -\n\tbind = root.unstage -\n",
+        None,
+    )
+    .expect("conflicting user bindings should not prevent startup");
+    let mut ctx = setup_clone!();
+    *ctx.config() = config;
+    let mut app = ctx.init_app();
+    ctx.update(&mut app, vec![]);
+    let screen = ctx.redact_buffer();
+    assert!(
+        screen.contains("stage") && screen.contains("unstage"),
+        "expected binding conflict error on screen:\n{screen}"
+    );
 }

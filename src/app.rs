@@ -246,6 +246,13 @@ impl App {
         // The menu a screen imposes is in force from the first key on, not from
         // the first key that closes a menu.
         app.close_menu();
+        if !app.state.config.binding_errors.is_empty() {
+            let msg = format!(
+                "Fix these key bindings in git config or gitu's config file:\n{}",
+                app.state.config.binding_errors.join("\n")
+            );
+            app.display_error(msg);
+        }
         app.state.file_watcher = app.init_file_watcher()?;
         Ok(app)
     }

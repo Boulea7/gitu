@@ -22,6 +22,9 @@ pub struct Config {
     pub style: StyleConfig,
     pub bindings: Bindings,
     pub picker_bindings: PickerBindings,
+    /// Non-fatal key binding problems collected while resolving config, shown inside the TUI on
+    /// startup rather than preventing it from opening.
+    pub(crate) binding_errors: Vec<String>,
     /// gitu's config file, which [`Config::resolved`] puts git config over, over gitu's
     /// defaults.
     pub(crate) file: Figment,
@@ -573,34 +576,27 @@ pub struct PickerBindings {
     pub quit: Vec<Vec<(KeyModifiers, KeyCode)>>,
 }
 
-impl TryFrom<PickerBindingsConfig> for PickerBindings {
-    type Error = crate::error::Error;
-
-    fn try_from(config: PickerBindingsConfig) -> Result<Self, Self::Error> {
-        let mut bad_bindings = Vec::new();
-
-        let next = parse_picker_keys(&config.next, "picker.next", &mut bad_bindings);
-        let previous = parse_picker_keys(&config.previous, "picker.previous", &mut bad_bindings);
-        let done = parse_picker_keys(&config.done, "picker.done", &mut bad_bindings);
-        let cancel = parse_picker_keys(&config.cancel, "picker.cancel", &mut bad_bindings);
+impl PickerBindings {
+    pub(crate) fn from_config(
+        config: PickerBindingsConfig,
+        bad_bindings: &mut Vec<String>,
+    ) -> Self {
+        let next = parse_picker_keys(&config.next, "picker.next", bad_bindings);
+        let previous = parse_picker_keys(&config.previous, "picker.previous", bad_bindings);
+        let done = parse_picker_keys(&config.done, "picker.done", bad_bindings);
+        let cancel = parse_picker_keys(&config.cancel, "picker.cancel", bad_bindings);
         let toggle_list =
-            parse_picker_keys(&config.toggle_list, "picker.toggle_list", &mut bad_bindings);
-        let quit = parse_picker_keys(&config.quit, "picker.quit", &mut bad_bindings);
+            parse_picker_keys(&config.toggle_list, "picker.toggle_list", bad_bindings);
+        let quit = parse_picker_keys(&config.quit, "picker.quit", bad_bindings);
 
-        if !bad_bindings.is_empty() {
-            return Err(Error::Bindings {
-                bad_key_bindings: bad_bindings,
-            });
-        }
-
-        Ok(Self {
+        Self {
             next,
             previous,
             done,
             cancel,
             toggle_list,
             quit,
-        })
+        }
     }
 }
 
@@ -713,17 +709,21 @@ fn build(file: Figment, git: Figment) -> Res<Config> {
     if !general.experimental {
         unbind_experimental(&mut menus);
     }
-    let bindings = Bindings::try_from(menus)?.set_by_user(&default_bindings.menus, |path| {
-        users(&format!("bindings.{path}"))
-    })?;
-    let picker_bindings = PickerBindings::try_from(bindings_config.picker)?;
-    check_feature_keys(&general.diff_renderer.feature_keys, &bindings)?;
+    let mut binding_errors = Vec::new();
+    let mut bindings = Bindings::from_menus(menus, &mut binding_errors).set_by_user(
+        &default_bindings.menus,
+        |path| users(&format!("bindings.{path}")),
+        &mut binding_errors,
+    );
+    bindings.apply_feature_keys(&mut general.diff_renderer.feature_keys, &mut binding_errors);
+    let picker_bindings = PickerBindings::from_config(bindings_config.picker, &mut binding_errors);
 
     Ok(Config {
         general,
         style,
         bindings,
         picker_bindings,
+        binding_errors,
         file,
     })
 }
@@ -739,24 +739,6 @@ fn users_feature_keys(figment: &Figment) -> Res<Option<BTreeMap<String, char>>> 
         .map(Some)
         .map_err(Box::new)
         .map_err(Error::Config)
-}
-
-/// A feature's key is a top-level key, so one that is bound already would do two
-/// things.
-fn check_feature_keys(feature_keys: &BTreeMap<String, char>, bindings: &Bindings) -> Res<()> {
-    let taken: Vec<String> = feature_keys
-        .iter()
-        .filter(|(_, key)| bindings.binds_at_top_level(**key))
-        .map(|(feature, key)| {
-            format!("- general.diff_renderer.feature_keys.{feature} = {key} (bound already)")
-        })
-        .collect();
-    if !taken.is_empty() {
-        return Err(Error::Bindings {
-            bad_key_bindings: taken,
-        });
-    }
-    Ok(())
 }
 
 pub fn config_path() -> PathBuf {
@@ -845,11 +827,16 @@ pub(crate) fn init_test_config_with(experimental: bool) -> Res<Config> {
     if !experimental {
         unbind_experimental(&mut menus);
     }
+    let mut binding_errors = Vec::new();
+    let bindings = Bindings::from_menus(menus, &mut binding_errors);
+    let picker_bindings = PickerBindings::from_config(bindings_config.picker, &mut binding_errors);
+    assert!(binding_errors.is_empty(), "{binding_errors:?}");
     Ok(Config {
         general,
         style,
-        bindings: Bindings::try_from(menus).unwrap(),
-        picker_bindings: PickerBindings::try_from(bindings_config.picker).unwrap(),
+        bindings,
+        picker_bindings,
+        binding_errors,
         file: Figment::new(),
     })
 }
@@ -990,13 +977,13 @@ mod tests {
         }
     }
 
-    /// A binding that is not a key says so, and where to fix it.
+    /// A binding that is not a key is recorded as a binding error rather than blocking startup.
     #[test]
     fn a_binding_that_is_not_a_key_says_so() {
+        let config = configured_with("", "[delta]\n\tbind = root.quit ctrl+\n", None).unwrap();
         assert_eq!(
-            config_error("[delta]\n\tbind = root.quit ctrl+\n"),
-            "Fix these key bindings in git config or gitu's config file:\n\
-             - root.quit = ctrl+ (not a key)"
+            config.binding_errors,
+            vec!["- root.quit = ctrl+ (not a key)"]
         );
     }
 

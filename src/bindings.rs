@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 
 use crate::{
-    error::Error,
     key_parser,
     menu::{Menu, PendingMenu},
     ops::Op,
@@ -24,15 +23,15 @@ pub(crate) struct Listed {
     pub default: Vec<String>,
 }
 
-// Used to parse the bindings coming out of `figment`. If there are any issues,
-// these are collected so the user can be informed.
-impl TryFrom<BTreeMap<Menu, BTreeMap<Op, Vec<String>>>> for Bindings {
-    type Error = crate::error::Error;
-
-    fn try_from(value: BTreeMap<Menu, BTreeMap<Op, Vec<String>>>) -> Result<Self, Self::Error> {
+// Used to parse the bindings coming out of `figment`. Invalid key strings are
+// recorded in `errors` and skipped rather than stopping startup.
+impl Bindings {
+    pub(crate) fn from_menus(
+        value: BTreeMap<Menu, BTreeMap<Op, Vec<String>>>,
+        errors: &mut Vec<String>,
+    ) -> Self {
         let mut bindings = Vec::new();
         let mut table = Vec::new();
-        let mut bad_bindings = Vec::new();
         for (menu, ops) in value {
             for (op, binds) in ops {
                 if !matches!(op, Op::ToggleArg(_) | Op::MoveToScreenLine(_)) {
@@ -48,7 +47,7 @@ impl TryFrom<BTreeMap<Menu, BTreeMap<Op, Vec<String>>>> for Bindings {
                     if let Some(binding) = Binding::parse(menu, &keys, op.clone()) {
                         bindings.push(binding);
                     } else {
-                        bad_bindings.push(format!(
+                        errors.push(format!(
                             "- {}.{} = {} (not a key)",
                             menu.as_ref(),
                             op.config_name(),
@@ -59,65 +58,70 @@ impl TryFrom<BTreeMap<Menu, BTreeMap<Op, Vec<String>>>> for Bindings {
             }
         }
 
-        // If any bindings are bad, present them all to the user as an error.
-        if !bad_bindings.is_empty() {
-            return Err(Error::Bindings {
-                bad_key_bindings: bad_bindings,
-            });
-        }
-
-        Ok(Self {
+        Self {
             vec: bindings,
             table,
-        })
+        }
     }
-}
 
-impl Bindings {
     /// Says which bindings the user set, given whether they set each binding's
     /// path (`root.move_down`), and the default bindings. User-set bindings displace
     /// conflicting default bindings in the same menu; two user-set bindings that conflict
-    /// with each other are an error.
+    /// with each other are recorded in `errors` and the later one is dropped.
     pub(crate) fn set_by_user(
         mut self,
         defaults: &BTreeMap<Menu, BTreeMap<Op, Vec<String>>>,
         is_set: impl Fn(&str) -> bool,
-    ) -> Result<Self, Error> {
+        errors: &mut Vec<String>,
+    ) -> Self {
         let is_user =
             |menu: Menu, op: &Op| is_set(&format!("{}.{}", menu.as_ref(), op.config_name()));
 
-        let user_bindings: Vec<&Binding> =
-            self.vec.iter().filter(|b| is_user(b.menu, &b.op)).collect();
+        for binding in &mut self.vec {
+            binding.set_by_user = is_user(binding.menu, &binding.op);
+        }
 
-        let mut conflicts = Vec::new();
-        for (i, a) in user_bindings.iter().enumerate() {
-            for b in &user_bindings[i + 1..] {
-                if a.menu == b.menu && a.op != b.op && keys_conflict(&a.keys, &b.keys) {
-                    conflicts.push(format!(
-                        "- {}.{} = {} conflicts with {}.{} = {}",
-                        a.menu.as_ref(),
-                        a.op.config_name(),
-                        a.raw,
-                        b.menu.as_ref(),
-                        b.op.config_name(),
-                        b.raw,
-                    ));
-                }
+        let mut kept_indices: Vec<usize> = Vec::new();
+        let mut drop_indices = std::collections::HashSet::new();
+        for (idx, binding) in self.vec.iter().enumerate() {
+            if !binding.set_by_user {
+                continue;
+            }
+            if let Some(&prev_idx) = kept_indices.iter().find(|&&prev_idx| {
+                let prev = &self.vec[prev_idx];
+                prev.menu == binding.menu
+                    && prev.op != binding.op
+                    && keys_conflict(&prev.keys, &binding.keys)
+            }) {
+                let prev = &self.vec[prev_idx];
+                errors.push(format!(
+                    "- {}.{} = {} conflicts with {}.{} = {}",
+                    prev.menu.as_ref(),
+                    prev.op.config_name(),
+                    prev.raw,
+                    binding.menu.as_ref(),
+                    binding.op.config_name(),
+                    binding.raw,
+                ));
+                drop_indices.insert(idx);
+            } else {
+                kept_indices.push(idx);
             }
         }
-        if !conflicts.is_empty() {
-            return Err(Error::Bindings {
-                bad_key_bindings: conflicts,
-            });
-        }
 
-        let user_keys: Vec<(Menu, Vec<(KeyModifiers, KeyCode)>)> = user_bindings
+        let user_keys: Vec<(Menu, Vec<(KeyModifiers, KeyCode)>)> = kept_indices
             .into_iter()
-            .map(|b| (b.menu, b.keys.clone()))
+            .map(|idx| (self.vec[idx].menu, self.vec[idx].keys.clone()))
             .collect();
 
+        let mut idx = 0;
         self.vec.retain(|b| {
-            is_user(b.menu, &b.op)
+            let current = idx;
+            idx += 1;
+            if drop_indices.contains(&current) {
+                return false;
+            }
+            b.set_by_user
                 || !user_keys
                     .iter()
                     .any(|(m, k)| *m == b.menu && keys_conflict(&b.keys, k))
@@ -142,7 +146,54 @@ impl Bindings {
                 });
             }
         }
-        Ok(self)
+        self
+    }
+
+    /// Apply user-configured `feature_keys`: a feature key steals any conflicting default
+    /// top-level binding, while a conflict with a user-set top-level binding is recorded in
+    /// `errors` and that feature key is dropped.
+    pub(crate) fn apply_feature_keys(
+        &mut self,
+        feature_keys: &mut BTreeMap<String, char>,
+        errors: &mut Vec<String>,
+    ) {
+        let mut stolen: Vec<Vec<(KeyModifiers, KeyCode)>> = Vec::new();
+        feature_keys.retain(|feature, &mut key| {
+            let seq = vec![(KeyModifiers::NONE, KeyCode::Char(key))];
+            let conflicts_with_user = self
+                .vec
+                .iter()
+                .any(|b| b.menu == Menu::Root && b.set_by_user && keys_conflict(&b.keys, &seq));
+            if conflicts_with_user {
+                errors.push(format!(
+                    "- general.diff_renderer.feature_keys.{feature} = {key} (bound already)"
+                ));
+                false
+            } else {
+                stolen.push(seq);
+                true
+            }
+        });
+
+        if stolen.is_empty() {
+            return;
+        }
+
+        self.vec.retain(|b| {
+            b.menu != Menu::Root
+                || b.set_by_user
+                || !stolen.iter().any(|k| keys_conflict(&b.keys, k))
+        });
+
+        for listed in &mut self.table {
+            if listed.menu == Menu::Root && !listed.set_by_user {
+                listed.keys.retain(|raw| {
+                    key_parser::parse_config_keys(raw)
+                        .ok()
+                        .is_none_or(|(_, parsed)| !stolen.iter().any(|k| keys_conflict(&parsed, k)))
+                });
+            }
+        }
     }
 
     /// Every operation each menu can bind, in order of menu.
@@ -219,6 +270,7 @@ pub(crate) struct Binding {
     pub raw: String,
     pub keys: Vec<(KeyModifiers, KeyCode)>,
     pub op: Op,
+    pub set_by_user: bool,
 }
 
 impl Binding {
@@ -231,6 +283,7 @@ impl Binding {
                 raw: raw_keys.to_string(),
                 keys,
                 op,
+                set_by_user: false,
             })
         } else {
             None
