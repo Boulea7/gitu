@@ -221,9 +221,9 @@ pub(crate) fn live_in(
     )
 }
 
-/// The file at `path` in `commit` as a patch every line of which is context. A file in no commit,
-/// or that is binary or not UTF-8, is an error, as it has no lines to show.
-fn whole_file(repo: &Repository, commit: git2::Oid, path: &str) -> Res<String> {
+/// Read the UTF-8 contents of `path` in `commit`. A file in no commit, or that is binary or not
+/// UTF-8, is an error, as it has no lines to show.
+fn whole_file_content(repo: &Repository, commit: git2::Oid, path: &str) -> Res<String> {
     let error = |e: git2::Error| Error::LocalPr(format!("Couldn't read {path} in {commit}: {e}"));
     let tree = repo
         .find_commit(commit)
@@ -244,8 +244,13 @@ fn whole_file(repo: &Repository, commit: git2::Oid, path: &str) -> Res<String> {
             "{path} is binary, which can't be opened"
         )));
     }
-    let text = std::str::from_utf8(blob.content())
-        .map_err(|_| Error::LocalPr(format!("{path} is not UTF-8, which can't be opened")))?;
+    std::str::from_utf8(blob.content())
+        .map(str::to_owned)
+        .map_err(|_| Error::LocalPr(format!("{path} is not UTF-8, which can't be opened")))
+}
+
+/// Format `text` at `path` as a unified diff every line of which is context.
+fn whole_file_patch(path: &str, text: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let mut patch = format!("diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n");
     if !lines.is_empty() {
@@ -256,7 +261,20 @@ fn whole_file(repo: &Repository, commit: git2::Oid, path: &str) -> Res<String> {
             patch += "\n";
         }
     }
-    Ok(patch)
+    patch
+}
+
+/// Whether `path` has a markdown file extension.
+fn is_markdown_path(path: &str) -> bool {
+    std::path::Path::new(path)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "md" | "markdown" | "mdown" | "mkd"
+            )
+        })
 }
 
 /// Where the rows come from each time the screen is rebuilt.
@@ -419,7 +437,27 @@ impl Source {
                     truncated: false,
                     whole_file: true,
                 };
-                (Input::Text(whole_file(repo, commit()?, path)?), shape, None)
+                let raw = whole_file_content(repo, commit()?, path)?;
+                let patch = whole_file_patch(path, &raw);
+                if is_markdown_path(path) && !config.general.markdown_renderer.command.is_empty() {
+                    let renderer = crate::diff_renderer::markdown_renderer_command(
+                        &config.general.markdown_renderer.command,
+                        params,
+                        path,
+                    );
+                    let stream = Stream::start_with_difftastic(
+                        Input::Split {
+                            text: patch,
+                            renderer_input: raw,
+                        },
+                        renderer,
+                        config.general.max_input_bytes,
+                        None,
+                    )
+                    .map_err(Error::GitDiff)?;
+                    return Ok((stream, shape));
+                }
+                (Input::Text(patch), shape, None)
             }
             Source::Unstructured { text, truncated } => (
                 Input::Text(text.clone()),

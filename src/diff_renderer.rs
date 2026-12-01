@@ -411,6 +411,25 @@ pub(crate) fn renderer_command(
     Some(command)
 }
 
+/// `command` as a markdown renderer process for `file_path` at `params`'s width, speaking OSC 1717.
+pub(crate) fn markdown_renderer_command(
+    command: &[String],
+    params: &crate::items::RenderParams,
+    file_path: &str,
+) -> Option<Command> {
+    let (program, args) = command.split_first()?;
+    let width = params.width().to_string();
+
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .args(["--columns", &width, "--file-name", file_path])
+        .env("OSC1717", OSC1717_ADVERTISED)
+        .env("COLUMNS", width);
+
+    Some(command)
+}
+
 /// The width and the features in force, as delta takes them from its
 /// environment: what makes a delta draw as gitu's screen is drawn.
 pub(crate) fn drawing_env(params: &crate::items::RenderParams) -> Vec<(&'static str, String)> {

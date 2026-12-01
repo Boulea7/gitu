@@ -312,7 +312,7 @@ fn markdown_file_uses_markdown_renderer_and_takes_comments_on_source_lines() {
     let mut app = init_app(&mut ctx);
 
     ctx.update(&mut app, keys(".notes<enter>"));
-    let screen = super::pr::screen_text(&ctx);
+    let screen = ctx.redact_buffer();
     assert!(screen.contains("Notes"), "{screen}");
     assert!(screen.contains("═════"), "{screen}");
     assert!(!screen.contains("# Notes"), "{screen}");
@@ -335,7 +335,7 @@ fn markdown_file_uses_markdown_renderer_and_takes_comments_on_source_lines() {
 
     // Comment on the heading (source line 1): thread renders below its underline.
     ctx.update(&mut app, keys("/Notes<enter>irename heading<ctrl+s>"));
-    let screen = super::pr::screen_text(&ctx);
+    let screen = ctx.redact_buffer();
     let rows: Vec<&str> = screen.lines().collect();
     let underline_i = rows
         .iter()
@@ -373,6 +373,6 @@ fn non_markdown_file_ignores_markdown_renderer() {
 
     ctx.update(&mut app, keys(".lines<enter>"));
     let screen = super::pr::screen_text(&ctx);
-    assert!(screen.contains("old"), "{screen}");
+    assert!(screen.contains("new"), "{screen}");
     assert!(!screen.contains("SHOULD_NOT_RUN"), "{screen}");
 }

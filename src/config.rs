@@ -101,6 +101,9 @@ pub struct GeneralConfig {
     /// How gitu runs difftastic, while the delta feature named difftastic is enabled.
     #[serde(default)]
     pub difftastic: DifftasticConfig,
+    /// How gitu renders markdown files in the file view (`.`).
+    #[serde(default)]
+    pub markdown_renderer: MarkdownRendererConfig,
     /// Arguments given to the `git log` gitu runs for the log view.
     #[serde(default)]
     pub log_args: Vec<String>,
@@ -216,6 +219,15 @@ pub enum FileHeader {
 pub struct DifftasticConfig {
     /// difftastic's command as `[executable, ...args]`. gitu adds `--display=json` and the two
     /// versions of a file.
+    #[serde(default)]
+    pub command: Vec<String>,
+}
+
+#[derive(Default, Debug, Deserialize)]
+pub struct MarkdownRendererConfig {
+    /// Markdown renderer command as `[executable, ...args]` for `.md` files in the file view (`.`).
+    /// gitu adds `--columns <width>` and `--file-name <path>`, sets `OSC1717=V1`, and pipes the
+    /// raw markdown on stdin.
     #[serde(default)]
     pub command: Vec<String>,
 }
@@ -822,6 +834,7 @@ pub(crate) fn init_test_config_with(experimental: bool) -> Res<Config> {
     general.refresh_on_file_change.enabled = false;
     general.status_cursor_on_changes = false;
     general.diff_renderer.command = crate::tests::helpers::ui::renderer();
+    general.markdown_renderer.command.clear();
 
     style.search_match = StyleConfigEntry {
         fg: None,

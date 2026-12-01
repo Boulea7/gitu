@@ -663,7 +663,7 @@ fn rendered_diff_items(
             last_content = None;
             let is_blank = line.text.trim().is_empty();
             blank = is_blank.then(|| rendered_spans(line));
-            if !is_blank && last_hunk.is_some() {
+            if last_hunk.is_some() {
                 decoration.push(rendered_spans(line));
             }
             continue;
