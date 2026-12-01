@@ -611,6 +611,23 @@ impl App {
         Ok(())
     }
 
+    /// Whether the screen has no items, waiting while it is still being drawn
+    /// until either an item arrives or drawing finishes.
+    pub fn is_empty(&mut self) -> Res<bool> {
+        let screen = self.state.screens.last_mut().unwrap();
+        loop {
+            if !screen.has_no_items() {
+                return Ok(false);
+            }
+            if !screen.is_drawing() {
+                return Ok(true);
+            }
+            if !screen.finish()? {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+
     /// Prints the screen, and says so, if it fits on the terminal with a row
     /// to spare for the shell's prompt: less's `--quit-if-one-screen`. Waits
     /// for the rest of a screen still being drawn while what there is fits.

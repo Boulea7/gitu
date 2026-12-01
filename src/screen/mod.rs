@@ -285,6 +285,8 @@ pub(crate) struct Screen {
     /// to be selected once it is drawn.
     returning_to: Option<ReturningTo>,
     items: Vec<Item>,
+    /// Whether `items` was empty before `fill_empty` inserted its placeholder row.
+    empty: bool,
     /// Memoized `item_height`, indexed like `items`. Dropped by `invalidate`.
     item_heights: RefCell<Vec<Option<u16>>>,
     collapsed: HashSet<u64>,
@@ -361,6 +363,7 @@ impl Screen {
             later: None,
             returning_to: None,
             items: vec![],
+            empty: true,
             item_heights: RefCell::new(vec![]),
             collapsed,
             seen: HashSet::new(),
@@ -1352,6 +1355,7 @@ impl Screen {
             .collect();
         self.unfolded.extend(unfolded);
         self.seen.extend(items.iter().map(|item| item.id));
+        self.empty = items.is_empty();
         self.items = fill_empty(items);
     }
 
@@ -1704,6 +1708,11 @@ impl Screen {
             None
         };
         decorated.is_some_and(|item| self.standing_in_row(item).is_some())
+    }
+
+    /// Whether the screen has no items of its own (ignoring `fill_empty`'s placeholder).
+    pub(crate) fn has_no_items(&self) -> bool {
+        self.empty
     }
 
     /// Whether the screen renders no lines at all, e.g. the log of a branch

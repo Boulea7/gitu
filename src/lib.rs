@@ -190,6 +190,10 @@ pub(crate) fn run_with_app(
     paging: bool,
     term: &mut Term,
 ) -> Res<i32> {
+    if paging && !args.print && args.keys.is_none() && app.is_empty()? {
+        return Ok(app.state.exit_code);
+    }
+
     if args.quit_if_one_screen && paging && app.print_if_one_screen(term)? {
         return Ok(app.state.exit_code);
     }
