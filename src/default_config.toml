@@ -125,7 +125,7 @@ difftastic.command = ["difft"]
 # The command Gitu runs to render markdown files in the file view (`.`): Gitu adds
 # `--columns <width>` and `--file-name <path>`, sets `OSC1717=V1`, and pipes the raw
 # markdown on stdin. Set to empty to render markdown files with delta instead.
-markdown_renderer.command = ["mdcat", "--paging=never", "--ansi"]
+markdown_renderer.command = ["mdcat", "--paging=never", "--ansi", "--hard-breaks"]
 
 # Run no command that changes the repository (stage, discard, apply, commit,
 # rebase, fetch, ...), and hide them, and save nothing chosen in-session (a
