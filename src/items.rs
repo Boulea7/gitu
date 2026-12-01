@@ -1379,10 +1379,14 @@ pub(crate) fn status_log(
     else {
         return vec![];
     };
+    let mut status_params = params.clone();
+    let mut features = status_params.features.to_vec();
+    features.push("tui-status-log".to_owned());
+    status_params.features = Rc::from(features);
     let rendered = match crate::diff_renderer::run(
         &config.general.diff_renderer.command,
         Some(&String::from_utf8_lossy(&output.stdout)),
-        params,
+        &status_params,
         Some(dir),
     ) {
         Ok(Some(rendered)) => rendered,

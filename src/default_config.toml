@@ -112,7 +112,8 @@ log_args = []
 show_args = []
 
 # Arguments passed to git log for recent commits in status. When empty, recent
-# commits use the built-in compact layout.
+# commits use the built-in compact layout. Passes the `tui-status-log` delta
+# feature so status commits can be styled independently via `[delta "tui-status-log"]`.
 status_log_args = []
 
 # The command Gitu runs difftastic with, to show changes as difftastic sees

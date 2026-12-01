@@ -384,10 +384,7 @@ fn status_log_args_formats_recent_commits() {
 fn status_log_enables_tui_status_log_feature() {
     let mut ctx = setup_clone!();
     commit(&ctx.dir, "hello.txt", "hello\n");
-    let config = crate::config::configured(
-        "",
-        "[delta]\n\tstatus-log-args = --format=▸ %h %s\n",
-    );
+    let config = crate::config::configured("", "[delta]\n\tstatus-log-args = --format=▸ %h %s\n");
     ctx.config().general = config.general;
     ctx.config().general.diff_renderer.command = [
         "sh",
