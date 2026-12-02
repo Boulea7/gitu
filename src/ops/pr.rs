@@ -1776,7 +1776,7 @@ pub(crate) fn handle_editor_key(app: &mut App, term: &mut Term, key: KeyEvent) -
         Outcome::Edited | Outcome::Moved => show_editor(app),
         Outcome::Leave => {
             if modified {
-                match app.confirm(term, "Discard unsaved comment?") {
+                match app.confirm(term, "Discard unsaved comment? [y/n]") {
                     Ok(()) => {}
                     Err(Error::PromptAborted) => return Ok(()),
                     Err(e) => return Err(e),
