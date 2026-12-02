@@ -40,6 +40,7 @@ mod keys;
 mod lifecycle;
 mod local_pr;
 mod log;
+mod markdown;
 mod merge;
 mod pager;
 mod paging;
