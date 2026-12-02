@@ -588,3 +588,30 @@ fn enter_saves_comment_and_shift_enter_or_ctrl_j_inserts_newline() {
         Some("line one\nline two\nline three")
     );
 }
+
+/// On an unfocused comment box, `e` and `enter` resume editing it, and `K` discards it.
+#[test]
+fn unfocused_comment_box_resumes_on_e_or_enter_and_discards_on_k() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys(".notes<enter>/hello<enter>idraft<esc>"));
+    let screen = super::pr::screen_text(&ctx);
+    assert!(screen.contains("draft"), "{screen}");
+
+    // `e` resumes editing on the comment box.
+    ctx.update(&mut app, keys("e<space>more<esc>"));
+    let screen = super::pr::screen_text(&ctx);
+    assert!(screen.contains("draft more"), "{screen}");
+
+    // `enter` also resumes editing on the comment box.
+    ctx.update(&mut app, keys("<enter>!<esc>"));
+    let screen = super::pr::screen_text(&ctx);
+    assert!(screen.contains("draft more!"), "{screen}");
+
+    // `K` discards the unsaved comment box.
+    ctx.update(&mut app, keys("K"));
+    let screen = super::pr::screen_text(&ctx);
+    assert!(!screen.contains("draft more!"), "{screen}");
+}
