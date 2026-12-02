@@ -2592,3 +2592,27 @@ fn paging_git_log_with_bare_path_succeeds() {
     let buffer = ctx.redact_buffer();
     assert!(buffer.contains("add README.md"), "{buffer}");
 }
+
+/// `&` opens the file picker for `git log --oneline <file>` without `--` and
+/// lists only the file, without failing or including the commit subject.
+#[test]
+fn the_file_picker_lists_files_of_git_log_with_bare_path() {
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "README.md", "hello\n");
+
+    let mut app = ctx.init_app_as_pager_of(&["git", "log", "--oneline", "README.md"]);
+    ctx.update(&mut app, keys("&"));
+
+    let buffer = ctx.redact_buffer();
+    let picker = buffer
+        .split_once("───")
+        .map(|(_, after)| after)
+        .unwrap_or("");
+    assert!(
+        picker
+            .lines()
+            .any(|line| line.trim_start_matches('▌').trim_end_matches([' ', '|']) == "README.md"),
+        "{buffer}"
+    );
+    assert!(!picker.contains("add README.md"), "{buffer}");
+}
