@@ -751,3 +751,50 @@ fn files_inside_walkthrough_steps_honor_start_folded_diffstat_and_left_right() {
         "second left should fold the step:\n{step_folded}"
     );
 }
+
+/// `delta tui review checkpoint <rev>` sets the checkpoint to `<rev>` (e.g. `HEAD~1`), so `O d`
+/// shows only the commits since `<rev>`.
+#[test]
+fn checkpoint_accepts_a_rev_and_od_shows_only_commits_since_it() {
+    let mut ctx = setup_clone!();
+    local_pr::setup(&mut ctx);
+
+    let out = review_cli(&ctx.dir, &["checkpoint", "HEAD~1"], "").unwrap();
+    assert!(out.contains("Checkpoint set at"), "{out}");
+
+    let mut app = local_pr::init_app(&mut ctx);
+    ctx.update(&mut app, keys("OOOd"));
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("Since last reviewed"), "{screen}");
+    assert!(
+        screen.contains("added.txt"),
+        "last commit's file should be shown:\n{screen}"
+    );
+    assert!(
+        !screen.contains("lines.txt"),
+        "earlier commit's file should be hidden:\n{screen}"
+    );
+}
+
+/// Pressing `O m` on a commit row in the log view sets the current branch review's checkpoint to
+/// that commit.
+#[test]
+fn om_on_a_commit_in_log_sets_the_review_checkpoint() {
+    let mut ctx = setup_clone!();
+    local_pr::setup(&mut ctx);
+    let mut app = local_pr::init_app(&mut ctx);
+
+    // Open log, move to the first commit on feature (`modify lines.txt`, i.e. HEAD~1), press O m.
+    ctx.update(&mut app, keys("ll/modify lines.txt<enter>Om"));
+    let after_mark = ctx.redact_buffer();
+    assert!(
+        after_mark.contains("Checkpoint set at"),
+        "expected checkpoint confirmation:\n{after_mark}"
+    );
+
+    ctx.update(&mut app, keys("qOOOd"));
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("Since last reviewed"), "{screen}");
+    assert!(screen.contains("added.txt"), "{screen}");
+    assert!(!screen.contains("lines.txt"), "{screen}");
+}

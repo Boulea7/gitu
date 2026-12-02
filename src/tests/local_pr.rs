@@ -3202,9 +3202,10 @@ fn oo_without_github_opens_the_local_pr_and_says_github_was_not_checked() {
     );
 }
 
-/// Without GitHub, and with no local PR for the branch, its base can't be known.
+/// Without GitHub, and with no stored review yet, `O O` resolves the default base branch locally
+/// from git and opens the review without errors.
 #[test]
-fn oo_without_github_or_a_local_pr_is_an_error() {
+fn oo_without_github_resolves_local_default_branch() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let github = FakeGitHub::new("", "");
@@ -3216,9 +3217,33 @@ fn oo_without_github_or_a_local_pr_is_an_error() {
 
     let screen = ctx.redact_buffer();
     assert!(
-        screen.contains("Couldn't find feature's PR: there is none in this repository"),
-        "{screen}"
+        screen.contains("Review into main"),
+        "expected local review into main:\n{screen}"
     );
+    assert!(
+        !screen.contains("Couldn't"),
+        "expected no GitHub error:\n{screen}"
+    );
+}
+
+/// Opening an already-stored unlinked local review with `O O` does not query GitHub.
+#[test]
+fn oo_on_unlinked_stored_review_does_not_call_github() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    comment_with_base(&ctx, None);
+
+    let github = FakeGitHub::new("", "");
+    *github.fails.borrow_mut() = true;
+    let mut app = init_app(&mut ctx);
+    app.state.github = Arc::new(github);
+
+    ctx.update(&mut app, keys("OO"));
+
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("Review into main"), "{screen}");
+    assert!(!screen.contains("asking GitHub"), "{screen}");
+    assert!(!screen.contains("Couldn't"), "{screen}");
 }
 
 /// The name of the repository: its main worktree's directory's.
