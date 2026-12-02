@@ -174,8 +174,13 @@ impl PrState {
                 .last()
                 .is_some_and(|w| w.to_oid == v.head.to_string())
         });
+        let has_unreviewed_since_checkpoint = last_reviewed
+            .zip(version)
+            .is_some_and(|(last, v)| last != v.head);
         let initial_view = if has_fresh_walkthrough {
             PrView::Walkthrough
+        } else if has_unreviewed_since_checkpoint {
+            PrView::SinceReviewed
         } else {
             PrView::Full
         };

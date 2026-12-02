@@ -262,13 +262,19 @@ impl LocalBackend {
         Ok(())
     }
 
-    /// The distinct authors of the PR's commits, by name, in the order of their first commit
-    /// from newest to oldest.
+    /// The distinct authors of the review's commits (since the checkpoint if one is set behind
+    /// head, otherwise since the merge base), by name, from newest to oldest.
     pub fn commit_authors(&self) -> Res<Vec<String>> {
-        let error = |e: git2::Error| Error::LocalPr(format!("Couldn't list the PR's commits: {e}"));
+        let error =
+            |e: git2::Error| Error::LocalPr(format!("Couldn't list the review's commits: {e}"));
+        let head = self.head_commit()?;
+        let since = match self.last_reviewed()? {
+            Some(last) if last != head => last,
+            _ => self.merge_base()?,
+        };
         let mut walk = self.repo.revwalk().map_err(error)?;
-        walk.push(self.head_commit()?).map_err(error)?;
-        walk.hide(self.merge_base()?).map_err(error)?;
+        walk.push(head).map_err(error)?;
+        walk.hide(since).map_err(error)?;
         let mut authors: Vec<String> = vec![];
         for oid in walk {
             let commit = self.repo.find_commit(oid.map_err(error)?).map_err(error)?;

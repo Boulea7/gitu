@@ -2947,7 +2947,7 @@ fn oo_moves_a_linked_pr_whose_github_pr_was_retargeted() {
 
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
-    ctx.update(&mut app, keys("OOgr"));
+    ctx.update(&mut app, keys("OO"));
 
     let screen = ctx.redact_buffer();
     assert!(

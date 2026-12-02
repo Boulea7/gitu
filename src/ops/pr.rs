@@ -384,7 +384,7 @@ fn confirm_authors(app: &mut App, term: &mut Term, local: &LocalBackend) -> Res<
         app.confirm(
             term,
             format!(
-                "The PR's commits are by {} authors: {}. Open it? [y/n]",
+                "Commits by {} authors: {}. Open? [y/n]",
                 authors.len(),
                 authors.join(", ")
             ),

@@ -763,7 +763,7 @@ fn checkpoint_accepts_a_rev_and_od_shows_only_commits_since_it() {
     assert!(out.contains("Checkpoint set at"), "{out}");
 
     let mut app = local_pr::init_app(&mut ctx);
-    ctx.update(&mut app, keys("OOOd"));
+    ctx.update(&mut app, keys("OO"));
     let screen = ctx.redact_buffer();
     assert!(screen.contains("Since last reviewed"), "{screen}");
     assert!(
@@ -792,7 +792,7 @@ fn om_on_a_commit_in_log_sets_the_review_checkpoint() {
         "expected checkpoint confirmation:\n{after_mark}"
     );
 
-    ctx.update(&mut app, keys("qOOOd"));
+    ctx.update(&mut app, keys("qOO"));
     let screen = ctx.redact_buffer();
     assert!(screen.contains("Since last reviewed"), "{screen}");
     assert!(screen.contains("added.txt"), "{screen}");
