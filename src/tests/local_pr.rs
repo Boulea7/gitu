@@ -4985,3 +4985,41 @@ fn at_prompt_tab_completes_listening_agent_names() {
     ctx.update(&mut app, keys("@@claude2 done<enter>"));
     listened(claude);
 }
+
+/// Multiple `@agent` mentions are refused unless they are all at the beginning of the message;
+/// a single inline mention is allowed, and the confirmation says who the message was sent to.
+#[test]
+fn multiple_non_leading_at_mentions_are_refused() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+
+    let neon = listen_args_in_background(&ctx.dir, &["--agent", "neon1"]);
+    let claude = listen_args_in_background(&ctx.dir, &["--agent", "claude2"]);
+    wait_for_listeners(&ctx.dir, 2);
+
+    let mut app = init_app(&mut ctx);
+    ctx.update(
+        &mut app,
+        keys("OOgg@@neon1 review this, and @claude2 draw a diagram<enter>"),
+    );
+    let screen = ctx.redact_buffer();
+    assert!(
+        screen.contains("sends a copy of the whole message to every mentioned agent"),
+        "expected refusal message:\n{screen}"
+    );
+    assert!(still_listening(&neon), "neon1 should not have been woken");
+    assert!(
+        still_listening(&claude),
+        "claude2 should not have been woken"
+    );
+
+    // Leading multiple mentions succeed and report recipients.
+    ctx.update(&mut app, keys("@@neon1 @claude2 review this<enter>"));
+    let after = ctx.redact_buffer();
+    assert!(
+        after.contains("Message sent to @neon1, @claude2"),
+        "expected recipients in confirmation:\n{after}"
+    );
+    listened(neon);
+    listened(claude);
+}
