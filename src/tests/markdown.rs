@@ -73,7 +73,7 @@ fn new_markdown_file_in_git_show_renders_when_toggled() {
     assert!(!after.contains("═════"), "{after}");
 }
 
-/// Enabling the `markdown` feature in git config renders newly added markdown files in `git diff`
+/// Enabling the `render-markdown` feature in git config renders newly added markdown files in `git diff`
 /// immediately without pressing `#`.
 #[test]
 fn new_markdown_file_in_git_diff_renders_when_enabled_by_config() {
@@ -82,7 +82,7 @@ fn new_markdown_file_in_git_diff_renders_when_enabled_by_config() {
     run(&ctx.dir, &["git", "add", "doc.md"]);
     ctx.config().general.markdown_renderer.command = fake_markdown_renderer();
     ctx.config().general.diff_renderer.enabled_features =
-        crate::config::EnabledFeatures::new(|_| vec!["markdown".to_owned()]);
+        crate::config::EnabledFeatures::new(|_| vec!["render-markdown".to_owned()]);
     let _app = ctx.init_app_as_pager_of(&["git", "diff", "--cached"]);
 
     let screen = ctx.redact_buffer();

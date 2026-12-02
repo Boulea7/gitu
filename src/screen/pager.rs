@@ -445,7 +445,7 @@ impl Source {
                 let patch = whole_file_patch(display_path, &raw);
                 if crate::diff_renderer::is_markdown_path(display_path)
                     && !config.general.markdown_renderer.command.is_empty()
-                    && !params.features.iter().any(|f| f == "-markdown")
+                    && !params.features.iter().any(|f| f == "-render-markdown")
                 {
                     let renderer = crate::diff_renderer::markdown_renderer_command(
                         &config.general.markdown_renderer.command,

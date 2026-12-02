@@ -448,7 +448,7 @@ fn a_letter_in_the_feature_list_sets_the_selected_features_key() {
         [
             ("difftastic".into(), '*'),
             ("line-numbers".into(), 'L'),
-            ("markdown".into(), '#'),
+            ("render-markdown".into(), '#'),
             ("side-by-side".into(), 't')
         ]
     );
@@ -467,7 +467,7 @@ fn the_same_letter_again_unsets_the_key() {
         [
             ("difftastic".into(), '*'),
             ("line-numbers".into(), 'L'),
-            ("markdown".into(), '#')
+            ("render-markdown".into(), '#')
         ]
     );
 }
@@ -488,7 +488,7 @@ fn another_letter_replaces_the_key() {
         [
             ("difftastic".into(), '*'),
             ("line-numbers".into(), 'L'),
-            ("markdown".into(), '#'),
+            ("render-markdown".into(), '#'),
             ("side-by-side".into(), 'w')
         ]
     );
@@ -507,7 +507,7 @@ fn a_key_set_for_one_feature_is_taken_from_another() {
         [
             ("difftastic".into(), '*'),
             ("line-numbers".into(), 't'),
-            ("markdown".into(), '#')
+            ("render-markdown".into(), '#')
         ]
     );
 }
@@ -523,7 +523,7 @@ fn the_default_features_have_keys_by_default() {
         [
             ("difftastic".into(), '*'),
             ("line-numbers".into(), 'L'),
-            ("markdown".into(), '#'),
+            ("render-markdown".into(), '#'),
             ("side-by-side".into(), 'S')
         ]
     );
@@ -552,7 +552,7 @@ fn a_default_key_unset_in_the_list_stays_unset() {
         [
             ("difftastic".into(), '*'),
             ("line-numbers".into(), 'L'),
-            ("markdown".into(), '#')
+            ("render-markdown".into(), '#')
         ]
     );
 }
@@ -667,7 +667,7 @@ fn the_feature_list_offers_every_feature_by_default_and_h_opens_it() {
             "line-numbers",
             "plus-minus-markers",
             "difftastic",
-            "markdown",
+            "render-markdown",
             "*"
         ]
     );

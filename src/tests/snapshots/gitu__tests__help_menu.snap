@@ -4,9 +4,9 @@ expression: ctx.redact_buffer()
 ---
 ▌Branch: main                                                                                                                                         |
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────|
- Commands                                                                     Submenus         Section                                                |
- &                Files                   pagedown/space   Scroll page down   A Cherry-pick    right Unfold                                           |
- +                Wider context           pageup/backspace Scroll page up     b Branch         tab   Fold                                             |
+ Commands                                                                     Submenus            Section                                             |
+ &                Files                   pagedown/space   Scroll page down   A Cherry-pick       right Unfold                                        |
+ +                Wider context           pageup/backspace Scroll page up     b Branch            tab   Fold                                          |
  -                Narrower context        q/esc            Quit/Close         c Commit                                                                |
  .                Open a file             shift+down       Select down        f Fetch                                                                 |
  /                Search                  shift+tab        Fold all           F Pull                                                                  |
@@ -21,7 +21,7 @@ expression: ctx.redact_buffer()
  ctrl+k/ctrl+up   Up                                                          z Stash                                                                 |
  ctrl+u           Scroll half page up                                                                                                                 |
  ctrl+y           Scroll view up                                              Hotkeys                                                                 |
- ctrl+z           Suspend                                                     # markdown                                                              |
+ ctrl+z           Suspend                                                     # render-markdown                                                       |
  G                Bottom                                                      * difftastic                                                            |
  g+g              Top                                                         L line-numbers                                                          |
  g+r              Refresh                                                     S side-by-side                                                          |
@@ -32,4 +32,4 @@ expression: ctx.redact_buffer()
  left             Back                                                                                                                                |
  n                Next match                                                                                                                          |
  N                Previous match                                                                                                                      |
-styles_hash: 2cf2239aea3c8cb1
+styles_hash: c670d516a3dd254b
