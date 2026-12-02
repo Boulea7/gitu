@@ -5,11 +5,11 @@
 use super::{
     Comment, Side, Subject, Thread, ThreadsBackend, Working,
     store::{
-        ADDED_LOCAL, HAS_REPLIES, ImportPayload, Lock, MarkdownThread, StoredComment,
-        StoredMessage, StoredThread, VERSION, build_anchor, locate, merge_imported, new_id,
-        prepare_import, quote_from_lines, read_json, replace_unfinished,
-        run_send_message_command_in, threads_markdown, undeliver_messages, working_messages,
-        write_json_locked,
+        ADDED_LOCAL, Anchor, HAS_REPLIES, ImportPayload, Lock, MarkdownThread, StoredComment,
+        StoredMessage, StoredThread, VERSION, build_anchor, locate, merge_imported,
+        message_matches_listener, message_recipients, new_id, prepare_import, quote_from_lines,
+        read_json, replace_unfinished, run_send_message_command_in, threads_markdown,
+        undeliver_messages, working_messages, write_json_locked,
     },
 };
 use crate::{Res, error::Error, pr::remote::Consent};
@@ -43,6 +43,7 @@ pub(crate) struct WorkspaceMessage {
     pub from: String,
     pub body: String,
     pub thread: Option<String>,
+    pub to: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -232,6 +233,30 @@ impl WorkspaceThreads {
         Ok(ADDED_LOCAL.to_owned())
     }
 
+    /// Add a new file-scoped thread on `path`.
+    pub fn add_file_comment(&self, path: &str, body: &str) -> Res<String> {
+        let anchor = Anchor {
+            path: path.to_owned(),
+            side: Side::New,
+            line: 0,
+            start_line: None,
+            commit: String::new(),
+            text: vec![],
+            before: vec![],
+            after: vec![],
+        };
+        let thread = StoredThread {
+            id: new_id(),
+            anchor,
+            subject: Subject::File,
+            resolved: false,
+            github: None,
+            comments: vec![self.new_comment(body, false)],
+        };
+        self.update_file(|file| file.threads.push(thread))?;
+        Ok(ADDED_LOCAL.to_owned())
+    }
+
     /// Add a reply to `thread_id`, returning the new comment's id.
     pub fn add_reply(&self, thread_id: &str, body: &str) -> Res<String> {
         let comment = self.new_comment(body, false);
@@ -343,54 +368,63 @@ impl WorkspaceThreads {
                 "Couldn't send the message: no thread {thread}"
             )));
         }
-        let id = new_id();
         let now = chrono::Local::now().fixed_offset();
-        let delivered_at = match command {
-            Some(command) => {
-                let message = WorkspaceMessage {
-                    id: id.clone(),
-                    from: self.reviewer.clone(),
-                    body: body.to_owned(),
-                    thread: thread.map(str::to_owned),
-                };
-                run_send_message_command_in(
-                    &self.root,
-                    self.branch.as_deref(),
-                    command,
-                    &self.message_markdown(&message)?,
-                )?;
-                Some(now)
-            }
-            None => None,
-        };
-        self.update_file(|file| {
-            file.messages.push(StoredMessage {
+        let mut to_store = Vec::new();
+        for to in message_recipients(body) {
+            let id = new_id();
+            let delivered_at = match command {
+                Some(command) => {
+                    let message = WorkspaceMessage {
+                        id: id.clone(),
+                        from: self.reviewer.clone(),
+                        body: body.to_owned(),
+                        thread: thread.map(str::to_owned),
+                        to: to.clone(),
+                    };
+                    run_send_message_command_in(
+                        &self.root,
+                        self.branch.as_deref(),
+                        to.as_deref(),
+                        command,
+                        &self.message_markdown(&message)?,
+                    )?;
+                    Some(now)
+                }
+                None => None,
+            };
+            to_store.push(StoredMessage {
                 id,
                 body: body.to_owned(),
                 thread: thread.map(str::to_owned),
+                to,
                 commit: String::new(),
                 merge_base: String::new(),
                 created_at: now,
                 delivered_at,
                 done_at: None,
             });
+        }
+        self.update_file(|file| {
+            file.messages.extend(to_store);
         })
     }
 
-    /// Take undelivered messages, marking them delivered, and mark earlier delivered messages done.
-    pub(crate) fn take_messages(&self) -> Res<Vec<WorkspaceMessage>> {
-        if self
-            .read_file()?
-            .messages
-            .iter()
-            .all(|m| m.delivered_at.is_some() && m.done_at.is_some())
-        {
+    /// Take undelivered messages matching `agent`, marking them delivered, and mark earlier
+    /// delivered messages matching `agent` done.
+    pub(crate) fn take_messages(&self, agent: Option<&str>) -> Res<Vec<WorkspaceMessage>> {
+        if self.read_file()?.messages.iter().all(|m| {
+            !message_matches_listener(m.to.as_deref(), agent)
+                || (m.delivered_at.is_some() && m.done_at.is_some())
+        }) {
             return Ok(vec![]);
         }
         let now = chrono::Local::now().fixed_offset();
         let mut taken = vec![];
         self.update_file(|file| {
             for message in &mut file.messages {
+                if !message_matches_listener(message.to.as_deref(), agent) {
+                    continue;
+                }
                 if message.delivered_at.is_some() && message.done_at.is_none() {
                     message.done_at = Some(now);
                 } else if message.delivered_at.is_none() {
@@ -400,6 +434,7 @@ impl WorkspaceThreads {
                         from: self.reviewer.clone(),
                         body: message.body.clone(),
                         thread: message.thread.clone(),
+                        to: message.to.clone(),
                     });
                 }
             }
@@ -497,18 +532,19 @@ impl WorkspaceThreads {
                     "<thread-id>",
                 ),
             };
+            let agent_name = message.to.as_deref().unwrap_or("<your-name>");
             out += &format!(
                 "\nWhile you work, show your progress in the thread at each step, not only at the start, \
                  with what you have done so far, and what you are doing now, on stdin. Each progress \
                  replaces the last, and your reply replaces it:\n\n\
                  ```sh\n\
-                 delta tui threads progress {thread} {target} --agent <your-name> <<'EOF'\n\
+                 delta tui threads progress {thread} {target} --agent {agent_name} <<'EOF'\n\
                  🤖 <your progress>\n\
                  EOF\n\
                  ```\n\
                  \nTo answer, {what}, with the reply on stdin:\n\n\
                  ```sh\n\
-                 delta tui threads reply {thread} {target} --agent <your-name> <<'EOF'\n\
+                 delta tui threads reply {thread} {target} --agent {agent_name} <<'EOF'\n\
                  🤖 <your reply>\n\
                  EOF\n\
                  ```\n"
@@ -620,6 +656,10 @@ impl ThreadsBackend for WorkspaceThreads {
 
     fn comment(&self, path: &str, (_side, line): (Side, u32), body: &str) -> Res<String> {
         self.add_comment(path, line, body)
+    }
+
+    fn comment_file(&self, path: &str, body: &str) -> Res<String> {
+        self.add_file_comment(path, body)
     }
 
     fn edit_comment(

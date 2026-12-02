@@ -1344,9 +1344,90 @@ fn pick_and_send_prompt(app: &mut App, term: &mut Term) -> Res<()> {
     send_named_prompt(app, term, &chosen)
 }
 
-/// Send an agent a message about the thread under the cursor, or else the whole PR: with
-/// `send-message-command`, or else by leaving it for `delta tui review listen`. Pressing `@`
-/// again while the prompt is empty (`@@`) opens the canned prompt picker.
+/// Unique sorted names of agents currently listening for this repository/target.
+fn listening_agent_names(app: &App, threads: &OpenThreads) -> Vec<String> {
+    let Some(repo) = app.state.repo.as_ref() else {
+        return vec![];
+    };
+    let Some(head) = threads
+        .backend
+        .as_local()
+        .map(|local| local.head().to_owned())
+        .or_else(|| pr::local::current_branch(repo).ok())
+    else {
+        return vec![];
+    };
+    let base = if threads.backend.as_workspace().is_some() {
+        Some(head.as_str())
+    } else {
+        threads.backend.as_local().map(|local| local.base())
+    };
+    let mut names: Vec<String> = pr::local::active_listeners(repo.commondir(), &head, base)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|l| l.agent)
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// If the cursor in `value` (at char index `cursor`) is at the end of an `@<prefix>` token
+/// (where `@` is at the start of `value` or preceded by whitespace), return `(at_byte, cursor_byte,
+/// prefix)`.
+fn mention_prefix_at_cursor(value: &str, cursor: usize) -> Option<(usize, usize, &str)> {
+    let cursor_byte = value
+        .char_indices()
+        .nth(cursor)
+        .map_or(value.len(), |(b, _)| b);
+    let before = &value[..cursor_byte];
+    let at_byte = before.rfind('@')?;
+    if at_byte > 0 && !before.as_bytes()[at_byte - 1].is_ascii_whitespace() {
+        return None;
+    }
+    let prefix = &before[at_byte + 1..];
+    if !prefix
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return None;
+    }
+    Some((at_byte, cursor_byte, prefix))
+}
+
+/// Update `app.state.prompt.data.completions` for any `@<prefix>` at the cursor.
+fn update_mention_completions(app: &mut App, agents: &[String]) {
+    let matches = mention_prefix_at_cursor(
+        &app.state.prompt.state.value,
+        app.state.prompt.state.position(),
+    )
+    .map(|(_, _, prefix)| {
+        let lower = prefix.to_ascii_lowercase();
+        agents
+            .iter()
+            .filter(|name| name.to_ascii_lowercase().starts_with(&lower))
+            .map(|name| format!("@{name}"))
+            .collect::<Vec<_>>()
+    })
+    .unwrap_or_default();
+    if let Some(data) = app.state.prompt.data.as_mut() {
+        data.completions = matches;
+        data.completion_index = 0;
+    }
+}
+
+/// Active Tab-cycling state for `@agent` completion in the message prompt.
+struct CompletionCycle {
+    start: usize,
+    end: usize,
+    matches: Vec<String>,
+    index: usize,
+}
+
+/// Send an agent a message about the thread under the cursor, or else the whole PR/workspace:
+/// with `send-message-command`, or else by leaving it for `delta tui threads listen`. Typing `/`
+/// on an empty prompt (`@/`) opens the canned prompt picker; typing `@<prefix>` completes active
+/// listening agent names on `Tab`.
 pub(crate) struct MessageAgent;
 impl OpTrait for MessageAgent {
     fn get_action(&self, target: &ItemData) -> Option<Action> {
@@ -1384,6 +1465,16 @@ impl OpTrait for MessageAgent {
                 Some(_) => "Please respond to this thread",
                 None => "Please respond to the comments",
             };
+            let agents = Rc::new(listening_agent_names(app, &threads));
+            let agents_for_key = Rc::clone(&agents);
+            let agents_for_edit = Rc::clone(&agents);
+            let cycle: Rc<std::cell::RefCell<Option<CompletionCycle>>> =
+                Rc::new(std::cell::RefCell::new(None));
+            let cycle_for_key = Rc::clone(&cycle);
+            let cycle_for_edit = Rc::clone(&cycle);
+            let just_completed = Rc::new(std::cell::Cell::new(false));
+            let just_completed_for_key = Rc::clone(&just_completed);
+            let just_completed_for_edit = Rc::clone(&just_completed);
             let open_picker = Rc::new(std::cell::Cell::new(false));
             let picker_flag = Rc::clone(&open_picker);
             let body = match app.prompt(
@@ -1394,7 +1485,7 @@ impl OpTrait for MessageAgent {
                     history: Some(HistoryKind::AgentMessage),
                     on_key: Some(Box::new(move |app, key| {
                         if app.state.prompt.state.value.is_empty()
-                            && key.code == crossterm::event::KeyCode::Char('@')
+                            && key.code == crossterm::event::KeyCode::Char('/')
                             && matches!(
                                 key.modifiers,
                                 crossterm::event::KeyModifiers::NONE
@@ -1405,7 +1496,100 @@ impl OpTrait for MessageAgent {
                             app.state.prompt.state.status = crate::text_input::Status::Aborted;
                             return KeyUse::Taken;
                         }
+                        if matches!(
+                            key.code,
+                            crossterm::event::KeyCode::Tab | crossterm::event::KeyCode::BackTab
+                        ) && !agents_for_key.is_empty()
+                        {
+                            let backward = key.code == crossterm::event::KeyCode::BackTab;
+                            let cur_pos = app.state.prompt.state.position();
+                            let cur_byte = app
+                                .state
+                                .prompt
+                                .state
+                                .value
+                                .char_indices()
+                                .nth(cur_pos)
+                                .map_or(app.state.prompt.state.value.len(), |(b, _)| b);
+                            let mut cycle_ref = cycle_for_key.borrow_mut();
+                            if let Some(ref mut state) = *cycle_ref
+                                && cur_byte == state.end
+                                && !state.matches.is_empty()
+                            {
+                                state.index = if backward {
+                                    (state.index + state.matches.len() - 1) % state.matches.len()
+                                } else {
+                                    (state.index + 1) % state.matches.len()
+                                };
+                                let replacement = format!("{} ", state.matches[state.index]);
+                                app.state
+                                    .prompt
+                                    .state
+                                    .value
+                                    .replace_range(state.start..state.end, &replacement);
+                                state.end = state.start + replacement.len();
+                                let new_char_pos =
+                                    app.state.prompt.state.value[..state.end].chars().count();
+                                app.state.prompt.state.move_to(new_char_pos);
+                                if let Some(data) = app.state.prompt.data.as_mut() {
+                                    data.completion_index = state.index;
+                                }
+                                just_completed_for_key.set(true);
+                                return KeyUse::Taken;
+                            }
+                            if let Some((at_byte, cursor_byte, prefix)) =
+                                mention_prefix_at_cursor(&app.state.prompt.state.value, cur_pos)
+                            {
+                                let lower = prefix.to_ascii_lowercase();
+                                let matches: Vec<String> = agents_for_key
+                                    .iter()
+                                    .filter(|name| name.to_ascii_lowercase().starts_with(&lower))
+                                    .map(|name| format!("@{name}"))
+                                    .collect();
+                                if !matches.is_empty() {
+                                    let index = if backward { matches.len() - 1 } else { 0 };
+                                    let replacement = format!("{} ", matches[index]);
+                                    app.state
+                                        .prompt
+                                        .state
+                                        .value
+                                        .replace_range(at_byte..cursor_byte, &replacement);
+                                    let new_end = at_byte + replacement.len();
+                                    let new_char_pos =
+                                        app.state.prompt.state.value[..new_end].chars().count();
+                                    app.state.prompt.state.move_to(new_char_pos);
+                                    if matches.len() > 1 {
+                                        if let Some(data) = app.state.prompt.data.as_mut() {
+                                            data.completions = matches.clone();
+                                            data.completion_index = index;
+                                        }
+                                        *cycle_ref = Some(CompletionCycle {
+                                            start: at_byte,
+                                            end: new_end,
+                                            matches,
+                                            index,
+                                        });
+                                    } else {
+                                        if let Some(data) = app.state.prompt.data.as_mut() {
+                                            data.completions.clear();
+                                            data.completion_index = 0;
+                                        }
+                                        *cycle_ref = None;
+                                    }
+                                    just_completed_for_key.set(true);
+                                    return KeyUse::Taken;
+                                }
+                            }
+                        }
+                        *cycle_for_key.borrow_mut() = None;
                         KeyUse::Typed
+                    })),
+                    on_edit: Some(Box::new(move |app, _| {
+                        if just_completed_for_edit.replace(false) {
+                            return;
+                        }
+                        *cycle_for_edit.borrow_mut() = None;
+                        update_mention_completions(app, &agents_for_edit);
                     })),
                     ..Default::default()
                 },
@@ -1578,8 +1762,9 @@ impl OpTrait for WriteComment {
             // The PR's summary has no line to comment on, but from it `i` goes back to a box
             // being written, as from a file's row.
             ItemData::PrSummary => None,
-            // A file's row has no line to comment on, but from it, as from any row of a diff,
-            // `i` goes back to a box being written.
+            ItemData::Delta { diff, file_i, .. } => Some(EditorTarget::File {
+                path: pr::file_path(diff, *file_i),
+            }),
             _ => {
                 let (diff, file_i) = file_of(target)?;
                 line_of(target).map(|line| EditorTarget::Line {
@@ -1884,6 +2069,7 @@ fn post_comment(app: &mut App, term: &mut Term, and_message: bool) -> Res<()> {
     let message = match &target {
         EditorTarget::Reply { thread_id } => pr.backend.reply(thread_id, &body)?.to_owned(),
         EditorTarget::Line { path, line } => pr.backend.comment(path, *line, &body)?,
+        EditorTarget::File { path } => pr.backend.comment_file(path, &body)?,
         EditorTarget::Edit {
             thread_id,
             comment_id,
@@ -1921,13 +2107,35 @@ fn post_comment(app: &mut App, term: &mut Term, and_message: bool) -> Res<()> {
                         && t.comments.last().is_some_and(|c| c.body == body)
                 })
                 .map(|t| t.id.clone()),
+            EditorTarget::File { path } => pr
+                .threads
+                .borrow()
+                .iter()
+                .rev()
+                .find(|t| {
+                    t.path == *path
+                        && t.subject == pr::Subject::File
+                        && t.comments.last().is_some_and(|c| c.body == body)
+                })
+                .map(|t| t.id.clone()),
         };
         if pr.backend.as_workspace().is_some()
             || (pr.backend.as_local().is_some() && pr.pr().and_then(|p| p.version.get()).is_some())
         {
+            let mentions = crate::threads::store::parse_mentions(&body);
+            let msg_body = if mentions.is_empty() {
+                "Please respond to this thread".to_owned()
+            } else {
+                let prefix = mentions
+                    .iter()
+                    .map(|m| format!("@{m}"))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                format!("{prefix} Please respond to this thread")
+            };
             send_message_for(
                 &pr,
-                "Please respond to this thread",
+                &msg_body,
                 thread_id.as_deref(),
                 app.state.config.general.send_message_command.as_deref(),
             )?;

@@ -818,10 +818,7 @@ fn i_on_a_file_header_creates_a_file_scoped_thread() {
     setup_notes(&mut ctx);
     let mut app = init_app(&mut ctx);
 
-    ctx.update(
-        &mut app,
-        keys(".notes<enter>ggioverall file note<ctrl+s>"),
-    );
+    ctx.update(&mut app, keys(".notes<enter>ggioverall file note<ctrl+s>"));
 
     let screen = super::pr::screen_text(&ctx);
     assert!(screen.contains("overall file note"), "{screen}");

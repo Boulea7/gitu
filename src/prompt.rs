@@ -12,6 +12,10 @@ pub(crate) struct PromptData {
     /// Drawn alone in front of the line typed on, as less and vim draw `/` for
     /// a search, rather than as a question.
     pub(crate) bare: bool,
+    /// Optional completion candidates shown beneath the prompt (e.g. listening `@agent` names).
+    pub(crate) completions: Vec<String>,
+    /// Which entry in `completions` is currently highlighted.
+    pub(crate) completion_index: usize,
 }
 
 #[derive(Clone)]

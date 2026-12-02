@@ -17,6 +17,10 @@ pub(crate) const VERSION: u32 = 1;
 /// How many lines before and after a comment's line an anchor records.
 pub(crate) const CONTEXT: usize = 3;
 
+/// How many lines before and after a comment's line to quote in markdown (`threads show` and
+/// agent messages).
+pub(crate) const QUOTE_CONTEXT: usize = 5;
+
 /// Status message when a comment or reply is saved as local-only.
 pub(crate) const ADDED_LOCAL: &str = "Comment added, local-only";
 
@@ -103,6 +107,10 @@ pub(crate) struct StoredMessage {
     /// The thread the message is about, if it is about one rather than the whole target.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<String>,
+    /// The specific agent this message is directed to (from `@name` in `body`), or none if any
+    /// listener may claim it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
     /// For a PR message, the commits the PR's diff was of when sent (empty for workspace messages).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub commit: String,
@@ -435,9 +443,9 @@ pub(crate) fn quote_from_lines(thread: &Thread, anchor: &Anchor, lines: &[String
         };
     }
     Quote {
-        before: lines[(start - 1).saturating_sub(CONTEXT)..start - 1].to_vec(),
+        before: lines[(start - 1).saturating_sub(QUOTE_CONTEXT)..start - 1].to_vec(),
         text: lines[start - 1..end].to_vec(),
-        after: lines[end..(end + CONTEXT).min(lines.len())].to_vec(),
+        after: lines[end..(end + QUOTE_CONTEXT).min(lines.len())].to_vec(),
     }
 }
 
@@ -530,11 +538,63 @@ pub(crate) fn undeliver_messages(messages: &mut [StoredMessage], message_ids: &[
     }
 }
 
-/// Run `command`, `send-message-command`, in `dir`, with `{branch}` filled in (empty if none)
-/// and `message` on its stdin.
+/// Extract unique `@<name>` agent mentions from `text`, preserving order.
+/// A mention starts with `@` at the beginning of `text` or after whitespace, followed by one or
+/// more ASCII alphanumeric, `_`, or `-` characters.
+pub(crate) fn parse_mentions(text: &str) -> Vec<String> {
+    let mut mentions = Vec::new();
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let at_word_start = i == 0 || bytes[i - 1].is_ascii_whitespace();
+        if at_word_start && bytes[i] == b'@' {
+            let start = i + 1;
+            let mut end = start;
+            while end < bytes.len()
+                && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'-')
+            {
+                end += 1;
+            }
+            if end > start {
+                let name = &text[start..end];
+                if !mentions.iter().any(|m: &String| m == name) {
+                    mentions.push(name.to_owned());
+                }
+            }
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    mentions
+}
+
+/// Recipients for a message `body`: one `Some(name)` per unique `@name` mention, or `vec![None]`
+/// when untargeted.
+pub(crate) fn message_recipients(body: &str) -> Vec<Option<String>> {
+    let mentions = parse_mentions(body);
+    if mentions.is_empty() {
+        vec![None]
+    } else {
+        mentions.into_iter().map(Some).collect()
+    }
+}
+
+/// Whether a stored message directed to `to` should be claimed/completed by a listener with
+/// `--agent` `agent`.
+pub(crate) fn message_matches_listener(to: Option<&str>, agent: Option<&str>) -> bool {
+    match to {
+        None => true,
+        Some(target) => agent == Some(target),
+    }
+}
+
+/// Run `command`, `send-message-command`, in `dir`, with `{branch}` and `{agent}` filled in
+/// (empty if none) and `message` on its stdin.
 pub(crate) fn run_send_message_command_in(
     dir: &Path,
     branch: Option<&str>,
+    agent: Option<&str>,
     command: &str,
     message: &str,
 ) -> Res<()> {
@@ -548,7 +608,12 @@ pub(crate) fn run_send_message_command_in(
     let branch_quoted = branch
         .map(|b| shell_words::quote(b).into_owned())
         .unwrap_or_default();
-    let command = command.replace("{branch}", &branch_quoted);
+    let agent_quoted = agent
+        .map(|a| shell_words::quote(a).into_owned())
+        .unwrap_or_default();
+    let command = command
+        .replace("{branch}", &branch_quoted)
+        .replace("{agent}", &agent_quoted);
     let mut child = Command::new("sh")
         .arg("-c")
         .arg(&command)

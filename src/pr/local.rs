@@ -16,10 +16,11 @@ use super::{
 };
 use crate::threads::{
     store::{
-        ADDED_LOCAL, Anchor, CONTEXT, HAS_REPLIES, ImportPayload, Lock, MarkdownThread, Quote,
-        StoredComment, StoredMessage, StoredThread, VERSION, build_anchor, locate, merge_imported,
-        new_id, prepare_import, replace_unfinished, run_send_message_command_in, threads_markdown,
-        undeliver_messages, working_messages, write_json_locked,
+        ADDED_LOCAL, Anchor, HAS_REPLIES, ImportPayload, Lock, MarkdownThread, QUOTE_CONTEXT,
+        Quote, StoredComment, StoredMessage, StoredThread, VERSION, build_anchor, locate,
+        merge_imported, message_matches_listener, message_recipients, new_id, prepare_import,
+        replace_unfinished, run_send_message_command_in, threads_markdown, undeliver_messages,
+        working_messages, write_json_locked,
     },
     workspace::{WorkspaceMessage, WorkspaceThreads},
 };
@@ -1865,9 +1866,9 @@ impl LocalBackend {
             )));
         }
         Ok(Quote {
-            before: lines[(start - 1).saturating_sub(CONTEXT)..start - 1].to_vec(),
+            before: lines[(start - 1).saturating_sub(QUOTE_CONTEXT)..start - 1].to_vec(),
             text: lines[start - 1..end].to_vec(),
-            after: lines[end..(end + CONTEXT).min(lines.len())].to_vec(),
+            after: lines[end..(end + QUOTE_CONTEXT).min(lines.len())].to_vec(),
         })
     }
 
@@ -1894,7 +1895,12 @@ impl LocalBackend {
         }
         out += &threads;
         if !deleted {
-            out += &answer_markdown(&message.head, &message.base, message.thread.as_deref());
+            out += &answer_markdown(
+                &message.head,
+                &message.base,
+                message.thread.as_deref(),
+                message.to.as_deref(),
+            );
         }
         Ok(out)
     }
@@ -1924,56 +1930,69 @@ impl LocalBackend {
                 "Couldn't send the message: the PR has no thread {thread}"
             )));
         }
-        let id = new_id();
         let now = chrono::Local::now().fixed_offset();
-        let delivered_at = match command {
-            Some(command) => {
-                let message = Message {
-                    id: id.clone(),
-                    from: self.reviewer.clone(),
-                    head: self.head.clone(),
-                    base: self.base.clone(),
-                    body: body.to_owned(),
-                    thread: thread.map(str::to_owned),
-                    version: *version,
-                };
-                self.run_send_message_command(command, &self.message_markdown(&message)?)?;
-                Some(now)
-            }
-            None => None,
-        };
-        self.store.update(|file| {
-            file.messages.push(StoredMessage {
+        let mut to_store = Vec::new();
+        for to in message_recipients(body) {
+            let id = new_id();
+            let delivered_at = match command {
+                Some(command) => {
+                    let message = Message {
+                        id: id.clone(),
+                        from: self.reviewer.clone(),
+                        head: self.head.clone(),
+                        base: self.base.clone(),
+                        body: body.to_owned(),
+                        thread: thread.map(str::to_owned),
+                        to: to.clone(),
+                        version: *version,
+                    };
+                    self.run_send_message_command(
+                        command,
+                        to.as_deref(),
+                        &self.message_markdown(&message)?,
+                    )?;
+                    Some(now)
+                }
+                None => None,
+            };
+            to_store.push(StoredMessage {
                 id,
                 body: body.to_owned(),
                 thread: thread.map(str::to_owned),
+                to,
                 commit: version.head.to_string(),
                 merge_base: version.merge_base.to_string(),
                 created_at: now,
                 delivered_at,
                 done_at: None,
             });
+        }
+        self.store.update(|file| {
+            file.messages.extend(to_store);
         })
     }
 
-    /// Run `command`, `send-message-command`, in the repository's root, with `{branch}` filled
-    /// in and `message` on its stdin.
-    fn run_send_message_command(&self, command: &str, message: &str) -> Res<()> {
+    /// Run `command`, `send-message-command`, in the repository's root, with `{branch}` and
+    /// `{agent}` filled in and `message` on its stdin.
+    fn run_send_message_command(
+        &self,
+        command: &str,
+        agent: Option<&str>,
+        message: &str,
+    ) -> Res<()> {
         let dir = self.repo.workdir().ok_or(Error::NoRepoWorkdir)?;
-        run_send_message_command_in(dir, Some(&self.head), command, message)
+        run_send_message_command_in(dir, Some(&self.head), agent, command, message)
     }
 
-    /// The messages to agents that no `listen` has printed, marked printed. Those printed before
-    /// are marked done, as the agent listening again has done what they asked.
-    pub(crate) fn take_messages(&self) -> Res<Vec<Message>> {
+    /// The messages to agents matching `agent` that no `listen` has printed, marked printed.
+    /// Those printed before (matching `agent`) are marked done, as the agent listening again has
+    /// done what they asked.
+    pub(crate) fn take_messages(&self, agent: Option<&str>) -> Res<Vec<Message>> {
         // Looked for first without writing, which would wake every listener.
-        if self
-            .store
-            .read()?
-            .messages
-            .iter()
-            .all(|m| m.delivered_at.is_some() && m.done_at.is_some())
-        {
+        if self.store.read()?.messages.iter().all(|m| {
+            !message_matches_listener(m.to.as_deref(), agent)
+                || (m.delivered_at.is_some() && m.done_at.is_some())
+        }) {
             return Ok(vec![]);
         }
         let now = chrono::Local::now().fixed_offset();
@@ -1981,6 +2000,9 @@ impl LocalBackend {
         let mut unreadable = None;
         self.store.update(|file| {
             for message in &mut file.messages {
+                if !message_matches_listener(message.to.as_deref(), agent) {
+                    continue;
+                }
                 if message.delivered_at.is_some() && message.done_at.is_none() {
                     message.done_at = Some(now);
                 } else if message.delivered_at.is_none() {
@@ -2000,6 +2022,7 @@ impl LocalBackend {
                         base: self.base.clone(),
                         body: message.body.clone(),
                         thread: message.thread.clone(),
+                        to: message.to.clone(),
                     });
                 }
             }
@@ -2697,6 +2720,36 @@ impl ThreadsBackend for LocalBackend {
         })
     }
 
+    fn comment_file(&self, path: &str, body: &str) -> Res<String> {
+        let head = self.branch_commit(&self.head)?.to_string();
+        let anchor = Anchor {
+            path: path.to_owned(),
+            side: Side::New,
+            line: 0,
+            start_line: None,
+            commit: head,
+            text: vec![],
+            before: vec![],
+            after: vec![],
+        };
+        let local = self.local.unwrap_or(false);
+        self.add_comment(body, local, |threads, comment| {
+            threads.push(StoredThread {
+                id: new_id(),
+                anchor,
+                subject: Subject::File,
+                resolved: false,
+                github: None,
+                comments: vec![comment],
+            });
+            true
+        })?;
+        Ok(match local {
+            true => ADDED_LOCAL.to_owned(),
+            false => ADDED.to_owned(),
+        })
+    }
+
     /// A draft comment is edited locally; the user's own comment in a review copied from GitHub
     /// is edited on GitHub, and the PR's reviews fetched again.
     fn edit_comment(
@@ -3094,15 +3147,15 @@ impl ListenTarget {
         }
     }
 
-    fn take_messages(&self) -> Res<Vec<ListenedMessage>> {
+    fn take_messages(&self, agent: Option<&str>) -> Res<Vec<ListenedMessage>> {
         match self {
             ListenTarget::Workspace(ws) => Ok(ws
-                .take_messages()?
+                .take_messages(agent)?
                 .into_iter()
                 .map(ListenedMessage::Workspace)
                 .collect()),
             ListenTarget::Pr(pr) => Ok(pr
-                .take_messages()?
+                .take_messages(agent)?
                 .into_iter()
                 .map(ListenedMessage::Pr)
                 .collect()),
@@ -3143,8 +3196,12 @@ impl ListenTarget {
     }
 }
 
-/// Wait for undelivered messages in any of `targets`, watching each target's store directory.
-pub(crate) fn wait_for_messages(targets: &[ListenTarget]) -> Res<Vec<(usize, ListenedMessage)>> {
+/// Wait for undelivered messages matching `agent` in any of `targets`, watching each target's
+/// store directory.
+pub(crate) fn wait_for_messages(
+    targets: &[ListenTarget],
+    agent: Option<&str>,
+) -> Res<Vec<(usize, ListenedMessage)>> {
     let mut dirs: Vec<PathBuf> = vec![];
     for target in targets {
         let dir = target.store_dir();
@@ -3180,7 +3237,7 @@ pub(crate) fn wait_for_messages(targets: &[ListenTarget]) -> Res<Vec<(usize, Lis
     loop {
         let mut messages = vec![];
         for (i, target) in targets.iter().enumerate() {
-            messages.extend(target.take_messages()?.into_iter().map(|m| (i, m)));
+            messages.extend(target.take_messages(agent)?.into_iter().map(|m| (i, m)));
         }
         if !messages.is_empty() {
             return Ok(messages);
@@ -3200,7 +3257,7 @@ pub(crate) fn wait_for_messages(targets: &[ListenTarget]) -> Res<Vec<(usize, Lis
 /// How to answer a message to an agent on the PR `head` into `base`: by replying,
 /// local-only, in `thread`, or in any thread for a message about the whole PR. The agent's name
 /// is left for the agent to fill in.
-fn answer_markdown(head: &str, base: &str, thread: Option<&str>) -> String {
+fn answer_markdown(head: &str, base: &str, thread: Option<&str>, to: Option<&str>) -> String {
     let (what, thread) = match thread {
         Some(thread) => ("reply in the thread", thread),
         None => (
@@ -3208,18 +3265,19 @@ fn answer_markdown(head: &str, base: &str, thread: Option<&str>) -> String {
             "<thread-id>",
         ),
     };
+    let agent_name = to.unwrap_or("<your-name>");
     format!(
         "\nWhile you work, show your progress in the thread at each step, not only at the start, \
          with what you have done so far, and what you are doing now, on stdin. Each progress \
          replaces the last, and your reply replaces it:\n\n\
          ```sh\n\
-         delta tui threads progress {thread} --head {head} --base {base} --agent <your-name> <<'EOF'\n\
+         delta tui threads progress {thread} --head {head} --base {base} --agent {agent_name} <<'EOF'\n\
          🤖 <your progress>\n\
          EOF\n\
          ```\n\
          \nTo answer, {what}, local-only, with the reply on stdin:\n\n\
          ```sh\n\
-         delta tui threads reply {thread} --head {head} --base {base} --local --agent <your-name> <<'EOF'\n\
+         delta tui threads reply {thread} --head {head} --base {base} --local --agent {agent_name} <<'EOF'\n\
          🤖 <your reply>\n\
          EOF\n\
          ```\n"
@@ -3256,6 +3314,8 @@ pub(crate) struct Message {
     pub body: String,
     /// The thread the message is about, if it is about one rather than the whole PR.
     pub thread: Option<String>,
+    /// The specific agent this message is directed to, if any.
+    pub to: Option<String>,
     /// The commits the PR's diff was of when the message was sent.
     pub version: Version,
 }

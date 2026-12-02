@@ -20,6 +20,9 @@ pub(crate) trait ThreadsBackend {
     /// Add `body` as a new comment on `line` of the file at `path`, returning what to tell the
     /// user.
     fn comment(&self, path: &str, line: (Side, u32), body: &str) -> Res<String>;
+    /// Add `body` as a new file-scoped comment on the file at `path`, returning what to tell the
+    /// user.
+    fn comment_file(&self, path: &str, body: &str) -> Res<String>;
     /// Change what the comment `comment_id`, in the thread `thread_id`, says to `body`,
     /// returning what to tell the user.
     fn edit_comment(
@@ -161,7 +164,8 @@ pub(crate) struct CommentEditor {
     pub width: usize,
 }
 
-/// What a comment being written is: a reply to a thread, a new comment on a line, or an edit.
+/// What a comment being written is: a reply to a thread, a new comment on a line or file, or an
+/// edit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum EditorTarget {
     Reply {
@@ -170,6 +174,9 @@ pub(crate) enum EditorTarget {
     Line {
         path: String,
         line: (Side, u32),
+    },
+    File {
+        path: String,
     },
     Edit {
         thread_id: String,

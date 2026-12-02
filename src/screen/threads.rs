@@ -52,7 +52,7 @@ pub(crate) fn with_threads(
     };
     let mut editor = pr.editor.borrow_mut();
     let editor_path = match editor.as_ref().map(|editor| &editor.target) {
-        Some(EditorTarget::Line { path, .. }) => Some(path.clone()),
+        Some(EditorTarget::Line { path, .. } | EditorTarget::File { path }) => Some(path.clone()),
         _ => None,
     };
     let paths: HashSet<&str> = threads
@@ -163,6 +163,7 @@ pub(crate) fn with_threads(
             .get(&(path.clone(), line.0, line.1))
             .map(|&i| (i, Some(line.0)))
             .or_else(|| files.get(path).map(|&i| (i, None))),
+        Some(EditorTarget::File { path }) => files.get(path).map(|&i| (i, None)),
         _ => None,
     };
 
@@ -253,7 +254,7 @@ pub(crate) fn with_threads(
                 EditorTarget::Reply { thread_id } | EditorTarget::Edit { thread_id, .. } => {
                     *thread_id == thread.id
                 }
-                EditorTarget::Line { .. } => false,
+                EditorTarget::Line { .. } | EditorTarget::File { .. } => false,
             });
             out.extend(thread_rows(
                 thread,
@@ -1112,6 +1113,7 @@ fn editor_body(
             line: (Side::Old, n),
             ..
         } => format!("New comment on removed line {n}"),
+        EditorTarget::File { .. } => "New comment on file".to_owned(),
         EditorTarget::Edit { .. } => "Edit comment".to_owned(),
     };
     let header = vec![

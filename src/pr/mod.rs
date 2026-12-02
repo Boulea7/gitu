@@ -350,26 +350,40 @@ pub(crate) mod cli {
                                 "Workspace files have no old side".to_owned(),
                             ));
                         }
-                        if !ws.has_line(path, *line)? {
-                            return Err(Error::LocalPr(format!(
-                                "Couldn't comment: {path}:{line} is not a line of {path}"
-                            )));
+                        match line {
+                            Some(line) => {
+                                if !ws.has_line(path, *line)? {
+                                    return Err(Error::LocalPr(format!(
+                                        "Couldn't comment: {path}:{line} is not a line of {path}"
+                                    )));
+                                }
+                                ws.add_comment(path, *line, &body)?;
+                            }
+                            None => {
+                                ws.add_file_comment(path, &body)?;
+                            }
                         }
-                        ws.add_comment(path, *line, &body)?;
                         Ok(())
                     }
                     CliTarget::Pr(pr) => {
                         let pr = with_bucket(*pr, *local, *draft);
-                        let (side, old) = match side {
-                            ReviewSide::New => (Side::New, ""),
-                            ReviewSide::Old => (Side::Old, " (old side)"),
-                        };
-                        if !pr.in_diff(path, (side, *line))? {
-                            return Err(Error::LocalPr(format!(
-                                "Couldn't comment: {path}:{line}{old} is not in the PR's diff"
-                            )));
+                        match line {
+                            Some(line) => {
+                                let (side, old) = match side {
+                                    ReviewSide::New => (Side::New, ""),
+                                    ReviewSide::Old => (Side::Old, " (old side)"),
+                                };
+                                if !pr.in_diff(path, (side, *line))? {
+                                    return Err(Error::LocalPr(format!(
+                                        "Couldn't comment: {path}:{line}{old} is not in the PR's diff"
+                                    )));
+                                }
+                                pr.comment(path, (side, *line), &body)?;
+                            }
+                            None => {
+                                pr.comment_file(path, &body)?;
+                            }
                         }
-                        pr.comment(path, (side, *line), &body)?;
                         Ok(())
                     }
                 }
@@ -586,7 +600,7 @@ pub(crate) mod cli {
                         }
                     }
                 };
-                let messages = super::local::wait_for_messages(&targets)?;
+                let messages = super::local::wait_for_messages(&targets, agent.as_deref())?;
                 // Made waiting again if they can't be printed, so that none is lost.
                 let printed = messages
                     .iter()

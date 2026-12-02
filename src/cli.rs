@@ -223,9 +223,9 @@ pub enum ThreadsCommand {
         /// The file's path, relative to the project root / repository root.
         #[clap(long)]
         path: String,
-        /// The line number (1-based).
+        /// The line number (1-based). Omit to create a file-scoped thread.
         #[clap(long)]
-        line: u32,
+        line: Option<u32>,
         #[clap(long, value_enum, default_value_t = ReviewSide::New)]
         side: ReviewSide,
         /// The name of the agent writing the comment, shown with it.

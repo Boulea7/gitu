@@ -209,6 +209,26 @@ fn layout_prompt<'a>(layout: &mut UiTree<'a>, state: &'a State, width: usize) {
         layout_cursor(layout, at_cursor);
         layout_span(layout, (after.into(), Style::new()));
     });
+    if !prompt_data.completions.is_empty() {
+        let selected_style = prompt_style.patch(Style {
+            add_modifier: Modifier::REVERSED,
+            ..Style::new()
+        });
+        layout.row(opts(), |layout| {
+            layout_span(layout, ("  ".into(), Style::new()));
+            for (i, item) in prompt_data.completions.iter().enumerate() {
+                if i > 0 {
+                    layout_span(layout, ("  ".into(), Style::new()));
+                }
+                let style = if i == prompt_data.completion_index {
+                    selected_style
+                } else {
+                    prompt_style
+                };
+                layout_span(layout, (item.as_str().into(), style));
+            }
+        });
+    }
 }
 
 /// Draws the cursor over the char it's on, so that it takes up no width of its
