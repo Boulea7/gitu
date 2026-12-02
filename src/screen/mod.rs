@@ -260,6 +260,9 @@ pub(crate) struct Screen {
     /// Whether to show changes as difftastic sees them, pushed down from the app as the
     /// context is.
     pub(crate) difftastic: bool,
+    /// Whether to render newly added markdown files in diffs with `markdown_renderer.command`,
+    /// pushed down from the app as the `markdown` feature is toggled.
+    pub(crate) markdown: bool,
     /// Whether all files were unfolded at once while `difftastic` is on, so difftastic
     /// streams across the whole diff instead of running lazily on unfold.
     difftastic_all: bool,
@@ -352,6 +355,7 @@ impl Screen {
             context: params.context,
             difftastic: params.difftastic,
             difftastic_all: params.difftastic_all,
+            markdown: params.markdown,
             lazy_difftastic: false,
             difftastic_files: HashMap::new(),
             difftastic_prefetch: None,
@@ -408,6 +412,7 @@ impl Screen {
             context: self.context.clone(),
             difftastic: self.difftastic,
             difftastic_all: self.difftastic_all,
+            markdown: self.markdown,
             streaming: self.streaming,
             config: Arc::clone(&self.config),
         }
@@ -2546,6 +2551,7 @@ mod tests {
                 context: None,
                 difftastic: false,
                 difftastic_all: false,
+                markdown: false,
                 streaming: false,
                 config: Default::default(),
             },
@@ -2576,6 +2582,7 @@ mod tests {
                 context: None,
                 difftastic: false,
                 difftastic_all: false,
+                markdown: false,
                 streaming: false,
                 config: Default::default(),
             },
@@ -2762,6 +2769,7 @@ mod tests {
                 context: None,
                 difftastic: false,
                 difftastic_all: false,
+                markdown: false,
                 streaming: false,
                 config: Default::default(),
             },

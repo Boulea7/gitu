@@ -267,19 +267,6 @@ fn whole_file_patch(path: &str, text: &str) -> String {
     patch
 }
 
-/// Whether `path` has a markdown file extension.
-fn is_markdown_path(path: &str) -> bool {
-    std::path::Path::new(path)
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| {
-            matches!(
-                ext.to_ascii_lowercase().as_str(),
-                "md" | "markdown" | "mdown" | "mkd"
-            )
-        })
-}
-
 /// Where the rows come from each time the screen is rebuilt.
 enum Source {
     /// A question git can be put again, gitu having found the command that
@@ -456,8 +443,9 @@ impl Source {
                 };
                 let raw = whole_file_content(disk_path, display_path)?;
                 let patch = whole_file_patch(display_path, &raw);
-                if is_markdown_path(display_path)
+                if crate::diff_renderer::is_markdown_path(display_path)
                     && !config.general.markdown_renderer.command.is_empty()
+                    && !params.features.iter().any(|f| f == "-markdown")
                 {
                     let renderer = crate::diff_renderer::markdown_renderer_command(
                         &config.general.markdown_renderer.command,
@@ -684,6 +672,7 @@ fn built(
                 let folded_to_stat_rows = fold && headed_by_stat;
                 let drawn = items::drawn_diff_items(
                     config,
+                    params,
                     &diff,
                     snapshot.rendered.as_deref(),
                     !snapshot.done && !folded_to_stat_rows,
@@ -870,6 +859,7 @@ mod tests {
                 context: None,
                 difftastic: false,
                 difftastic_all: false,
+                markdown: false,
                 streaming: false,
                 config: Default::default(),
             },
@@ -1264,6 +1254,7 @@ mod tests {
                 context: None,
                 difftastic: false,
                 difftastic_all: false,
+                markdown: false,
                 streaming: false,
                 config: Default::default(),
             },

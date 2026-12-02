@@ -411,6 +411,60 @@ pub(crate) fn renderer_command(
     Some(command)
 }
 
+/// Whether `path` has a markdown file extension.
+pub(crate) fn is_markdown_path(path: &str) -> bool {
+    std::path::Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| {
+            matches!(
+                e.to_ascii_lowercase().as_str(),
+                "md" | "markdown" | "mdown" | "mkd"
+            )
+        })
+}
+
+/// Check that the configured markdown renderer command can be started.
+pub(crate) fn check_markdown(command: &[String]) -> Result<(), String> {
+    let Some((program, args)) = command.split_first() else {
+        return Err(
+            "No command runs the markdown renderer: set general.markdown_renderer.command"
+                .to_owned(),
+        );
+    };
+    match Command::new(program)
+        .args(args)
+        .arg("--version")
+        .env("OSC1717", OSC1717_ADVERTISED)
+        .output()
+    {
+        Ok(output) if output.status.success() => Ok(()),
+        Ok(output) => Err(format!("{program} --version exited with {}", output.status)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!(
+            "markdown renderer could not be started as {program}: program not found"
+        )),
+        Err(e) => Err(format!(
+            "markdown renderer could not be started as {program}: {e}"
+        )),
+    }
+}
+
+/// Run the markdown renderer command on raw markdown `input` for `file_path` at `params`'s width.
+pub(crate) fn run_markdown(
+    command: &[String],
+    input: &str,
+    params: &crate::items::RenderParams,
+    file_path: &str,
+) -> Result<Option<String>, String> {
+    let Some(program) = command.first() else {
+        return Ok(None);
+    };
+    let Some(command) = markdown_renderer_command(command, params, file_path) else {
+        return Ok(None);
+    };
+    run_command(program, command, Some(input))
+}
+
 /// `command` as a markdown renderer process for `file_path` at `params`'s width, speaking OSC 1717.
 pub(crate) fn markdown_renderer_command(
     command: &[String],

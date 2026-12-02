@@ -448,6 +448,7 @@ fn a_letter_in_the_feature_list_sets_the_selected_features_key() {
         [
             ("difftastic".into(), '*'),
             ("line-numbers".into(), 'L'),
+            ("markdown".into(), '#'),
             ("side-by-side".into(), 't')
         ]
     );
@@ -463,7 +464,11 @@ fn the_same_letter_again_unsets_the_key() {
     assert!(app.state.features.is_empty());
     assert_eq!(
         saved_feature_keys(&path),
-        [("difftastic".into(), '*'), ("line-numbers".into(), 'L')]
+        [
+            ("difftastic".into(), '*'),
+            ("line-numbers".into(), 'L'),
+            ("markdown".into(), '#')
+        ]
     );
 }
 
@@ -483,6 +488,7 @@ fn another_letter_replaces_the_key() {
         [
             ("difftastic".into(), '*'),
             ("line-numbers".into(), 'L'),
+            ("markdown".into(), '#'),
             ("side-by-side".into(), 'w')
         ]
     );
@@ -498,7 +504,11 @@ fn a_key_set_for_one_feature_is_taken_from_another() {
     assert_eq!(&*app.state.features, ["line-numbers".to_string()]);
     assert_eq!(
         saved_feature_keys(&path),
-        [("difftastic".into(), '*'), ("line-numbers".into(), 't')]
+        [
+            ("difftastic".into(), '*'),
+            ("line-numbers".into(), 't'),
+            ("markdown".into(), '#')
+        ]
     );
 }
 
@@ -513,6 +523,7 @@ fn the_default_features_have_keys_by_default() {
         [
             ("difftastic".into(), '*'),
             ("line-numbers".into(), 'L'),
+            ("markdown".into(), '#'),
             ("side-by-side".into(), 'S')
         ]
     );
@@ -538,7 +549,11 @@ fn a_default_key_unset_in_the_list_stays_unset() {
     ctx.update(&mut app, keys("HS<esc>"));
     assert_eq!(
         saved_feature_keys(&path),
-        [("difftastic".into(), '*'), ("line-numbers".into(), 'L')]
+        [
+            ("difftastic".into(), '*'),
+            ("line-numbers".into(), 'L'),
+            ("markdown".into(), '#')
+        ]
     );
 }
 
@@ -652,6 +667,7 @@ fn the_feature_list_offers_every_feature_by_default_and_h_opens_it() {
             "line-numbers",
             "plus-minus-markers",
             "difftastic",
+            "markdown",
             "*"
         ]
     );

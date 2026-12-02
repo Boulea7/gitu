@@ -16,7 +16,7 @@ expression: ctx.redact_buffer()
    L line-numbers                                                               |
      plus-minus-markers                                                         |
    * difftastic                                                                 |
-                                                                                |
+   # markdown                                                                   |
                                                                                 |
                                                                                 |
                                                                                 |

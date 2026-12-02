@@ -75,7 +75,7 @@ status_cursor_on_changes = true
 # changes as difftastic sees them, from the syntax of the code (see
 # difftastic.command). delta itself only applies the styles your git config
 # gives the feature, if any, as [delta "difftastic"].
-diff_renderer.features = ["side-by-side", "line-numbers", "plus-minus-markers", "difftastic", "*"]
+diff_renderer.features = ["side-by-side", "line-numbers", "plus-minus-markers", "difftastic", "markdown", "*"]
 
 # Top-level keys that toggle features, run commands or open views (`commands`
 # and `views` below), by name. A key already bound at the top level is refused. Feature keys in your
@@ -84,7 +84,7 @@ diff_renderer.features = ["side-by-side", "line-numbers", "plus-minus-markers", 
 # again unsets it, and Gitu writes it to git config. In git config:
 #   [delta]
 #       feature-key = side-by-side S
-diff_renderer.feature_keys = { side-by-side = "S", line-numbers = "L", difftastic = "*" }
+diff_renderer.feature_keys = { side-by-side = "S", line-numbers = "L", difftastic = "*", markdown = "#" }
 
 # The theme overlaid on your delta configuration, after the features above, as
 # `renderer_themes` sets it. A theme is a feature defined in git config that
@@ -122,7 +122,8 @@ status_log_args = []
 # release of difftastic.
 difftastic.command = ["difft"]
 
-# The command Gitu runs to render markdown files in the file view (`.`): Gitu adds
+# The command Gitu runs to render markdown files in the file view (`.`), and newly added
+# markdown files in diffs while the `markdown` feature is enabled (`#`): Gitu adds
 # `--columns <width>` and `--file-name <path>`, sets `OSC1717=V1`, and pipes the raw
 # markdown on stdin. Set to empty to render markdown files with delta instead.
 markdown_renderer.command = ["mdcat", "--paging=never", "--ansi", "--hard-breaks"]

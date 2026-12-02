@@ -783,6 +783,10 @@ fn named_items(app: &App, names: &[String]) -> Vec<PickerItem> {
 /// sees them ([`crate::difftastic`]).
 pub(crate) const DIFFTASTIC: &str = "difftastic";
 
+/// The delta feature that is also gitu's: while it is enabled, gitu renders newly added markdown
+/// files in diffs with `general.markdown_renderer.command`.
+pub(crate) const MARKDOWN: &str = "markdown";
+
 /// The feature that draws `+` and `-` markers, which are not drawn in difftastic's view.
 const PLUS_MINUS_MARKERS: &str = "plus-minus-markers";
 
@@ -791,6 +795,15 @@ pub(crate) fn toggle_feature(app: &mut App, feature: &str) -> Res<()> {
     if feature == DIFFTASTIC
         && !is_enabled(&app.state, feature, &enabled)
         && let Err(failure) = crate::difftastic::check(&app.state.config.general.difftastic.command)
+    {
+        app.display_error(failure);
+        return Ok(());
+    }
+    if feature == MARKDOWN
+        && !is_enabled(&app.state, feature, &enabled)
+        && let Err(failure) = crate::diff_renderer::check_markdown(
+            &app.state.config.general.markdown_renderer.command,
+        )
     {
         app.display_error(failure);
         return Ok(());

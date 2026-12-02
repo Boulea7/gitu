@@ -501,6 +501,7 @@ fn create_status_section_items(
     };
     let drawn = items::drawn_diff_items(
         config,
+        params,
         &diff,
         snapshot.rendered.as_deref(),
         !snapshot.done && !folded_to_stat_rows,

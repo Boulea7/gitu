@@ -154,6 +154,14 @@ impl State {
         let enabled = crate::ops::editor::enabled_by_config(self);
         crate::ops::editor::is_enabled(self, crate::ops::editor::DIFFTASTIC, &enabled)
     }
+
+    /// Whether newly added markdown files in diffs are rendered with `markdown_renderer.command`:
+    /// whether the delta feature named `markdown` is enabled, in-session or by the user's own
+    /// configuration.
+    pub(crate) fn markdown(&self) -> bool {
+        let enabled = crate::ops::editor::enabled_by_config(self);
+        crate::ops::editor::is_enabled(self, crate::ops::editor::MARKDOWN, &enabled)
+    }
 }
 
 impl App {
@@ -185,18 +193,22 @@ impl App {
             .map(|r| r.workdir().unwrap_or(r.path()).to_path_buf())
             .or_else(|| workspace_root.clone())
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+        let enabled_features = config
+            .general
+            .diff_renderer
+            .enabled_features
+            .get(&config_dir);
         let params = RenderParams {
             size,
             features: overlay(&[], config.general.diff_renderer.theme.as_deref()),
             context: None,
-            difftastic: config
-                .general
-                .diff_renderer
-                .enabled_features
-                .get(&config_dir)
+            difftastic: enabled_features
                 .iter()
                 .any(|feature| feature == crate::ops::editor::DIFFTASTIC),
             difftastic_all: false,
+            markdown: enabled_features
+                .iter()
+                .any(|feature| feature == crate::ops::editor::MARKDOWN),
             streaming: enable_async_cmds,
             config: Arc::clone(&config),
         };
@@ -609,10 +621,12 @@ impl App {
         self.follow_features();
         let features = self.overlay();
         let difftastic = self.state.difftastic();
+        let markdown = self.state.markdown();
         for screen in &mut self.state.screens {
             screen.features = Rc::clone(&features);
             screen.context = self.state.context.clone();
             screen.difftastic = difftastic;
+            screen.markdown = markdown;
             rebuild(screen)?;
         }
 
@@ -972,6 +986,7 @@ impl App {
             context: self.state.context.clone(),
             difftastic: self.state.difftastic(),
             difftastic_all: false,
+            markdown: self.state.markdown(),
             streaming: self.state.enable_async_cmds,
             config: Arc::clone(&self.state.config),
         }

@@ -140,7 +140,7 @@ fn new_markdown_file_in_git_log_p_renders_when_toggled() {
     commit(&ctx.dir, "a.txt", "first\n");
     commit(&ctx.dir, "notes.md", "# Log Note\n\ndetails\n");
     ctx.config().general.markdown_renderer.command = fake_markdown_renderer();
-    let mut app = ctx.init_app_as_pager_of(&["git", "log", "-p", "-n", "2", "--format=%s"]);
+    let mut app = ctx.init_app_as_pager_of(&["git", "log", "-p", "-n", "2"]);
 
     ctx.update(&mut app, keys("#"));
     let screen = ctx.redact_buffer();

@@ -45,6 +45,8 @@ pub(crate) struct RenderParams {
     /// When `difftastic` is on and files start folded, whether all files have been unfolded
     /// (so difftastic should stream across the whole diff instead of running lazily on unfold).
     pub difftastic_all: bool,
+    /// Whether to render newly added markdown files in diffs with `markdown_renderer.command`.
+    pub markdown: bool,
     /// Whether rows may be shown before they are all drawn, the rest following
     /// when they are. Off in tests, which want a screen all there at once.
     pub streaming: bool,
@@ -116,6 +118,7 @@ pub(crate) fn create_diff_items(
     };
     let items = drawn_diff_items(
         config,
+        params,
         diff,
         rendered.as_deref(),
         false,
@@ -145,8 +148,10 @@ pub(crate) fn headed_as_configured(
 /// The items for a diff the renderer has drawn as `rendered` (`None` if it
 /// failed). `cut_unreached` leaves out the files a renderer still drawing has
 /// not reached; a file folded to a row gitu draws needs nothing from it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn drawn_diff_items(
     config: &Config,
+    params: &RenderParams,
     diff: &Rc<Diff>,
     rendered: Option<&str>,
     cut_unreached: bool,
@@ -155,20 +160,90 @@ pub(crate) fn drawn_diff_items(
     commit: Option<String>,
 ) -> Vec<Item> {
     let parsed = crate::diff_renderer::parse_ansi_lines(rendered.unwrap_or_default());
-    let items = rendered_diff_items(
+    let (markdown_files, markdown_failed) = render_added_markdown_files(config, params, diff);
+    let items = rendered_diff_items_with_markdown(
         diff,
         &parsed.lines,
+        &markdown_files,
         depth,
         default_collapsed,
         commit,
         config.general.visit_context_lines,
     );
-    if cut_unreached {
+    let mut items = if cut_unreached {
         // Drawn in part, the rows may be ahead of the diff they are cut back to.
         reached_files(items)
     } else {
         with_unplaced_rows_reported(config, diff, &parsed.lines, items)
+    };
+    if let Some(failed) = markdown_failed {
+        items.insert(0, error_row(config, failed));
     }
+    items
+}
+
+/// Extract the raw file content from a newly added file's unified diff hunk by stripping `+`.
+fn added_file_content(hunk_content: &str) -> String {
+    let mut raw = String::with_capacity(hunk_content.len());
+    for line in hunk_content.split_inclusive('\n') {
+        if let Some(rest) = line.strip_prefix('+') {
+            raw.push_str(rest);
+        }
+    }
+    raw
+}
+
+/// When the `markdown` feature is enabled, render each newly added markdown file in `diff` with
+/// `config.general.markdown_renderer.command`, remapping its `Context` OSC 1717 records to
+/// `Added` so they resolve against the added file's hunk.
+fn render_added_markdown_files(
+    config: &Config,
+    params: &RenderParams,
+    diff: &Diff,
+) -> (
+    HashMap<usize, Vec<crate::diff_renderer::ParsedLine>>,
+    Option<String>,
+) {
+    use crate::diff_renderer::LineKind;
+
+    let mut markdown_files = HashMap::new();
+    let mut failed = None;
+    if !params.markdown || config.general.markdown_renderer.command.is_empty() {
+        return (markdown_files, failed);
+    }
+    for (file_i, file_diff) in diff.file_diffs.iter().enumerate() {
+        if file_diff.header.status != gitu_diff::Status::Added || file_diff.hunks.len() != 1 {
+            continue;
+        }
+        let path = file_diff.header.new_file.fmt(&diff.text);
+        if !crate::diff_renderer::is_markdown_path(&path) {
+            continue;
+        }
+        let raw = added_file_content(diff.hunk_content(file_i, 0));
+        match crate::diff_renderer::run_markdown(
+            &config.general.markdown_renderer.command,
+            &raw,
+            params,
+            &path,
+        ) {
+            Ok(Some(rendered)) => {
+                let mut parsed = crate::diff_renderer::parse_ansi_lines(&rendered);
+                for line in &mut parsed.lines {
+                    for record in &mut line.records {
+                        if record.kind == LineKind::Context {
+                            record.kind = LineKind::Added;
+                        }
+                    }
+                }
+                markdown_files.insert(file_i, parsed.lines);
+            }
+            Ok(None) => {}
+            Err(err) => {
+                failed.get_or_insert(err);
+            }
+        }
+    }
+    (markdown_files, failed)
 }
 
 /// `items` under a row saying so if the renderer drew rows of a file the diff
@@ -614,9 +689,30 @@ pub(crate) fn rendered_file_hunk_items(
 /// Lay the renderer's rows out under gitu's file/hunk structure. Split from
 /// [`drawn_diff_items`] so the mapping can be exercised on rows without running
 /// a renderer.
+#[cfg(test)]
 fn rendered_diff_items(
     diff: &Rc<Diff>,
     lines: &[crate::diff_renderer::ParsedLine],
+    depth: usize,
+    default_collapsed: bool,
+    commit: Option<String>,
+    visit_context_lines: bool,
+) -> Vec<Item> {
+    rendered_diff_items_with_markdown(
+        diff,
+        lines,
+        &HashMap::new(),
+        depth,
+        default_collapsed,
+        commit,
+        visit_context_lines,
+    )
+}
+
+fn rendered_diff_items_with_markdown(
+    diff: &Rc<Diff>,
+    lines: &[crate::diff_renderer::ParsedLine],
+    markdown_files: &HashMap<usize, Vec<crate::diff_renderer::ParsedLine>>,
     depth: usize,
     default_collapsed: bool,
     commit: Option<String>,
@@ -795,6 +891,102 @@ fn rendered_diff_items(
         }
     }
 
+    for (&file_i, md_lines) in markdown_files {
+        content_by_hunk.remove(&(file_i, 0));
+        let mut last_content: Option<(usize, usize, usize)> = None;
+        let mut last_hunk: Option<(usize, usize)> = None;
+        let mut decoration: Vec<RenderedRow> = Vec::new();
+        for line in md_lines {
+            let Some(first) = line.records.first() else {
+                last_content = None;
+                if last_hunk.is_some() {
+                    decoration.push(rendered_spans(line));
+                }
+                continue;
+            };
+            if !matches!(
+                first.kind,
+                LineKind::Context | LineKind::Added | LineKind::Deleted
+            ) {
+                last_hunk = None;
+                decoration.clear();
+                continue;
+            }
+            let Some((resolved_file_i, hunk_i, line_i)) = index.line_in(Some(file_i), first) else {
+                continue;
+            };
+            let line_indices = line
+                .records
+                .iter()
+                .flat_map(|meta| index.lines_in(Some(resolved_file_i), meta))
+                .filter(|(f, h, _)| (*f, *h) == (resolved_file_i, hunk_i))
+                .map(|(_, _, li)| li)
+                .collect();
+            let (hunk_hash, line_ranges) = hunk_lines
+                .entry((resolved_file_i, hunk_i))
+                .or_insert_with(|| {
+                    let lines = line_range_iterator(diff.hunk_content(resolved_file_i, hunk_i))
+                        .map(|(range, _)| range)
+                        .collect::<Vec<_>>();
+                    (
+                        hash([
+                            diff.file_diff_header(resolved_file_i),
+                            diff.hunk(resolved_file_i, hunk_i),
+                        ]),
+                        lines,
+                    )
+                });
+            let hunk_hash = *hunk_hash;
+            let line_range = line_ranges.get(line_i).cloned().unwrap_or_default();
+            let rows = content_by_hunk
+                .entry((resolved_file_i, hunk_i))
+                .or_default();
+
+            if last_hunk.replace((resolved_file_i, hunk_i)) == Some((resolved_file_i, hunk_i)) {
+                rows.extend(decoration.drain(..).map(|row| Item {
+                    id: hunk_hash,
+                    depth: depth + 2,
+                    unselectable: true,
+                    rendered: Some(Rc::new(row)),
+                    ..Default::default()
+                }));
+            } else {
+                decoration.clear();
+            }
+
+            let continues_previous = last_content
+                .replace((resolved_file_i, hunk_i, line_i))
+                .is_some_and(|previous| previous == (resolved_file_i, hunk_i, line_i));
+            if continues_previous {
+                rows.push(Item {
+                    id: hunk_hash,
+                    depth: depth + 3,
+                    unselectable: true,
+                    rendered: Some(Rc::new(rendered_spans(line))),
+                    ..Default::default()
+                });
+                continue;
+            }
+
+            rows.push(Item {
+                id: hunk_hash,
+                depth: depth + 2,
+                unselectable: !visit_context_lines && !index.is_change(first),
+                data: ItemData::HunkLine {
+                    diff: Rc::clone(diff),
+                    file_i: resolved_file_i,
+                    hunk_i,
+                    line_i,
+                    line_range,
+                    line_indices,
+                    record_columns: line.record_columns.clone(),
+                },
+                rendered: Some(Rc::new(rendered_spans(line))),
+                ..Default::default()
+            });
+        }
+    }
+
     let mut items = Vec::new();
     for (file_i, file_diff) in diff.file_diffs.iter().enumerate() {
         let file_hash = file_id(diff, file_i);
@@ -836,45 +1028,47 @@ fn rendered_diff_items(
             });
         }
         for hunk_i in 0..file_diff.hunks.len() {
-            let hunk_hash = hash([diff.file_diff_header(file_i), diff.hunk(file_i, hunk_i)]);
-            let hunk = ItemData::Hunk {
-                diff: Rc::clone(diff),
-                file_i,
-                hunk_i,
-            };
-            // Render the renderer's own hunk header: its first row is the
-            // selectable/collapsible Hunk anchor; the rest nest under it (so a
-            // collapsed hunk shows just the anchor). Fall back to gitu's `@@` when
-            // the renderer emitted no header for this hunk.
-            let mut header_rows = headers_by_hunk
-                .remove(&(file_i, hunk_i))
-                .unwrap_or_default()
-                .into_iter();
-            if let Some(row) = blank_by_hunk.remove(&(file_i, hunk_i)) {
+            if !markdown_files.contains_key(&file_i) {
+                let hunk_hash = hash([diff.file_diff_header(file_i), diff.hunk(file_i, hunk_i)]);
+                let hunk = ItemData::Hunk {
+                    diff: Rc::clone(diff),
+                    file_i,
+                    hunk_i,
+                };
+                // Render the renderer's own hunk header: its first row is the
+                // selectable/collapsible Hunk anchor; the rest nest under it (so a
+                // collapsed hunk shows just the anchor). Fall back to gitu's `@@` when
+                // the renderer emitted no header for this hunk.
+                let mut header_rows = headers_by_hunk
+                    .remove(&(file_i, hunk_i))
+                    .unwrap_or_default()
+                    .into_iter();
+                if let Some(row) = blank_by_hunk.remove(&(file_i, hunk_i)) {
+                    items.push(Item {
+                        id: hunk_hash,
+                        depth: depth + 1,
+                        unselectable: true,
+                        decorates_next: true,
+                        rendered: Some(Rc::new(row)),
+                        ..Default::default()
+                    });
+                }
                 items.push(Item {
                     id: hunk_hash,
                     depth: depth + 1,
-                    unselectable: true,
-                    decorates_next: true,
-                    rendered: Some(Rc::new(row)),
+                    data: hunk,
+                    rendered: header_rows.next().map(Rc::new),
                     ..Default::default()
                 });
-            }
-            items.push(Item {
-                id: hunk_hash,
-                depth: depth + 1,
-                data: hunk,
-                rendered: header_rows.next().map(Rc::new),
-                ..Default::default()
-            });
-            for extra in header_rows {
-                items.push(Item {
-                    id: hunk_hash,
-                    depth: depth + 2,
-                    unselectable: true,
-                    rendered: Some(Rc::new(extra)),
-                    ..Default::default()
-                });
+                for extra in header_rows {
+                    items.push(Item {
+                        id: hunk_hash,
+                        depth: depth + 2,
+                        unselectable: true,
+                        rendered: Some(Rc::new(extra)),
+                        ..Default::default()
+                    });
+                }
             }
             if let Some(rows) = content_by_hunk.remove(&(file_i, hunk_i)) {
                 items.extend(rows);
@@ -1220,14 +1414,19 @@ pub(crate) fn log_of_patches_items(
             display: None,
             text: patch,
         });
-        let diff_items = rendered_diff_items(
+        let (markdown_files, markdown_failed) = render_added_markdown_files(config, params, &diff);
+        let diff_items = rendered_diff_items_with_markdown(
             &diff,
             diff_rows,
+            &markdown_files,
             2,
             default_collapsed,
             commit.oid,
             config.general.visit_context_lines,
         );
+        if let Some(failed) = markdown_failed {
+            items.insert(0, error_row(config, failed));
+        }
         let diff_items = if stat {
             headed_by_counted_stat(diff_items, params.width(), true)
         } else {

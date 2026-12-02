@@ -1,6 +1,5 @@
 ---
 source: src/tests/editor.rs
-assertion_line: 375
 expression: ctx.redact_buffer()
 ---
 ▌Branch: main                                                                                                                                         |
@@ -14,7 +13,7 @@ expression: ctx.redact_buffer()
  :                Edit git command        shift+up         Select up          l Log                                                                   |
  ?                Key bindings            T                Themes             m Merge                                                                 |
  alt+h/alt+left   Parent section          U                Diff context       M Remote                                                                |
- alt+j/alt+down   Next section            W                walkthrough        O PR                                                                    |
+ alt+j/alt+down   Next section            W                walkthrough        O Review                                                                |
  alt+k/alt+up     Prev section            Y                Show Refs          P Push                                                                  |
  ctrl+d           Scroll half page down                                       r Rebase                                                                |
  ctrl+e           Scroll view down                                            V Revert                                                                |
