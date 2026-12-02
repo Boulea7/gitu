@@ -1111,7 +1111,7 @@ fn editor_body(
     let hint = if editor.focused {
         "(editing)"
     } else {
-        "(i to go on writing)"
+        "(e to edit, K to discard)"
     };
     let header = vec![
         (what, text.patch(options.author)),

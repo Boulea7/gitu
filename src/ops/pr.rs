@@ -1572,9 +1572,36 @@ impl OpTrait for WriteComment {
 /// Edit, in a box in the diff, the comment under the cursor, if it is one the user can change:
 /// theirs in a draft review, or their own on GitHub. While a box holds text, go back to it, rather
 /// than lose what was written.
+/// Focus an open comment box so the user can continue editing it.
+pub(crate) fn focus_editor() -> Action {
+    Rc::new(|app, _term| {
+        if let Some(pr) = app.screen().pr.clone()
+            && let Some(editor) = pr.editor.borrow_mut().as_mut()
+        {
+            editor.focused = true;
+        }
+        show_editor(app);
+        Ok(())
+    })
+}
+
+/// Discard an unfocused comment box without saving its contents.
+pub(crate) fn discard_editor() -> Action {
+    Rc::new(|app, _term| {
+        if let Some(pr) = app.screen().pr.clone() {
+            *pr.editor.borrow_mut() = None;
+        }
+        app.screen_mut().redecorate();
+        Ok(())
+    })
+}
+
 pub(crate) struct EditComment;
 impl OpTrait for EditComment {
     fn get_action(&self, target: &ItemData) -> Option<Action> {
+        if matches!(target, ItemData::CommentEditor { .. }) {
+            return Some(focus_editor());
+        }
         let (thread_id, comment_id) = comment_of(target)?;
         Some(Rc::new(move |app, term| {
             let Some(pr) = app.screen().pr.clone() else {

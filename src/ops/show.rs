@@ -13,6 +13,9 @@ use std::{path::Path, process::Command, rc::Rc, sync::Arc};
 pub(crate) struct Show;
 impl OpTrait for Show {
     fn get_action(&self, target: &ItemData) -> Option<Action> {
+        if matches!(target, ItemData::CommentEditor { .. }) {
+            return Some(super::pr::focus_editor());
+        }
         show_screen(target).or_else(|| show_in_editor(target))
     }
     fn is_target_op(&self) -> bool {
