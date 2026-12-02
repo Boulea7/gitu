@@ -783,3 +783,67 @@ fn file_view_and_threads_cli_work_outside_a_git_repo() {
     assert!(shown.contains("Explained."), "{shown}");
     let _ = fs::remove_dir_all(&standalone);
 }
+
+/// `threads show` and agent messages quote 5 lines of context before and after the anchored line.
+#[test]
+fn threads_show_and_messages_quote_five_lines_of_context() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let content = (1..=15)
+        .map(|n| format!("line-{n:02}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    commit(&ctx.dir, "long.txt", &content);
+    let mut app = init_app(&mut ctx);
+    ctx.update(
+        &mut app,
+        keys(".long<enter>/line-08<enter>icheck middle<ctrl+s>"),
+    );
+
+    let shown = review_cli(&ctx.dir, &["show", "--workspace"]);
+    assert!(shown.contains("  line-03\n"), "{shown}");
+    assert!(shown.contains("  line-07\n"), "{shown}");
+    assert!(shown.contains("> line-08\n"), "{shown}");
+    assert!(shown.contains("  line-09\n"), "{shown}");
+    assert!(shown.contains("  line-13\n"), "{shown}");
+    assert!(!shown.contains("line-02"), "{shown}");
+    assert!(!shown.contains("line-14"), "{shown}");
+}
+
+/// Pressing `i` on the file header in the file view creates a file-scoped thread (`Subject::File`).
+#[test]
+fn i_on_a_file_header_creates_a_file_scoped_thread() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(
+        &mut app,
+        keys(".notes<enter>ggioverall file note<ctrl+s>"),
+    );
+
+    let screen = super::pr::screen_text(&ctx);
+    assert!(screen.contains("overall file note"), "{screen}");
+    let shown = review_cli(&ctx.dir, &["show", "--workspace"]);
+    assert!(shown.contains("## notes.md (file)"), "{shown}");
+    assert!(shown.contains("overall file note"), "{shown}");
+}
+
+/// `delta tui threads comment` without `--line` creates a file-scoped thread.
+#[test]
+fn threads_comment_without_line_creates_a_file_scoped_thread() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &["comment", "--path", "notes.md", "--workspace"],
+        "whole file review\n",
+    )
+    .unwrap();
+
+    let shown = review_cli(&ctx.dir, &["show", "--workspace"]);
+    assert!(shown.contains("## notes.md (file)"), "{shown}");
+    assert!(shown.contains("whole file review"), "{shown}");
+}

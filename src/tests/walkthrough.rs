@@ -463,12 +463,12 @@ fn review_comments_work_on_lines_inside_walkthrough_view() {
 }
 
 #[test]
-fn at_at_opens_prompt_picker_with_builtins_and_sends_walkthrough_prompt() {
+fn at_slash_opens_prompt_picker_with_builtins_and_sends_walkthrough_prompt() {
     let mut ctx = setup_clone!();
     local_pr::setup(&mut ctx);
     let mut app = local_pr::init_app(&mut ctx);
 
-    ctx.update(&mut app, keys("OOgg@@"));
+    ctx.update(&mut app, keys("OOgg@/"));
     let picker = ctx.redact_buffer();
     assert!(
         picker.contains("walkthrough"),
@@ -488,8 +488,8 @@ fn at_at_opens_prompt_picker_with_builtins_and_sends_walkthrough_prompt() {
         "picker should show prompt name, not full body:\n{picker}"
     );
 
-    // Now open @@ and pick `walkthrough` in one update (since pick() runs a nested loop).
-    ctx.update(&mut app, keys("@@walkthrough<enter>"));
+    // Now open @/ and pick `walkthrough` in one update (since pick() runs a nested loop).
+    ctx.update(&mut app, keys("@/walkthrough<enter>"));
     let after = ctx.redact_buffer();
     assert!(after.contains("Message sent"), "{after}");
     let listened = review_cli(&ctx.dir, &["listen"], "").unwrap();
@@ -530,8 +530,8 @@ fn user_agent_prompts_inline_file_and_hotkey_work() {
         .insert("from-file".into(), ')');
     let mut app = local_pr::init_app(&mut ctx);
 
-    // 1. Send inline prompt via @@ picker.
-    ctx.update(&mut app, keys("OOgg@@custom-inline<enter>"));
+    // 1. Send inline prompt via @/ picker.
+    ctx.update(&mut app, keys("OOgg@/custom-inline<enter>"));
     let after1 = ctx.redact_buffer();
     assert!(after1.contains("Message sent"), "{after1}");
     let msg1 = review_cli(&ctx.dir, &["listen"], "").unwrap();

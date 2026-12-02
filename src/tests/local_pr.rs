@@ -4884,3 +4884,104 @@ fn status_view_shows_listening_agents_section_with_details_and_session() {
     let screen = super::pr::screen_text(&ctx);
     assert!(!screen.contains("Listening agents"), "{screen}");
 }
+
+/// Pressing `i` on a file header in a PR creates a file-scoped thread.
+#[test]
+fn i_on_a_pr_file_header_creates_a_file_scoped_thread() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(
+        &mut app,
+        keys("OO/added.txt<enter>ifile-level pr note<ctrl+s>"),
+    );
+
+    let screen = super::pr::screen_text(&ctx);
+    assert!(screen.contains("file-level pr note"), "{screen}");
+    let shown = review_cli(&ctx.dir, &["show"]);
+    assert!(shown.contains("## added.txt (file)"), "{shown}");
+    assert!(shown.contains("file-level pr note"), "{shown}");
+}
+
+/// `@agent` in a message routes it only to the listener with `--agent <name>`, leaving other
+/// listeners waiting, and pre-fills `--agent <name>` in the reply instructions.
+#[test]
+fn at_mention_routes_message_to_named_listener_only() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+
+    let neon = listen_args_in_background(&ctx.dir, &["--agent", "neon1"]);
+    let claude = listen_args_in_background(&ctx.dir, &["--agent", "claude2"]);
+    wait_for_listeners(&ctx.dir, 2);
+
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("OOgg@@neon1 check this<enter>"));
+    let neon_msg = listened(neon);
+    assert!(neon_msg.contains("@neon1 check this"), "{neon_msg}");
+    assert!(neon_msg.contains("--agent neon1"), "{neon_msg}");
+    assert!(
+        still_listening(&claude),
+        "claude2 should still be waiting for its own message"
+    );
+
+    ctx.update(&mut app, keys("@check this @claude2<enter>"));
+    let claude_msg = listened(claude);
+    assert!(claude_msg.contains("@claude2"), "{claude_msg}");
+    assert!(claude_msg.contains("--agent claude2"), "{claude_msg}");
+}
+
+/// Mentioning multiple agents in one message delivers a copy to each mentioned listener.
+#[test]
+fn at_mention_of_multiple_agents_delivers_to_each() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+
+    let neon = listen_args_in_background(&ctx.dir, &["--agent", "neon1"]);
+    let claude = listen_args_in_background(&ctx.dir, &["--agent", "claude2"]);
+    wait_for_listeners(&ctx.dir, 2);
+
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("OOgg@@neon1 @claude2 both look<enter>"));
+
+    let neon_msg = listened(neon);
+    let claude_msg = listened(claude);
+    assert!(neon_msg.contains("both look"), "{neon_msg}");
+    assert!(claude_msg.contains("both look"), "{claude_msg}");
+}
+
+/// In the `@` message prompt, typing `@<prefix>` shows matching listening agents and `Tab`
+/// completes the agent name.
+#[test]
+fn at_prompt_tab_completes_listening_agent_names() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+
+    let neon = listen_args_in_background(&ctx.dir, &["--agent", "neon1"]);
+    let claude = listen_args_in_background(&ctx.dir, &["--agent", "claude2"]);
+    wait_for_listeners(&ctx.dir, 2);
+
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("OOgg@@n"));
+    let prompt_screen = ctx.redact_buffer();
+    assert!(
+        prompt_screen.contains("@neon1"),
+        "expected @neon1 completion suggestion:\n{prompt_screen}"
+    );
+    assert!(
+        !prompt_screen.contains("@claude2"),
+        "did not expect non-matching @claude2:\n{prompt_screen}"
+    );
+
+    ctx.update(&mut app, keys("@@n<tab>please check<enter>"));
+    let neon_msg = listened(neon);
+    assert!(neon_msg.contains("@neon1 please check"), "{neon_msg}");
+    assert!(
+        still_listening(&claude),
+        "claude2 should not have received neon1's message"
+    );
+
+    // Clean up claude listener.
+    ctx.update(&mut app, keys("@@claude2 done<enter>"));
+    listened(claude);
+}
