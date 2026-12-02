@@ -349,6 +349,18 @@ fn out_of_step(backend: &dyn Backend) -> Res<Option<String>> {
 }
 
 impl OpenPr {
+    /// Whether this is a branch's files review (opened via `.` or `delta tui <file>`) rather than
+    /// a PR.
+    pub(crate) fn is_files(&self) -> bool {
+        self.backend
+            .as_local()
+            .is_some_and(|local| local.is_files())
+    }
+
+    /// Whether this is an actual PR (as opposed to a files review).
+    pub(crate) fn is_pr(&self) -> bool {
+        !self.is_files()
+    }
     /// Open the PR `backend` is for, reading its checkboxes and threads.
     pub fn new(backend: Rc<dyn Backend>) -> Res<Self> {
         let version = backend

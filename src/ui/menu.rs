@@ -20,18 +20,31 @@ enum MenuValue<'a> {
     Arg(&'a Arg),
 }
 
-/// Whether `op`, on a row with `data`, acts on the PR the screen shows: those are listed in the
-/// help under PR, and only on a PR's screen. Discard on a comment deletes it.
-fn is_pr_op(op: &Op, data: &crate::item_data::ItemData) -> bool {
+/// Whether `op`, on a row with `data`, acts on comments/threads (shared by both PR views and file
+/// views). Discard on a comment deletes it.
+fn is_comment_op(op: &Op, data: &crate::item_data::ItemData) -> bool {
     use crate::item_data::ItemData;
     match op {
-        Op::ToggleViewed | Op::ShowOnGithub | Op::WriteComment | Op::EditComment => true,
+        Op::WriteComment | Op::EditComment | Op::MessageAgent => true,
         Op::Discard => matches!(
             data,
             ItemData::ReviewThread { .. } | ItemData::ReviewComment { .. }
         ),
         _ => false,
     }
+}
+
+/// Whether `op` applies only to an actual PR (not a file view).
+fn is_pr_only_op(op: &Op) -> bool {
+    matches!(
+        op,
+        Op::ToggleViewed | Op::ShowOnGithub | Op::ToggleLocalOnly
+    )
+}
+
+/// Whether `op`, on a row with `data`, belongs in the review (`PR` or `Comments`) help section.
+fn is_review_op(op: &Op, data: &crate::item_data::ItemData) -> bool {
+    is_comment_op(op, data) || is_pr_only_op(op)
 }
 
 /// Whether the row is a comment on a PR's screen that the user can change: one of their own.
@@ -71,11 +84,10 @@ pub(crate) fn layout_menu<'a>(layout: &mut UiTree<'a>, state: &'a State, size: (
         .list(&pending.menu)
         .filter(|keybind| !(state.read_only && keybind.op.writes()))
         .partition(|keybind| keybind.op.clone().implementation().is_target_op());
-    let on_pr = state
-        .screens
-        .last()
-        .is_some_and(|screen| screen.pr.is_some());
-    let (pr_binds, target_binds): (Vec<_>, Vec<_>) = target_binds
+    let review = state.screens.last().and_then(|screen| screen.pr.as_ref());
+    let has_review = review.is_some();
+    let is_pr = review.is_some_and(|r| r.is_pr());
+    let (review_binds, target_binds): (Vec<_>, Vec<_>) = target_binds
         .into_iter()
         .filter(|keybind| {
             keybind
@@ -85,9 +97,10 @@ pub(crate) fn layout_menu<'a>(layout: &mut UiTree<'a>, state: &'a State, size: (
                 .get_action(&item.data)
                 .is_some()
         })
-        .filter(|keybind| on_pr || !is_pr_op(&keybind.op, &item.data))
+        .filter(|keybind| !is_pr_only_op(&keybind.op) || is_pr)
+        .filter(|keybind| !is_comment_op(&keybind.op, &item.data) || has_review)
         .filter(|keybind| keybind.op != Op::EditComment || my_comment(state, &item.data))
-        .partition(|keybind| is_pr_op(&keybind.op, &item.data));
+        .partition(|keybind| is_review_op(&keybind.op, &item.data));
     let (menu_binds, non_menu_binds): (Vec<_>, Vec<_>) = non_target_binds
         .into_iter()
         .chunk_by(|bind| &bind.op)
@@ -200,13 +213,13 @@ pub(crate) fn layout_menu<'a>(layout: &mut UiTree<'a>, state: &'a State, size: (
                 .collect(),
         ));
     }
-    if !pr_binds.is_empty() {
+    if !review_binds.is_empty() {
         if !column.is_empty() {
             column.push(Line::Blank);
         }
-        column.push(heading("PR".into()));
+        column.push(heading(if is_pr { "PR" } else { "Comments" }.into()));
         column.extend(binds(
-            pr_binds
+            review_binds
                 .into_iter()
                 .map(|bind| {
                     let display = match bind.op {
@@ -222,6 +235,25 @@ pub(crate) fn layout_menu<'a>(layout: &mut UiTree<'a>, state: &'a State, size: (
                 })
                 .collect(),
         ));
+    }
+    if has_review && pending.menu == Menu::Help {
+        let mut editor_binds: Vec<(Cow<'_, str>, MenuValue<'_>)> = config
+            .bindings
+            .list(&Menu::CommentEditor)
+            .chunk_by(|bind| &bind.op)
+            .into_iter()
+            .map(|(op, group)| {
+                let keys = group.map(|b| b.raw.as_str()).join("/");
+                let label = op.clone().implementation().display(state);
+                (Cow::Owned(keys), MenuValue::Text(label.into()))
+            })
+            .collect();
+        editor_binds.push(("esc".into(), MenuValue::Text("Close / discard".into())));
+        if !column.is_empty() {
+            column.push(Line::Blank);
+        }
+        column.push(heading("Comment editor".into()));
+        column.extend(binds(editor_binds));
     }
     if let Some(notice) = read_only_notice {
         if !column.is_empty() {

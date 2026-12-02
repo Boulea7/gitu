@@ -641,7 +641,7 @@ fn help_in_file_view_shows_comments_and_comment_editor_without_pr_only_keys() {
     assert!(!screen.contains("Open in GitHub"), "{screen}");
 
     // On a saved comment, `?` shows Reply, Edit comment, Delete comment, Send message.
-    ctx.update(&mut app, keys("<esc>inote<enter>/note<enter>?"));
+    ctx.update(&mut app, keys("<esc>imyremark<enter>/myremark<enter>?"));
     let screen = ctx.redact_buffer();
     assert!(screen.contains("Comments"), "{screen}");
     assert!(screen.contains("Reply"), "{screen}");
