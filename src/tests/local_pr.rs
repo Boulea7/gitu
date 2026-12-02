@@ -5023,3 +5023,66 @@ fn multiple_non_leading_at_mentions_are_refused() {
     listened(neon);
     listened(claude);
 }
+
+/// Pressing `i` on the review summary row creates a whole-review local-only thread rendered under
+/// the summary, and `threads show` prints it under `## Review`.
+#[test]
+fn i_on_review_summary_creates_whole_review_local_only_thread() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("OOggioverall architecture note<ctrl+s>"));
+
+    let screen = super::pr::screen_text(&ctx);
+    assert!(screen.contains("overall architecture note"), "{screen}");
+    assert!(screen.contains("local-only"), "{screen}");
+    let shown = review_cli(&ctx.dir, &["show"]);
+    assert!(shown.contains("## Review"), "{shown}");
+    assert!(shown.contains("overall architecture note"), "{shown}");
+}
+
+/// `delta tui threads comment` without `--path` or `--line` creates a whole-review local-only
+/// thread, and refuses `--draft` or `--line` without `--path`.
+#[test]
+fn threads_comment_without_path_creates_whole_review_local_only_thread() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+
+    // `--draft` is refused for whole-review comments.
+    let draft_err = review_cli_with_input(&ctx.dir, &["comment", "--draft"], "nope\n")
+        .unwrap_err()
+        .to_string();
+    assert!(draft_err.contains("local-only"), "{draft_err}");
+
+    // `--line` without `--path` is refused.
+    let line_err = review_cli_with_input(&ctx.dir, &["comment", "--line", "1"], "nope\n")
+        .unwrap_err()
+        .to_string();
+    assert!(line_err.contains("--path"), "{line_err}");
+
+    // No `--path` or `--line` succeeds as a whole-review local-only thread.
+    review_cli_with_input(&ctx.dir, &["comment"], "high-level feedback\n").unwrap();
+    let shown = review_cli(&ctx.dir, &["show"]);
+    assert!(shown.contains("## Review"), "{shown}");
+    assert!(shown.contains("high-level feedback"), "{shown}");
+    assert!(shown.contains("local-only"), "{shown}");
+}
+
+/// An unlinked local branch review says `Review into <base>` without `PR` or `not on GitHub`,
+/// and `delta tui review` is the CLI subcommand for review operations.
+#[test]
+fn local_review_summary_uses_review_terminology_without_pr() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("OO"));
+    let header = line_with(&ctx, "Review into main");
+    assert_eq!(
+        header,
+        format!("{}/feature · Review into main · 2 commits", repo_name(&ctx))
+    );
+    assert!(!header.contains("PR"), "{header}");
+    assert!(!header.contains("not on GitHub"), "{header}");
+}
