@@ -618,3 +618,37 @@ fn esc_closes_empty_comment_box_and_confirms_discard_when_modified() {
     assert!(!screen.contains("Edit comment"), "{screen}");
     assert!(screen.contains("saved"), "{screen}");
 }
+
+/// `?` in the file view lists comment and comment-editor keys under `Comments` and
+/// `Comment editor`, without GitHub PR-only keys (`Toggle viewed`, `Open in GitHub`, `p`).
+#[test]
+fn help_in_file_view_shows_comments_and_comment_editor_without_pr_only_keys() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys(".notes<enter>/hello<enter>"));
+    ctx.resize(&mut app, &[(120, 40)]);
+
+    ctx.update(&mut app, keys("?"));
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("Comments"), "{screen}");
+    assert!(screen.contains("Write a comment"), "{screen}");
+    assert!(screen.contains("Send message"), "{screen}");
+    assert!(screen.contains("Comment editor"), "{screen}");
+    assert!(screen.contains("Save comment"), "{screen}");
+    assert!(screen.contains("Insert newline"), "{screen}");
+    assert!(!screen.contains("Toggle viewed"), "{screen}");
+    assert!(!screen.contains("Open in GitHub"), "{screen}");
+
+    // On a saved comment, `?` shows Reply, Edit comment, Delete comment, Send message.
+    ctx.update(&mut app, keys("<esc>inote<enter>/note<enter>?"));
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("Comments"), "{screen}");
+    assert!(screen.contains("Reply"), "{screen}");
+    assert!(screen.contains("Edit comment"), "{screen}");
+    assert!(screen.contains("Delete comment"), "{screen}");
+    assert!(screen.contains("Send message"), "{screen}");
+    assert!(!screen.contains("Toggle viewed"), "{screen}");
+    assert!(!screen.contains("Open in GitHub"), "{screen}");
+    assert!(!screen.contains("Move between"), "{screen}");
+}
