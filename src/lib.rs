@@ -109,7 +109,7 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
         || args.pr_state_machine_diagram.is_some()
         || matches!(
             args.command,
-            Some(cli::Commands::Threads { .. } | cli::Commands::Pr { .. })
+            Some(cli::Commands::Threads { .. } | cli::Commands::Review { .. })
         );
     // `experimental` is set in git config, which `config` has not read yet.
     if reviewing {
@@ -156,7 +156,7 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
         )?;
         return Ok(0);
     }
-    if let Some(cli::Commands::Pr { command }) = &args.command {
+    if let Some(cli::Commands::Review { command }) = &args.command {
         pr::cli::run_pr(
             command,
             open_repo_from_env()?,

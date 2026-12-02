@@ -49,7 +49,7 @@ Rules:
 - Write your side of a conversation with the person as local-only: pass `--local` to `threads
   comment` and `threads reply`. Use the draft review only for comments meant for GitHub, such as a
   review of the branch. A reply is local-only by default when its thread's first comment is.
-- Never sync (`delta tui pr sync`) unless the person asks you to. Sync posts the draft
+- Never sync (`delta tui review sync`) unless the person asks you to. Sync posts the draft
   comments to the person's pending review on GitHub. On a branch with no GitHub PR it needs
   `--create-pr`, which creates a draft PR that everyone who can see the repository can see: give
   it only if the person asks for a PR.
@@ -169,8 +169,8 @@ delta tui threads show --head <branch> --base <branch>
    To move a comment of yours between the draft review and local-only:
 
    ```sh
-   delta tui pr move <comment-id> --local
-   delta tui pr move <comment-id> --draft
+   delta tui review move <comment-id> --local
+   delta tui review move <comment-id> --draft
    ```
 
    A reply in the draft review whose thread's first comment is local-only stops the person's
@@ -181,7 +181,7 @@ delta tui threads show --head <branch> --base <branch>
 5. When the branch has a GitHub PR, first copy its reviews into the local PR:
 
    ```sh
-   delta tui pr fetch
+   delta tui review fetch
    ```
 
    Then `delta tui threads show` prints them with the local ones. Fetch again to see changes
@@ -248,7 +248,7 @@ the person asks for your review to be posted on its own, do this, syncing only b
 2. Sync:
 
    ```sh
-   delta tui pr sync
+   delta tui review sync
    ```
 
 3. Tell the person to submit the pending review on GitHub, with a body such as "Review by an
@@ -261,7 +261,7 @@ A walkthrough turns a diff into a narrative-ordered sequence of steps, stored as
 local PR. When a fresh walkthrough exists for HEAD, `delta tui` opens the PR in Walkthrough view
 (`W` toggles back to the standard diff; past chapters stay folded above the latest chapter).
 
-`delta tui pr walkthrough set` enforces an exact-once coverage invariant: every `+` and `-`
+`delta tui review walkthrough set` enforces an exact-once coverage invariant: every `+` and `-`
 line in the commit range must be claimed by exactly one span. If any line is missing or claimed
 twice, the command refuses and prints the exact `path: old/new lines` to fix.
 
@@ -271,7 +271,7 @@ twice, the command refuses and prints the exact `path: old/new lines` to fix.
 2. Pipe a JSON manifest to `walkthrough set`:
 
    ```sh
-   delta tui pr walkthrough set --agent <your-name> <<'EOF'
+   delta tui review walkthrough set --agent <your-name> <<'EOF'
    {
      "summary": "Teaches the parser to handle nested sections and validates their bounds.",
      "steps": [
@@ -305,10 +305,10 @@ twice, the command refuses and prints the exact `path: old/new lines` to fix.
    ```
 
    For a follow-up round after the person has marked a checkpoint (`O m` or
-   `delta tui pr checkpoint`), cover only the new commits since that checkpoint:
+   `delta tui review checkpoint`), cover only the new commits since that checkpoint:
 
    ```sh
-   delta tui pr walkthrough set --since-reviewed --agent <your-name> <<'EOF'
+   delta tui review walkthrough set --since-reviewed --agent <your-name> <<'EOF'
    ...
    EOF
    ```
@@ -316,11 +316,11 @@ twice, the command refuses and prints the exact `path: old/new lines` to fix.
    Other commands:
 
    ```sh
-   delta tui pr walkthrough show
-   delta tui pr walkthrough show --format json
-   delta tui pr walkthrough clear
-   delta tui pr checkpoint
-   delta tui pr checkpoint --clear
+   delta tui review walkthrough show
+   delta tui review walkthrough show --format json
+   delta tui review walkthrough clear
+   delta tui review checkpoint
+   delta tui review checkpoint --clear
    ```
 
 3. Manifest rules:

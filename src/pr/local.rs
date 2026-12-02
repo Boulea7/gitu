@@ -1044,7 +1044,9 @@ impl LocalBackend {
                 Side::New => head,
                 Side::Old => merge_base,
             };
-            let line = if thread.subject == Subject::File || anchor.text.is_empty() {
+            let line = if matches!(thread.subject, Subject::File | Subject::Review)
+                || anchor.text.is_empty()
+            {
                 // A thread on a whole file has no line, nor one fetched from GitHub already
                 // outdated.
                 None
@@ -2468,27 +2470,22 @@ impl PrSummary {
 
         let mut parts: Vec<(String, Style)> = vec![
             (format!("{}/{}", self.repo, self.head), base),
-            (format!("PR into {}", self.base), base),
+            (format!("Review into {}", self.base), base),
         ];
-        parts.push(match &self.link {
-            Some(link) => {
-                let number = crate::ui::osc8_hyperlink(&format!("#{}", link.number), &link.url);
-                match link.state {
-                    Some(PrState::Closed) => (format!("{number} (closed)"), with_fg(Color::Red)),
-                    Some(PrState::Merged) => {
-                        (format!("{number} (merged)"), with_fg(Color::Magenta))
-                    }
-                    Some(PrState::Open) | None => {
-                        if link.described.as_ref().is_some_and(|d| d.is_draft) {
-                            (format!("{number} (draft)"), with_fg(Color::DarkGray))
-                        } else {
-                            (number, with_fg(Color::Green))
-                        }
+        if let Some(link) = &self.link {
+            let number = crate::ui::osc8_hyperlink(&format!("#{}", link.number), &link.url);
+            parts.push(match link.state {
+                Some(PrState::Closed) => (format!("PR {number} (closed)"), with_fg(Color::Red)),
+                Some(PrState::Merged) => (format!("PR {number} (merged)"), with_fg(Color::Magenta)),
+                Some(PrState::Open) | None => {
+                    if link.described.as_ref().is_some_and(|d| d.is_draft) {
+                        (format!("PR {number} (draft)"), with_fg(Color::DarkGray))
+                    } else {
+                        (format!("PR {number}"), with_fg(Color::Green))
                     }
                 }
-            }
-            None => ("not on GitHub".to_owned(), with_fg(Color::DarkGray)),
-        });
+            });
+        }
         parts.push((count(self.commits, "commit"), base));
         if let Some(link) = &self.link
             && matches!(link.state, Some(PrState::Open) | None)
@@ -2748,6 +2745,33 @@ impl ThreadsBackend for LocalBackend {
             true => ADDED_LOCAL.to_owned(),
             false => ADDED.to_owned(),
         })
+    }
+
+    fn comment_review(&self, body: &str) -> Res<String> {
+        let head = self.branch_commit(&self.head)?.to_string();
+        let anchor = Anchor {
+            path: String::new(),
+            side: Side::New,
+            line: 0,
+            start_line: None,
+            commit: head,
+            text: vec![],
+            before: vec![],
+            after: vec![],
+        };
+        // Whole-review threads are always local-only: GitHub has no threaded PR-level comments.
+        self.add_comment(body, true, |threads, comment| {
+            threads.push(StoredThread {
+                id: new_id(),
+                anchor,
+                subject: Subject::Review,
+                resolved: false,
+                github: None,
+                comments: vec![comment],
+            });
+            true
+        })?;
+        Ok(ADDED_LOCAL.to_owned())
     }
 
     /// A draft comment is edited locally; the user's own comment in a review copied from GitHub

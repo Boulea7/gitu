@@ -29,7 +29,7 @@ use std::{
     sync::{Arc, mpsc},
 };
 
-const NO_REVIEW: &str = "No PR here: O opens one";
+const NO_REVIEW: &str = "No review here: O O opens one";
 const NOT_ON_GITHUB: &str = "This PR's comments are not on GitHub";
 const PR_NOT_ON_GITHUB: &str = "This PR is not on GitHub";
 
@@ -126,7 +126,7 @@ impl OpTrait for PrToggleWalkthrough {
             } else {
                 threads.reread_threads()?;
                 if pr.walkthroughs.borrow().is_empty() {
-                    app.display_error("No walkthrough for this PR");
+                    app.display_error("No walkthrough for this review");
                     return Ok(());
                 }
                 pr.view.set(pr::PrView::Walkthrough);
@@ -1137,11 +1137,11 @@ impl OpTrait for ToggleLocalOnly {
 const BUILTIN_PROMPTS: [(&str, &str); 3] = [
     (
         "walkthrough",
-        "Write a guided walkthrough of {range} using `delta tui pr walkthrough set`. Start with a gentle overview of why the change exists, order steps by narrative flow, keep each step's explanation short and lucid (1-2 plain sentences — explain the idea, don't list every symbol visible in the diff), orient the reader in the call graph, and cover every +/- line exactly once.",
+        "Write a guided walkthrough of {range} using `delta tui review walkthrough set`. Start with a gentle overview of why the change exists, order steps by narrative flow, keep each step's explanation short and lucid (1-2 plain sentences — explain the idea, don't list every symbol visible in the diff), orient the reader in the call graph, and cover every +/- line exactly once.",
     ),
     (
         "walkthrough-since-reviewed",
-        "Write a short, lucid follow-up walkthrough chapter covering changes since my last review checkpoint ({range}) using `delta tui pr walkthrough set --since-reviewed`.",
+        "Write a short, lucid follow-up walkthrough chapter covering changes since my last review checkpoint ({range}) using `delta tui review walkthrough set --since-reviewed`.",
     ),
     (
         "review",
@@ -1776,7 +1776,7 @@ impl OpTrait for WriteComment {
             ItemData::CommentEditor { .. } => None,
             // The PR's summary has no line to comment on, but from it `i` goes back to a box
             // being written, as from a file's row.
-            ItemData::PrSummary => None,
+            ItemData::PrSummary => Some(EditorTarget::Review),
             ItemData::Delta { diff, file_i, .. } => Some(EditorTarget::File {
                 path: pr::file_path(diff, *file_i),
             }),
@@ -2085,6 +2085,7 @@ fn post_comment(app: &mut App, term: &mut Term, and_message: bool) -> Res<()> {
         EditorTarget::Reply { thread_id } => pr.backend.reply(thread_id, &body)?.to_owned(),
         EditorTarget::Line { path, line } => pr.backend.comment(path, *line, &body)?,
         EditorTarget::File { path } => pr.backend.comment_file(path, &body)?,
+        EditorTarget::Review => pr.backend.comment_review(&body)?,
         EditorTarget::Edit {
             thread_id,
             comment_id,
@@ -2130,6 +2131,16 @@ fn post_comment(app: &mut App, term: &mut Term, and_message: bool) -> Res<()> {
                 .find(|t| {
                     t.path == *path
                         && t.subject == pr::Subject::File
+                        && t.comments.last().is_some_and(|c| c.body == body)
+                })
+                .map(|t| t.id.clone()),
+            EditorTarget::Review => pr
+                .threads
+                .borrow()
+                .iter()
+                .rev()
+                .find(|t| {
+                    t.subject == pr::Subject::Review
                         && t.comments.last().is_some_and(|c| c.body == body)
                 })
                 .map(|t| t.id.clone()),

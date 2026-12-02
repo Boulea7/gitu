@@ -221,7 +221,7 @@ fn pr_items(repo: &Repository, branch: Option<&str>, config: &Config) -> Vec<Ite
             ..Default::default()
         },
         Err(e) => {
-            let error = format!("PR: {e}");
+            let error = format!("Review: {e}");
             Item {
                 id: hash(&error),
                 depth: 0,
@@ -301,7 +301,7 @@ fn listener_spans(listener: &crate::pr::local::Listener) -> Vec<(String, crate::
     let scope = match listener.base.as_deref() {
         None => None,
         Some(base) if base == listener.head => Some("files".to_owned()),
-        Some(base) => Some(format!("PR into {base}")),
+        Some(base) => Some(format!("Review into {base}")),
     };
     let age = chrono_humanize::HumanTime::from(listener.started_at).to_string();
 

@@ -101,7 +101,7 @@ impl RealPr {
             args.first().copied(),
             Some("sync" | "fetch" | "move" | "checkpoint" | "walkthrough")
         );
-        let sub = if is_pr_sub { "pr" } else { "threads" };
+        let sub = if is_pr_sub { "review" } else { "threads" };
         let parsed = crate::cli::Args::try_parse_from(["gitu", sub].iter().chain(args))
             .unwrap_or_else(|e| panic!("{e}"));
         let mut out = vec![];
@@ -113,7 +113,7 @@ impl RealPr {
                 &mut input.as_bytes(),
                 &mut out,
             )?,
-            Some(crate::cli::Commands::Pr { command }) => crate::pr::cli::run_pr(
+            Some(crate::cli::Commands::Review { command }) => crate::pr::cli::run_pr(
                 &command,
                 git2::Repository::open(&self.dir).unwrap(),
                 self.github(),

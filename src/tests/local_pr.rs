@@ -496,7 +496,7 @@ fn review_cli_with_github(
         args.first().copied(),
         Some("sync" | "fetch" | "move" | "checkpoint" | "walkthrough")
     );
-    let sub = if is_pr_sub { "pr" } else { "threads" };
+    let sub = if is_pr_sub { "review" } else { "threads" };
     let parsed = crate::cli::Args::try_parse_from(["gitu", sub].iter().chain(args))
         .unwrap_or_else(|e| panic!("{e}"));
     let mut out = vec![];
@@ -508,7 +508,7 @@ fn review_cli_with_github(
             &mut input.as_bytes(),
             &mut out,
         )?,
-        Some(crate::cli::Commands::Pr { command }) => crate::pr::cli::run_pr(
+        Some(crate::cli::Commands::Review { command }) => crate::pr::cli::run_pr(
             &command,
             git2::Repository::open(dir).unwrap(),
             github,
@@ -999,7 +999,7 @@ fn review_comment_on_a_line_not_in_the_diff_is_an_error() {
 
         let error = result.unwrap_err().to_string();
         assert!(
-            error.contains(&format!("{path}:{line} is not in the PR's diff")),
+            error.contains(&format!("{path}:{line} is not in the review's diff")),
             "{error}"
         );
     }
@@ -3238,10 +3238,10 @@ fn the_status_view_shows_the_branchs_pr_as_a_summary() {
     let mut app = init_app(&mut ctx);
     ctx.update(&mut app, keys(""));
 
-    let header = line_with(&ctx, "PR into main");
+    let header = line_with(&ctx, "Review into main");
     assert!(
         header.contains(&format!(
-            "{}/feature · PR into main · not on GitHub · 2 commits",
+            "{}/feature · Review into main · 2 commits",
             repo_name(&ctx)
         )),
         "{header}"
@@ -3251,7 +3251,7 @@ fn the_status_view_shows_the_branchs_pr_as_a_summary() {
     let lines: Vec<&str> = screen.lines().collect();
     let at = lines
         .iter()
-        .position(|line| line.contains("PR into main"))
+        .position(|line| line.contains("Review into main"))
         .unwrap();
     assert!(!lines[at + 1].contains("add added.txt"), "{screen}");
 }
@@ -3270,7 +3270,7 @@ fn the_pr_screen_starts_with_a_summary_of_the_pr() {
     let first = screen.lines().next().unwrap();
     assert!(
         first.contains(&format!(
-            "{}/feature · PR into main · not on GitHub · 2 commits",
+            "{}/feature · Review into main · 2 commits",
             repo_name(&ctx)
         )),
         "{screen}"
@@ -3303,7 +3303,7 @@ fn the_pr_summary_in_a_linked_worktree_names_the_repository() {
 
     let first = ctx.redact_buffer().lines().next().unwrap().to_owned();
     assert!(
-        first.contains(&format!("{}/feature · PR into main", repo_name(&ctx))),
+        first.contains(&format!("{}/feature · Review into main", repo_name(&ctx))),
         "{first}"
     );
 }
@@ -3322,10 +3322,10 @@ fn the_pr_summary_is_drawn_in_its_style_and_followed_by_a_blank_line() {
 
     let screen = ctx.redact_buffer();
     let lines: Vec<&str> = screen.lines().collect();
-    assert!(lines[0].contains("PR into main"), "{screen}");
+    assert!(lines[0].contains("Review into main"), "{screen}");
     assert!(lines[1].trim_end_matches('|').trim().is_empty(), "{screen}");
     assert_eq!(
-        super::pr::cell(&ctx, "PR into main", 'P').fg,
+        super::pr::cell(&ctx, "Review into main", 'R').fg,
         crate::style::Color::Red
     );
 }
@@ -3347,7 +3347,7 @@ fn pr_summary_top_margin_leaves_blank_lines_above_the_pr_summary() {
     let lines: Vec<&str> = screen.lines().collect();
     assert!(lines[0].trim_end_matches('|').trim().is_empty(), "{screen}");
     assert!(lines[1].trim_end_matches('|').trim().is_empty(), "{screen}");
-    assert!(lines[2].contains("PR into main"), "{screen}");
+    assert!(lines[2].contains("Review into main"), "{screen}");
     assert!(lines[3].trim_end_matches('|').trim().is_empty(), "{screen}");
 
     // Scrolling down and stepping back up to the summary with k keeps the top margin visible.
@@ -3356,7 +3356,7 @@ fn pr_summary_top_margin_leaves_blank_lines_above_the_pr_summary() {
     let lines: Vec<&str> = screen.lines().collect();
     assert!(lines[0].trim_end_matches('|').trim().is_empty(), "{screen}");
     assert!(lines[1].trim_end_matches('|').trim().is_empty(), "{screen}");
-    assert!(lines[2].contains("PR into main"), "{screen}");
+    assert!(lines[2].contains("Review into main"), "{screen}");
 }
 
 /// The back arrow stops at a PR's screen: it folds there, but doesn't close the PR, which q does.
@@ -3426,13 +3426,13 @@ fn the_status_view_shows_the_github_pr_a_pr_is_linked_to() {
     ctx.update(&mut app, keys(""));
 
     assert!(
-        line_with(&ctx, "PR into main").contains("#7"),
+        line_with(&ctx, "Review into main").contains("PR #7"),
         "{}",
         ctx.redact_buffer()
     );
 }
 
-/// `enter` on the status view's PR opens it.
+/// `enter` on the status view's review opens it.
 #[test]
 fn enter_on_the_status_views_pr_opens_it() {
     let mut ctx = setup_clone!();
@@ -3440,14 +3440,14 @@ fn enter_on_the_status_views_pr_opens_it() {
     comment_with_base(&ctx, None);
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys("/PR into<enter><enter>"));
+    ctx.update(&mut app, keys("/Review into<enter><enter>"));
 
     let screen = ctx.redact_buffer();
     assert!(screen.contains("added: added.txt"), "{screen}");
     assert!(screen.contains("hello"), "{screen}");
 }
 
-/// A branch with no local PR has no PR in the status view.
+/// A branch with no local review has no review in the status view.
 #[test]
 fn the_status_view_shows_no_pr_for_a_branch_without_one() {
     let mut ctx = setup_clone!();
@@ -3457,7 +3457,7 @@ fn the_status_view_shows_no_pr_for_a_branch_without_one() {
     ctx.update(&mut app, keys(""));
 
     let screen = ctx.redact_buffer();
-    assert!(!screen.contains("PR into"), "{screen}");
+    assert!(!screen.contains("Review into"), "{screen}");
 }
 
 /// What can't be shown of the branch's PR in the status view is said there.
@@ -5080,7 +5080,7 @@ fn local_review_summary_uses_review_terminology_without_pr() {
     ctx.update(&mut app, keys("OO"));
     let header = line_with(&ctx, "Review into main");
     assert_eq!(
-        header,
+        header.trim_end_matches('|').trim(),
         format!("{}/feature · Review into main · 2 commits", repo_name(&ctx))
     );
     assert!(!header.contains("PR"), "{header}");

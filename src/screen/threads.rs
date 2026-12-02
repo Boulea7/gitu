@@ -147,8 +147,13 @@ pub(crate) fn with_threads(
         }
     }
 
+    let mut review_threads: Vec<&Thread> = Vec::new();
     let mut under: HashMap<usize, Vec<&Thread>> = HashMap::new();
     for thread in threads.iter() {
+        if thread.subject == pr::Subject::Review {
+            review_threads.push(thread);
+            continue;
+        }
         let on_line = thread
             .line
             .and_then(|(side, n)| lines.get(&(thread.path.clone(), side, n)));
@@ -183,6 +188,34 @@ pub(crate) fn with_threads(
             rendered: Some(Rc::new(summary.spans(summary_style, pr_state.asking.get()))),
             ..Default::default()
         });
+        let panel = layout.panel(None, None);
+        for thread in &review_threads {
+            let in_thread = editor.as_mut().filter(|editor| match &editor.target {
+                EditorTarget::Reply { thread_id } | EditorTarget::Edit { thread_id, .. } => {
+                    *thread_id == thread.id
+                }
+                EditorTarget::Line { .. } | EditorTarget::File { .. } | EditorTarget::Review => {
+                    false
+                }
+            });
+            out.extend(thread_rows(
+                thread,
+                0,
+                false,
+                false,
+                panel,
+                options,
+                &decoration(thread),
+                pulses.contains_key(&thread.id),
+                in_thread,
+            ));
+        }
+        if let Some(editor) = editor
+            .as_mut()
+            .filter(|e| matches!(e.target, EditorTarget::Review))
+        {
+            out.extend(editor_rows(editor, 0, panel, options));
+        }
         out.push(Item {
             unselectable: true,
             rendered: Some(Rc::new(vec![])),
@@ -254,7 +287,9 @@ pub(crate) fn with_threads(
                 EditorTarget::Reply { thread_id } | EditorTarget::Edit { thread_id, .. } => {
                     *thread_id == thread.id
                 }
-                EditorTarget::Line { .. } | EditorTarget::File { .. } => false,
+                EditorTarget::Line { .. } | EditorTarget::File { .. } | EditorTarget::Review => {
+                    false
+                }
             });
             out.extend(thread_rows(
                 thread,
@@ -292,6 +327,9 @@ fn not_in_diff(
 ) -> Vec<String> {
     let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
     for thread in threads {
+        if thread.subject == pr::Subject::Review {
+            continue;
+        }
         if !pr_files.contains_key(&thread.path) && !rows.contains_key(&thread.path) {
             *counts.entry(thread.path.as_str()).or_default() += 1;
         }
@@ -731,6 +769,7 @@ fn thread_rows(
     }
     let mut notes = vec![];
     match thread.line {
+        None if thread.subject == pr::Subject::Review => notes.push("review".to_owned()),
         None if thread.subject == pr::Subject::File => notes.push("file".to_owned()),
         None => notes.push("outdated".to_owned()),
         Some((side, n)) if !on_line => notes.push(match side {
@@ -930,6 +969,7 @@ pub(crate) fn thread_view(
 fn thread_text(thread: &Thread) -> String {
     let mut words = vec![thread.path.clone()];
     match thread.line {
+        None if thread.subject == pr::Subject::Review => words.push("review".to_owned()),
         None if thread.subject == pr::Subject::File => words.push("file".to_owned()),
         None => words.push("outdated".to_owned()),
         Some(_) => {}
@@ -965,9 +1005,12 @@ fn place(
     version: Option<pr::local::Version>,
 ) -> String {
     let Some((side, n)) = thread.line else {
+        if thread.subject == pr::Subject::Review {
+            return "review".to_owned();
+        }
         let what = match thread.subject {
             pr::Subject::File => "file",
-            pr::Subject::Line => "outdated",
+            pr::Subject::Line | pr::Subject::Review => "outdated",
         };
         return format!("{} ({what})", thread.path);
     };
@@ -1114,6 +1157,7 @@ fn editor_body(
             ..
         } => format!("New comment on removed line {n}"),
         EditorTarget::File { .. } => "New comment on file".to_owned(),
+        EditorTarget::Review => "New comment on review".to_owned(),
         EditorTarget::Edit { .. } => "Edit comment".to_owned(),
     };
     let header = vec![

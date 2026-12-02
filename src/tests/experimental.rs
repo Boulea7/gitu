@@ -67,7 +67,7 @@ fn the_status_view_shows_no_pr() {
     ctx.update(&mut app, keys(""));
 
     let screen = ctx.redact_buffer();
-    assert!(!screen.contains("PR into main"), "{screen}");
+    assert!(!screen.contains("Review into main"), "{screen}");
 }
 
 /// `review` and the agents' flags are refused, saying how to turn experimental features on.
@@ -77,7 +77,7 @@ fn review_commands_are_refused() {
     let config = std::sync::Arc::new(crate::config::init_test_config_with(false).unwrap());
     for args in [
         &["gitu", "threads", "show"][..],
-        &["gitu", "pr", "sync"][..],
+        &["gitu", "review", "sync"][..],
         &["gitu", "--agent-instructions"],
         &["gitu", "--pr-state-machine-diagram=d2"],
     ] {

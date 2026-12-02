@@ -401,17 +401,17 @@ impl Op {
             Op::PushToPushRemote => "Push to the push remote",
             Op::PushToUpstream => "Push to the upstream",
             Op::PushToElsewhere => "Push to a branch you choose",
-            Op::PrCurrent => "Open the current branch's PR",
+            Op::PrCurrent => "Open the current branch's review",
             Op::PrOpenOnGithub => "Open the PR on GitHub",
             Op::PrOther => "Check out a GitHub PR you choose by number or URL, and open it",
             Op::PrSync => {
-                "Sync the PR with GitHub: offer to push or pull if needed, post your draft comments, and fetch its reviews"
+                "Sync this review with GitHub: offer to push or pull if needed, post your draft comments, and fetch its reviews"
             }
-            Op::PrThreads => "Show the PR's threads, narrowed as you type, and go to one",
-            Op::PrToggleWalkthrough => "Toggle between the PR's walkthrough and standard diff",
-            Op::PrCheckpoint => "Mark the PR's current commit as reviewed (checkpoint)",
-            Op::PrSinceReviewed => "Toggle between the full PR diff and changes since last reviewed",
-            Op::PrClearWalkthrough => "Clear walkthrough chapters on the PR",
+            Op::PrThreads => "Show the review's threads, narrowed as you type, and go to one",
+            Op::PrToggleWalkthrough => "Toggle between the review's walkthrough and standard diff",
+            Op::PrCheckpoint => "Mark the review's current commit as reviewed (checkpoint)",
+            Op::PrSinceReviewed => "Toggle between the full review diff and changes since last reviewed",
+            Op::PrClearWalkthrough => "Clear walkthrough chapters on the review",
             Op::ToggleViewed => "Tick or untick the PR file's Viewed checkbox on GitHub",
             Op::ToggleLocalOnly => {
                 "Move the comment between your draft review, which sync posts, and local-only"
@@ -429,7 +429,7 @@ impl Op {
                  or else pick one"
             }
             Op::MessageAgent => {
-                "Send an agent a message about the thread or the PR"
+                "Send an agent a message about the thread or the review"
             }
             Op::RebaseAbort => "Abort the rebase",
             Op::RebaseContinue => "Continue the rebase",
@@ -753,7 +753,7 @@ impl Display for Menu {
             Menu::Remote => "Remote",
             Menu::Pull => "Pull",
             Menu::Push => "Push",
-            Menu::Pr => "PR",
+            Menu::Pr => "Review",
             Menu::CommentEditor => "Comment editor",
             Menu::Rebase => "Rebase",
             Menu::RebaseTodo => "Rebase todo",

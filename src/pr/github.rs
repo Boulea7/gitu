@@ -134,6 +134,10 @@ impl ThreadsBackend for GitHubBackend {
         Err(written_locally())
     }
 
+    fn comment_review(&self, _body: &str) -> Res<String> {
+        Err(written_locally())
+    }
+
     fn edit_comment(
         &self,
         _thread_id: &str,

@@ -466,6 +466,7 @@ pub(crate) fn threads_markdown(mut threads: Vec<MarkdownThread>) -> String {
     {
         let old = if *old_side { " (old side)" } else { "" };
         let place = match (thread.line, recorded_line) {
+            _ if thread.subject == Subject::Review => "Review".to_owned(),
             _ if thread.subject == Subject::File => format!("{} (file)", thread.path),
             (Some((_, n)), _) => match thread.start_line {
                 Some(start) => format!("{}:{start}-{n}{old}", thread.path),

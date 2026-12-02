@@ -16,7 +16,7 @@ fn review_cli(
         args.first().copied(),
         Some("sync" | "fetch" | "move" | "checkpoint" | "walkthrough")
     );
-    let sub = if is_pr_sub { "pr" } else { "threads" };
+    let sub = if is_pr_sub { "review" } else { "threads" };
     let parsed = crate::cli::Args::try_parse_from(["gitu", sub].iter().chain(args))
         .unwrap_or_else(|e| panic!("CLI failed to parse {:?}: {e}", args));
     let github = FakeGitHub::new("", "");
@@ -30,7 +30,7 @@ fn review_cli(
             &mut input.as_bytes(),
             &mut out,
         )?,
-        Some(crate::cli::Commands::Pr { command }) => crate::pr::cli::run_pr(
+        Some(crate::cli::Commands::Review { command }) => crate::pr::cli::run_pr(
             &command,
             git2::Repository::open(dir).unwrap(),
             Arc::new(github),
@@ -484,7 +484,7 @@ fn at_slash_opens_prompt_picker_with_builtins_and_sends_walkthrough_prompt() {
     );
     // Picker shows names only, not the prompt body.
     assert!(
-        !picker.contains("delta tui pr walkthrough set"),
+        !picker.contains("delta tui review walkthrough set"),
         "picker should show prompt name, not full body:\n{picker}"
     );
 
@@ -494,7 +494,7 @@ fn at_slash_opens_prompt_picker_with_builtins_and_sends_walkthrough_prompt() {
     assert!(after.contains("Message sent"), "{after}");
     let listened = review_cli(&ctx.dir, &["listen"], "").unwrap();
     assert!(
-        listened.contains("delta tui pr walkthrough set"),
+        listened.contains("delta tui review walkthrough set"),
         "expected walkthrough prompt sent to agent:\n{listened}"
     );
     assert!(

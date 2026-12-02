@@ -257,6 +257,30 @@ impl WorkspaceThreads {
         Ok(ADDED_LOCAL.to_owned())
     }
 
+    /// Add a new whole-workspace thread (not tied to a file).
+    pub fn add_review_comment(&self, body: &str) -> Res<String> {
+        let anchor = Anchor {
+            path: String::new(),
+            side: Side::New,
+            line: 0,
+            start_line: None,
+            commit: String::new(),
+            text: vec![],
+            before: vec![],
+            after: vec![],
+        };
+        let thread = StoredThread {
+            id: new_id(),
+            anchor,
+            subject: Subject::Review,
+            resolved: false,
+            github: None,
+            comments: vec![self.new_comment(body, false)],
+        };
+        self.update_file(|file| file.threads.push(thread))?;
+        Ok(ADDED_LOCAL.to_owned())
+    }
+
     /// Add a reply to `thread_id`, returning the new comment's id.
     pub fn add_reply(&self, thread_id: &str, body: &str) -> Res<String> {
         let comment = self.new_comment(body, false);
@@ -490,12 +514,21 @@ impl WorkspaceThreads {
                         ))
                     })?
                     .anchor;
-                let lines = self.file_lines(&thread.path)?;
+                let quote = if thread.subject == Subject::Review {
+                    super::store::Quote {
+                        before: vec![],
+                        text: vec![],
+                        after: vec![],
+                    }
+                } else {
+                    let lines = self.file_lines(&thread.path)?;
+                    quote_from_lines(thread, anchor, &lines)
+                };
                 Ok(MarkdownThread {
                     thread,
                     old_side: false,
                     recorded_line: Some(anchor.line),
-                    quote: quote_from_lines(thread, anchor, &lines),
+                    quote,
                 })
             })
             .collect::<Res<Vec<_>>>()?;
@@ -602,7 +635,9 @@ impl ThreadsBackend for WorkspaceThreads {
         let mut threads = Vec::with_capacity(file.threads.len());
         for thread in file.threads {
             let anchor = &thread.anchor;
-            let line = if thread.subject == Subject::File || anchor.text.is_empty() {
+            let line = if matches!(thread.subject, Subject::File | Subject::Review)
+                || anchor.text.is_empty()
+            {
                 None
             } else {
                 if !files.contains_key(&anchor.path) {
@@ -660,6 +695,10 @@ impl ThreadsBackend for WorkspaceThreads {
 
     fn comment_file(&self, path: &str, body: &str) -> Res<String> {
         self.add_file_comment(path, body)
+    }
+
+    fn comment_review(&self, body: &str) -> Res<String> {
+        self.add_review_comment(body)
     }
 
     fn edit_comment(

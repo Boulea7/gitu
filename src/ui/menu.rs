@@ -220,7 +220,7 @@ pub(crate) fn layout_menu<'a>(layout: &mut UiTree<'a>, state: &'a State, size: (
         if !column.is_empty() {
             column.push(Line::Blank);
         }
-        column.push(heading(if is_pr { "PR" } else { "Threads" }.into()));
+        column.push(heading(if is_pr { "Review" } else { "Threads" }.into()));
         column.extend(binds(
             review_binds
                 .into_iter()

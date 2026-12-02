@@ -890,7 +890,7 @@ fn x_outside_a_pr_says_how_to_open_one() {
     ctx.update(&mut app, keys("x"));
 
     let screen = ctx.redact_buffer();
-    assert!(screen.contains("No PR here: O opens one"), "{screen}");
+    assert!(screen.contains("No review here: O O opens one"), "{screen}");
 }
 
 #[test]
@@ -2548,9 +2548,13 @@ fn the_help_lists_the_pr_keys_under_pr_on_a_prs_screen() {
 
     ctx.update(&mut app, keys(HELP));
 
-    let pr = help_section(&ctx, "PR").join("\n");
+    let pr = help_section(&ctx, "Review").join("\n");
     for key in ["Toggle viewed", "Open in GitHub", "Write a comment"] {
-        assert!(pr.contains(key), "{key} under PR:\n{}", ctx.redact_buffer());
+        assert!(
+            pr.contains(key),
+            "{key} under Review:\n{}",
+            ctx.redact_buffer()
+        );
     }
     let line = help_section(&ctx, "Line").join("\n");
     assert!(!line.contains("Toggle viewed"), "{}", ctx.redact_buffer());
@@ -2567,9 +2571,13 @@ fn the_help_lists_deleting_a_comment_under_pr_on_a_comment() {
 
     ctx.update(&mut app, keys(HELP));
 
-    let pr = help_section(&ctx, "PR").join("\n");
+    let pr = help_section(&ctx, "Review").join("\n");
     for key in ["Delete comment", "Edit comment"] {
-        assert!(pr.contains(key), "{key} under PR:\n{}", ctx.redact_buffer());
+        assert!(
+            pr.contains(key),
+            "{key} under Review:\n{}",
+            ctx.redact_buffer()
+        );
     }
     assert!(
         !ctx.redact_buffer().contains("Discard"),
@@ -2589,7 +2597,7 @@ fn the_help_on_my_comment_says_i_replies_and_e_edits() {
 
     ctx.update(&mut app, keys(HELP));
 
-    let pr = help_section(&ctx, "PR");
+    let pr = help_section(&ctx, "Review");
     let label = |key: &str| {
         pr.iter()
             .find(|row| row.trim_start().starts_with(&format!("{key} ")))
@@ -2631,7 +2639,7 @@ fn the_help_lists_no_pr_keys_outside_a_pr() {
     ] {
         assert!(!screen.contains(key), "{key}:\n{screen}");
     }
-    assert!(help_section(&ctx, "PR").is_empty(), "{screen}");
+    assert!(help_section(&ctx, "Review").is_empty(), "{screen}");
 }
 
 #[test]
@@ -2650,7 +2658,7 @@ fn the_help_says_i_replies_on_someone_elses_comment() {
 
     ctx.update(&mut app, keys(HELP));
 
-    let pr = help_section(&ctx, "PR").join("\n");
+    let pr = help_section(&ctx, "Review").join("\n");
     assert!(pr.contains("Reply"), "{}", ctx.redact_buffer());
     assert!(!pr.contains("Edit comment"), "{}", ctx.redact_buffer());
 }

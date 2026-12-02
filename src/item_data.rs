@@ -126,7 +126,7 @@ impl ItemData {
             ItemData::Hunk { .. } => "Hunk",
             ItemData::Stash { .. } => "Stash",
             ItemData::Header(_) => "Section",
-            ItemData::PrSummary => "PR",
+            ItemData::PrSummary => "Review",
             ItemData::AgentListener { .. } => "Agent",
             ItemData::BranchStatus(..) => "Branch",
             ItemData::Error(_) => "Error",

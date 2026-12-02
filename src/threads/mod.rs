@@ -23,6 +23,9 @@ pub(crate) trait ThreadsBackend {
     /// Add `body` as a new file-scoped comment on the file at `path`, returning what to tell the
     /// user.
     fn comment_file(&self, path: &str, body: &str) -> Res<String>;
+    /// Add `body` as a new whole-review (or whole-workspace) local-only comment, returning what
+    /// to tell the user.
+    fn comment_review(&self, body: &str) -> Res<String>;
     /// Change what the comment `comment_id`, in the thread `thread_id`, says to `body`,
     /// returning what to tell the user.
     fn edit_comment(
@@ -63,13 +66,14 @@ pub(crate) enum Side {
     New,
 }
 
-/// What a thread is on: a line, or a whole file.
+/// What a thread is on: a line, a whole file, or the whole review/workspace.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Subject {
     #[default]
     Line,
     File,
+    Review,
 }
 
 /// Where a new thread goes on GitHub: on a line of a side, or on its whole file.
@@ -178,6 +182,7 @@ pub(crate) enum EditorTarget {
     File {
         path: String,
     },
+    Review,
     Edit {
         thread_id: String,
         comment_id: String,

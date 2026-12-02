@@ -245,7 +245,7 @@ pub(crate) mod cli {
     };
     use crate::{
         Res,
-        cli::{PrCommand, ReviewSide, ShowFormat, ThreadsCommand},
+        cli::{ReviewCommand, ReviewSide, ShowFormat, ThreadsCommand},
         error::Error,
     };
     use git2::Repository;
@@ -327,6 +327,11 @@ pub(crate) mod cli {
                 base,
             } => {
                 let body = read_body(input, "comment")?;
+                if path.is_none() && line.is_some() {
+                    return Err(Error::LocalPr(
+                        "Couldn't comment: --line requires --path".to_owned(),
+                    ));
+                }
                 match resolve_target(
                     repo,
                     github,
@@ -350,8 +355,8 @@ pub(crate) mod cli {
                                 "Workspace files have no old side".to_owned(),
                             ));
                         }
-                        match line {
-                            Some(line) => {
+                        match (path.as_deref(), line) {
+                            (Some(path), Some(line)) => {
                                 if !ws.has_line(path, *line)? {
                                     return Err(Error::LocalPr(format!(
                                         "Couldn't comment: {path}:{line} is not a line of {path}"
@@ -359,29 +364,41 @@ pub(crate) mod cli {
                                 }
                                 ws.add_comment(path, *line, &body)?;
                             }
-                            None => {
+                            (Some(path), None) => {
                                 ws.add_file_comment(path, &body)?;
+                            }
+                            (None, _) => {
+                                ws.add_review_comment(&body)?;
                             }
                         }
                         Ok(())
                     }
                     CliTarget::Pr(pr) => {
                         let pr = with_bucket(*pr, *local, *draft);
-                        match line {
-                            Some(line) => {
+                        match (path.as_deref(), line) {
+                            (Some(path), Some(line)) => {
                                 let (side, old) = match side {
                                     ReviewSide::New => (Side::New, ""),
                                     ReviewSide::Old => (Side::Old, " (old side)"),
                                 };
                                 if !pr.in_diff(path, (side, *line))? {
                                     return Err(Error::LocalPr(format!(
-                                        "Couldn't comment: {path}:{line}{old} is not in the PR's diff"
+                                        "Couldn't comment: {path}:{line}{old} is not in the review's diff"
                                     )));
                                 }
                                 pr.comment(path, (side, *line), &body)?;
                             }
-                            None => {
+                            (Some(path), None) => {
                                 pr.comment_file(path, &body)?;
+                            }
+                            (None, _) => {
+                                if *draft {
+                                    return Err(Error::LocalPr(
+                                        "Whole-review comments are local-only: GitHub has no threaded PR-level review comments"
+                                            .to_owned(),
+                                    ));
+                                }
+                                pr.comment_review(&body)?;
                             }
                         }
                         Ok(())
@@ -629,14 +646,14 @@ pub(crate) mod cli {
 
     /// Run `delta tui pr <command>` on the repository `repo`.
     pub(crate) fn run_pr(
-        command: &PrCommand,
+        command: &ReviewCommand,
         repo: Repository,
         github: Arc<dyn GitHub>,
         input: &mut impl Read,
         out: &mut impl Write,
     ) -> Res<()> {
         match command {
-            PrCommand::Sync {
+            ReviewCommand::Sync {
                 create_pr,
                 head,
                 base,
@@ -665,7 +682,7 @@ pub(crate) mod cli {
                 writeln!(out, "{}", synced.summary())
                     .map_err(|e| Error::LocalPr(format!("Couldn't print what was synced: {e}")))
             }
-            PrCommand::Move {
+            ReviewCommand::Move {
                 comment,
                 local,
                 head,
@@ -673,11 +690,11 @@ pub(crate) mod cli {
                 ..
             } => pr_by(repo, Arc::clone(&github), head, base, &None, &None)?
                 .move_comment(comment, *local),
-            PrCommand::Fetch { head, base } => {
+            ReviewCommand::Fetch { head, base } => {
                 let pr = pr_by(repo, Arc::clone(&github), head, base, &None, &None)?;
                 pr.fetch(&github_backend(&pr, github)?)
             }
-            PrCommand::Checkpoint { clear, head, base } => {
+            ReviewCommand::Checkpoint { clear, head, base } => {
                 let pr = pr_by(repo, Arc::clone(&github), head, base, &None, &None)?;
                 if *clear {
                     pr.clear_checkpoint()?;
@@ -693,7 +710,7 @@ pub(crate) mod cli {
                     .map_err(|e| Error::LocalPr(format!("Couldn't print the result: {e}")))
                 }
             }
-            PrCommand::Walkthrough { command } => match command {
+            ReviewCommand::Walkthrough { command } => match command {
                 crate::cli::WalkthroughCommand::Set {
                     since_reviewed,
                     from,

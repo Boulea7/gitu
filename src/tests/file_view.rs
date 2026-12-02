@@ -678,9 +678,9 @@ fn cli_threads_and_pr_subcommands_parse() {
     .expect("threads comment --root");
     parse(&["gitu", "threads", "reply", "t1", "--workspace"]).expect("threads reply --workspace");
     parse(&["gitu", "threads", "listen", "--root", "/tmp/proj"]).expect("threads listen --root");
-    parse(&["gitu", "pr", "sync"]).expect("pr sync");
-    parse(&["gitu", "pr", "fetch"]).expect("pr fetch");
-    parse(&["gitu", "pr", "move", "c1", "--local"]).expect("pr move");
+    parse(&["gitu", "review", "sync"]).expect("review sync");
+    parse(&["gitu", "review", "fetch"]).expect("review fetch");
+    parse(&["gitu", "review", "move", "c1", "--local"]).expect("review move");
 }
 
 /// Workspace file threads are scoped to the worktree, not to a git branch: switching branches

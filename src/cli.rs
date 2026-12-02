@@ -126,12 +126,11 @@ pub enum Commands {
         #[command(subcommand)]
         command: ThreadsCommand,
     },
-    /// PR-specific operations (syncing with GitHub, fetching, moving comments between draft and
-    /// local-only, review checkpoints, and walkthroughs).
+    /// Review operations (checkpoints, walkthroughs, and syncing with a GitHub PR).
     #[command(hide = true)]
-    Pr {
+    Review {
         #[command(subcommand)]
-        command: PrCommand,
+        command: ReviewCommand,
     },
 }
 
@@ -218,11 +217,12 @@ pub enum ThreadsCommand {
         #[clap(long)]
         base: Option<String>,
     },
-    /// Comment on a line of a file or PR diff, with the comment read from stdin.
+    /// Comment on a line, a file, or the whole review/workspace, with the comment read from stdin.
     Comment {
-        /// The file's path, relative to the project root / repository root.
+        /// The file's path, relative to the project root / repository root. Omit to create a
+        /// whole-review (or whole-workspace) local-only thread.
         #[clap(long)]
-        path: String,
+        path: Option<String>,
         /// The line number (1-based). Omit to create a file-scoped thread.
         #[clap(long)]
         line: Option<u32>,
@@ -340,7 +340,7 @@ pub enum ThreadsCommand {
 }
 
 #[derive(Debug, Subcommand)]
-pub enum PrCommand {
+pub enum ReviewCommand {
     /// Copy the reviews of the branch's GitHub PR, as you see them, into the local PR, replacing
     /// the copy fetched before. Local comments, draft or local-only, are not changed.
     Fetch {
