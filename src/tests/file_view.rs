@@ -652,3 +652,79 @@ fn help_in_file_view_shows_comments_and_comment_editor_without_pr_only_keys() {
     assert!(!screen.contains("Open in GitHub"), "{screen}");
     assert!(!screen.contains("Move between"), "{screen}");
 }
+
+/// The CLI separates universal `threads` commands from PR-only `pr` commands, and accepts
+/// `--root` / `--workspace` on `threads` commands.
+#[test]
+fn cli_threads_and_pr_subcommands_parse() {
+    let parse = |argv: &[&str]| {
+        crate::cli::try_parse_with(
+            <crate::cli::Args as clap::CommandFactory>::command(),
+            argv.iter().copied(),
+        )
+    };
+    parse(&["gitu", "threads", "show", "--workspace"]).expect("threads show --workspace");
+    parse(&["gitu", "threads", "show", "--root", "/tmp/proj"]).expect("threads show --root");
+    parse(&[
+        "gitu",
+        "threads",
+        "comment",
+        "--path",
+        "notes.md",
+        "--line",
+        "2",
+        "--root",
+        "/tmp/proj",
+    ])
+    .expect("threads comment --root");
+    parse(&["gitu", "threads", "reply", "t1", "--workspace"]).expect("threads reply --workspace");
+    parse(&["gitu", "threads", "listen", "--root", "/tmp/proj"]).expect("threads listen --root");
+    parse(&["gitu", "pr", "sync"]).expect("pr sync");
+    parse(&["gitu", "pr", "fetch"]).expect("pr fetch");
+    parse(&["gitu", "pr", "move", "c1", "--local"]).expect("pr move");
+}
+
+/// Workspace file threads are scoped to the worktree, not to a git branch: switching branches
+/// preserves threads on working-tree files.
+#[test]
+fn file_view_threads_persist_across_branch_switches() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+    let mut app = init_app(&mut ctx);
+    ctx.update(
+        &mut app,
+        keys(".notes<enter>/hello<enter>ikeep across branches<ctrl+s>"),
+    );
+
+    run(&ctx.dir, &["git", "checkout", "main"]);
+    fs::write(ctx.dir.join("notes.md"), "# Notes\nhello world\nthe end\n").unwrap();
+
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys(".notes<enter>"));
+    let screen = super::pr::screen_text(&ctx);
+    assert!(
+        screen.contains("keep across branches"),
+        "expected workspace thread to persist after switching branches:\n{screen}"
+    );
+}
+
+/// Opening a file and commenting on it works in a freshly initialized git repo with no commits.
+#[test]
+fn file_view_opens_and_takes_comments_without_head_commit() {
+    let mut ctx = setup_clone!();
+    ctx.config().general.experimental = true;
+    let empty_repo = ctx.dir.join("empty-repo");
+    fs::create_dir_all(&empty_repo).unwrap();
+    run(&empty_repo, &["git", "init"]);
+    fs::write(empty_repo.join("notes.md"), "# Notes\nhello world\n").unwrap();
+
+    let args = crate::cli::try_parse_with(
+        <crate::cli::Args as clap::CommandFactory>::command(),
+        ["gitu", "notes.md"],
+    )
+    .unwrap();
+    let mut app = ctx.init_app_with_args(empty_repo, args);
+    ctx.update(&mut app, keys("/hello<enter>ifirst comment<ctrl+s>"));
+    let screen = super::pr::screen_text(&ctx);
+    assert!(screen.contains("first comment"), "{screen}");
+}
