@@ -798,3 +798,38 @@ fn om_on_a_commit_in_log_sets_the_review_checkpoint() {
     assert!(screen.contains("added.txt"), "{screen}");
     assert!(!screen.contains("lines.txt"), "{screen}");
 }
+
+/// When a checkpoint is set behind `HEAD`, `O O` opens directly in the since-reviewed view
+/// without prompting about authors from earlier commits before the checkpoint.
+#[test]
+fn oo_opens_in_since_reviewed_and_checks_only_unreviewed_authors_when_checkpoint_is_set() {
+    let mut ctx = setup_clone!();
+    local_pr::setup(&mut ctx);
+    // Add a commit by a second author on top of the existing commits.
+    fs::write(ctx.dir.join("mine.txt"), "my change\n").unwrap();
+    run(&ctx.dir, &["git", "add", "mine.txt"]);
+    let status = std::process::Command::new("git")
+        .current_dir(&ctx.dir)
+        .env("GIT_AUTHOR_NAME", "Dan Davison")
+        .env("GIT_COMMITTER_NAME", "Dan Davison")
+        .args(["commit", "-m", "my commit"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    review_cli(&ctx.dir, &["checkpoint", "HEAD~1"], "").unwrap();
+
+    let mut app = local_pr::init_app(&mut ctx);
+    ctx.update(&mut app, keys("OO"));
+    let screen = ctx.redact_buffer();
+    assert!(
+        !screen.contains("Open it?"),
+        "should not prompt about earlier authors before the checkpoint:\n{screen}"
+    );
+    assert!(
+        screen.contains("Since last reviewed"),
+        "expected O O to open directly in since-reviewed view:\n{screen}"
+    );
+    assert!(screen.contains("mine.txt"), "{screen}");
+    assert!(!screen.contains("added.txt"), "{screen}");
+}
