@@ -5002,7 +5002,7 @@ fn multiple_non_leading_at_mentions_are_refused() {
         &mut app,
         keys("OOgg@@neon1 review this, and @claude2 draw a diagram<enter>"),
     );
-    let screen = ctx.redact_buffer();
+    let screen = super::pr::screen_text(&ctx);
     assert!(
         screen.contains("sends a copy of the whole message to every mentioned agent"),
         "expected refusal message:\n{screen}"

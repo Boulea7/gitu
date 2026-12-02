@@ -1416,6 +1416,21 @@ fn update_mention_completions(app: &mut App, agents: &[String]) {
     }
 }
 
+/// Confirmation text after sending an agent message, naming recipients when directed.
+fn sent_confirmation(body: &str) -> String {
+    let mentions = crate::threads::store::parse_mentions(body);
+    if mentions.is_empty() {
+        "Message sent".to_owned()
+    } else {
+        let recipients = mentions
+            .iter()
+            .map(|m| format!("@{m}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("Message sent to {recipients}")
+    }
+}
+
 /// Active Tab-cycling state for `@agent` completion in the message prompt.
 struct CompletionCycle {
     start: usize,
@@ -1607,7 +1622,7 @@ impl OpTrait for MessageAgent {
                 thread.as_deref(),
                 app.state.config.general.send_message_command.as_deref(),
             )?;
-            app.display_info("Message sent");
+            app.display_info(sent_confirmation(&body));
             Ok(())
         }))
     }

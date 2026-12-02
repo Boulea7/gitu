@@ -543,6 +543,16 @@ pub(crate) fn undeliver_messages(messages: &mut [StoredMessage], message_ids: &[
 /// more ASCII alphanumeric, `_`, or `-` characters.
 pub(crate) fn parse_mentions(text: &str) -> Vec<String> {
     let mut mentions = Vec::new();
+    for (_, _, name) in mention_spans(text) {
+        if !mentions.iter().any(|m: &String| m == name) {
+            mentions.push(name.to_owned());
+        }
+    }
+    mentions
+}
+
+fn mention_spans(text: &str) -> Vec<(usize, usize, &str)> {
+    let mut spans = Vec::new();
     let bytes = text.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
@@ -556,28 +566,49 @@ pub(crate) fn parse_mentions(text: &str) -> Vec<String> {
                 end += 1;
             }
             if end > start {
-                let name = &text[start..end];
-                if !mentions.iter().any(|m: &String| m == name) {
-                    mentions.push(name.to_owned());
-                }
+                spans.push((i, end, &text[start..end]));
             }
             i = end;
         } else {
             i += 1;
         }
     }
-    mentions
+    spans
 }
 
-/// Recipients for a message `body`: one `Some(name)` per unique `@name` mention, or `vec![None]`
-/// when untargeted.
-pub(crate) fn message_recipients(body: &str) -> Vec<Option<String>> {
-    let mentions = parse_mentions(body);
-    if mentions.is_empty() {
-        vec![None]
-    } else {
-        mentions.into_iter().map(Some).collect()
+/// Recipients for a message `body`: `vec![None]` when untargeted, a single `Some(name)` when one
+/// agent is mentioned anywhere, or one `Some(name)` per unique mention when multiple agents are
+/// mentioned — which is permitted only if every mention is at the beginning of `body`.
+pub(crate) fn message_recipients(body: &str) -> Res<Vec<Option<String>>> {
+    let spans = mention_spans(body);
+    let mut unique = Vec::new();
+    for (_, _, name) in &spans {
+        if !unique.iter().any(|m: &String| m == name) {
+            unique.push((*name).to_owned());
+        }
     }
+    if unique.is_empty() {
+        return Ok(vec![None]);
+    }
+    if unique.len() > 1 {
+        let bytes = body.as_bytes();
+        let mut cursor = 0;
+        for (start, end, _) in &spans {
+            while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+                cursor += 1;
+            }
+            if *start != cursor {
+                return Err(Error::Threads(
+                    "Couldn't send the message: delta sends a copy of the whole message to every \
+                     mentioned agent; to send to multiple agents, mention them all at the \
+                     beginning of the message"
+                        .to_owned(),
+                ));
+            }
+            cursor = *end;
+        }
+    }
+    Ok(unique.into_iter().map(Some).collect())
 }
 
 /// Whether a stored message directed to `to` should be claimed/completed by a listener with

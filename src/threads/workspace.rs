@@ -370,7 +370,7 @@ impl WorkspaceThreads {
         }
         let now = chrono::Local::now().fixed_offset();
         let mut to_store = Vec::new();
-        for to in message_recipients(body) {
+        for to in message_recipients(body)? {
             let id = new_id();
             let delivered_at = match command {
                 Some(command) => {
