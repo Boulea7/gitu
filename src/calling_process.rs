@@ -296,8 +296,8 @@ impl GitCommand {
         let mut command = Command::new(&all.argv[0]);
         command.args(&all.argv[1..=all.subcommand]);
         command.arg("--no-ext-diff");
-        command.args(all.arguments());
         command.args(["--name-only", "--format=", "-z"]);
+        command.args(without_format(all.arguments()));
         command
     }
 
@@ -455,6 +455,18 @@ fn without_prefixes<'a>(args: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
     }
 
     kept
+}
+
+/// `args` with commit-format options dropped, so `--format=` can be passed
+/// before any non-option arguments without being overridden.
+fn without_format<'a>(args: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    args.filter(|arg| {
+        !matches!(*arg, "--oneline" | "--pretty")
+            && !arg.starts_with("--pretty=")
+            && !arg.starts_with("--format=")
+            && !arg.starts_with("--tformat=")
+    })
+    .collect()
 }
 
 /// The argv of the git command gitu is paging the output of, looked for in the
@@ -682,6 +694,24 @@ mod tests {
                 "--no-ext-diff",
                 "--src-prefix=a/",
                 "--dst-prefix=b/",
+                "README.md"
+            ]
+        );
+    }
+
+    #[test]
+    fn listing_files_puts_options_before_bare_paths_and_drops_format_options() {
+        let log_argv =
+            argv(&git(&["git", "log", "--oneline", "--format=%H", "README.md"]).listing_files());
+        assert_eq!(
+            log_argv,
+            [
+                "git",
+                "log",
+                "--no-ext-diff",
+                "--name-only",
+                "--format=",
+                "-z",
                 "README.md"
             ]
         );
