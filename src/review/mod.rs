@@ -290,8 +290,9 @@ pub(crate) struct OpenPr {
 pub(crate) struct CommentEditor {
     pub target: EditorTarget,
     pub text: TextArea,
-    /// Whether keys go to it.
-    pub focused: bool,
+    /// The text the box started with (empty for a new comment/reply, or the existing comment's
+    /// body when editing), so `esc` can close without asking when nothing was changed.
+    pub original: String,
     /// The columns its text was last wrapped to, which moving up and down goes by.
     pub width: usize,
 }

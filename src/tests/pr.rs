@@ -2128,26 +2128,25 @@ fn shift_enter_in_the_box_starts_a_new_line() {
     assert!(!line_with(&ctx, "one").contains("two"));
 }
 
-/// esc leaves the box, keeping what was written, and `i` goes back to it.
+/// esc in a non-empty box asks before discarding: `n` stays in the box, `y` discards it.
 #[test]
-fn esc_leaves_the_box_and_i_goes_back_to_it() {
+fn esc_confirms_before_discarding_a_non_empty_box() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
     ctx.update(&mut app, keys("OO/new<enter>"));
-    ctx.update(&mut app, keys("ihi<esc>"));
-
-    // A key of the screen's again.
-    ctx.update(&mut app, keys("gg"));
+    // `n` stays in the box and keeps editing.
+    ctx.update(&mut app, keys("ihi<esc>n!"));
     assert!(
-        ctx.redact_buffer().contains("hi"),
+        ctx.redact_buffer().contains("hi!"),
         "{}",
         ctx.redact_buffer()
     );
 
-    ctx.update(&mut app, keys("i!"));
+    // `y` discards the box.
+    ctx.update(&mut app, keys("<esc>y"));
     assert!(
-        ctx.redact_buffer().contains("hi!"),
+        !ctx.redact_buffer().contains("hi!"),
         "{}",
         ctx.redact_buffer()
     );

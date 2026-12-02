@@ -603,11 +603,7 @@ fn esc_closes_empty_comment_box_and_confirms_discard_when_modified() {
     assert!(!screen.contains("New comment"), "{screen}");
 
     // Non-empty box asks to confirm; `n` keeps editing, `y` discards.
-    ctx.update(&mut app, keys("idraft<esc>"));
-    let screen = super::pr::screen_text(&ctx);
-    assert!(screen.contains("Discard unsaved comment?"), "{screen}");
-
-    ctx.update(&mut app, keys("n!"));
+    ctx.update(&mut app, keys("idraft<esc>n!"));
     let screen = super::pr::screen_text(&ctx);
     assert!(screen.contains("draft!"), "{screen}");
 

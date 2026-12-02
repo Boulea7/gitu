@@ -1108,15 +1108,13 @@ fn editor_body(
         } => format!("New comment on removed line {n}"),
         EditorTarget::Edit { .. } => "Edit comment".to_owned(),
     };
-    let hint = if editor.focused {
-        "(editing)"
-    } else {
-        "(e to edit, K to discard)"
-    };
     let header = vec![
         (what, text.patch(options.author)),
         (" ".to_owned(), text),
-        (hint.to_owned(), text.patch(options.editor_decoration.style)),
+        (
+            "(editing)".to_owned(),
+            text.patch(options.editor_decoration.style),
+        ),
     ];
 
     let chars: Vec<char> = editor.text.value().chars().collect();
@@ -1128,7 +1126,7 @@ fn editor_body(
     let mut rows = vec![(EDITOR_HEADER, padded(header))];
     for (row_i, range) in editor.text.rows(width).into_iter().enumerate() {
         let row: String = chars[range].iter().collect();
-        if !(editor.focused && row_i == cursor_row) {
+        if row_i != cursor_row {
             rows.push((row_i, padded(vec![(row, text)])));
             continue;
         }

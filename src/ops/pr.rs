@@ -1523,38 +1523,19 @@ impl OpTrait for WriteComment {
                 app.display_error(NO_REVIEW);
                 return Ok(());
             };
-            // A box with nothing written in it, elsewhere, gives way to the new one.
-            let replaced = match (&*pr.editor.borrow(), &new_target) {
-                (Some(editor), Some(target)) => {
-                    editor.text.value().is_empty() && editor.target != *target
-                }
-                (None, Some(_)) => true,
-                (_, None) => false,
+            let Some(target) = new_target.clone() else {
+                app.display_error(
+                    "Nothing to comment on here: i comments on a diff line, or replies to a thread",
+                );
+                return Ok(());
             };
-            if replaced {
-                confirm_finished_pr(app, term, &pr)?;
-            }
-            {
-                let mut editor = pr.editor.borrow_mut();
-                match (&mut *editor, new_target.clone()) {
-                    (_, Some(target)) if replaced => {
-                        *editor = Some(CommentEditor {
-                            target,
-                            text: TextArea::default(),
-                            focused: true,
-                            width: 0,
-                        });
-                    }
-                    (Some(editor), _) => editor.focused = true,
-                    (None, _) => {
-                        drop(editor);
-                        app.display_error(
-                            "Nothing to comment on here: i comments on a diff line, or replies to a thread",
-                        );
-                        return Ok(());
-                    }
-                }
-            }
+            confirm_finished_pr(app, term, &pr)?;
+            *pr.editor.borrow_mut() = Some(CommentEditor {
+                target,
+                text: TextArea::default(),
+                original: String::new(),
+                width: 0,
+            });
             show_editor(app);
             Ok(())
         }))
@@ -1570,56 +1551,16 @@ impl OpTrait for WriteComment {
 }
 
 /// Edit, in a box in the diff, the comment under the cursor, if it is one the user can change:
-/// theirs in a draft review, or their own on GitHub. While a box holds text, go back to it, rather
-/// than lose what was written.
-/// Focus an open comment box so the user can continue editing it.
-pub(crate) fn focus_editor() -> Action {
-    Rc::new(|app, _term| {
-        if let Some(pr) = app.screen().pr.clone()
-            && let Some(editor) = pr.editor.borrow_mut().as_mut()
-        {
-            editor.focused = true;
-        }
-        show_editor(app);
-        Ok(())
-    })
-}
-
-/// Discard an unfocused comment box without saving its contents.
-pub(crate) fn discard_editor() -> Action {
-    Rc::new(|app, _term| {
-        if let Some(pr) = app.screen().pr.clone() {
-            *pr.editor.borrow_mut() = None;
-        }
-        app.screen_mut().redecorate();
-        Ok(())
-    })
-}
-
+/// theirs in a draft review, or their own on GitHub.
 pub(crate) struct EditComment;
 impl OpTrait for EditComment {
     fn get_action(&self, target: &ItemData) -> Option<Action> {
-        if matches!(target, ItemData::CommentEditor { .. }) {
-            return Some(focus_editor());
-        }
         let (thread_id, comment_id) = comment_of(target)?;
         Some(Rc::new(move |app, term| {
             let Some(pr) = app.screen().pr.clone() else {
                 app.display_error(NO_REVIEW);
                 return Ok(());
             };
-            let writing = pr
-                .editor
-                .borrow()
-                .as_ref()
-                .is_some_and(|editor| !editor.text.value().is_empty());
-            if writing {
-                if let Some(editor) = pr.editor.borrow_mut().as_mut() {
-                    editor.focused = true;
-                }
-                show_editor(app);
-                return Ok(());
-            }
             let Some(comment) = pr.comment(&thread_id, &comment_id) else {
                 app.display_error("The comment has been deleted");
                 return Ok(());
@@ -1637,7 +1578,7 @@ impl OpTrait for EditComment {
                     comment_id: comment_id.clone(),
                 },
                 text,
-                focused: true,
+                original: comment.body.clone(),
                 width: 0,
             });
             show_editor(app);
@@ -1752,12 +1693,10 @@ pub(crate) fn comment_of(target: &ItemData) -> Option<(String, String)> {
 
 /// Whether keys go to a comment box on the screen.
 pub(crate) fn editor_has_focus(app: &App) -> bool {
-    app.screen().pr.as_ref().is_some_and(|pr| {
-        pr.editor
-            .borrow()
-            .as_ref()
-            .is_some_and(|editor| editor.focused)
-    })
+    app.screen()
+        .pr
+        .as_ref()
+        .is_some_and(|pr| pr.editor.borrow().is_some())
 }
 
 /// Placeholder ops for `comment_editor.*` bindings, handled directly by [`handle_editor_key`]
@@ -1823,24 +1762,29 @@ pub(crate) fn handle_editor_key(app: &mut App, term: &mut Term, key: KeyEvent) -
         }
         _ => {}
     }
-    let outcome = {
+    let (outcome, modified) = {
         let mut slot = pr.editor.borrow_mut();
         let Some(editor) = slot.as_mut() else {
             return Ok(());
         };
         let width = editor.width;
         let outcome = editor.text.handle_key(key, width);
-        if outcome == Outcome::Leave {
-            if editor.text.value().is_empty() {
-                *slot = None;
-            } else {
-                editor.focused = false;
-            }
-        }
-        outcome
+        let modified = editor.text.value() != editor.original;
+        (outcome, modified)
     };
     match outcome {
-        Outcome::Edited | Outcome::Moved | Outcome::Leave => show_editor(app),
+        Outcome::Edited | Outcome::Moved => show_editor(app),
+        Outcome::Leave => {
+            if modified {
+                match app.confirm(term, "Discard unsaved comment?") {
+                    Ok(()) => {}
+                    Err(Error::PromptAborted) => return Ok(()),
+                    Err(e) => return Err(e),
+                }
+            }
+            *pr.editor.borrow_mut() = None;
+            app.screen_mut().redecorate();
+        }
         Outcome::Submit => post_comment(app, term, false)?,
         Outcome::Ignored => {}
     }
@@ -1944,8 +1888,8 @@ fn show_editor(app: &mut App) {
         return;
     };
     let row = match pr.editor.borrow().as_ref() {
-        Some(editor) if editor.focused => editor.text.cursor_at(editor.width).0,
-        _ => return,
+        Some(editor) => editor.text.cursor_at(editor.width).0,
+        None => return,
     };
     screen.select_revealing_in_view(
         |data| matches!(data, ItemData::CommentEditor { row: r } if *r == row),
