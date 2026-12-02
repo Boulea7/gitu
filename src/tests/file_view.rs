@@ -589,29 +589,36 @@ fn enter_saves_comment_and_shift_enter_or_ctrl_j_inserts_newline() {
     );
 }
 
-/// On an unfocused comment box, `e` and `enter` resume editing it, and `K` discards it.
+/// `esc` closes an empty or unchanged comment box immediately, and asks for confirmation before
+/// discarding unsaved text.
 #[test]
-fn unfocused_comment_box_resumes_on_e_or_enter_and_discards_on_k() {
+fn esc_closes_empty_comment_box_and_confirms_discard_when_modified() {
     let mut ctx = setup_clone!();
     setup_notes(&mut ctx);
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys(".notes<enter>/hello<enter>idraft<esc>"));
+    // Empty box closes immediately on esc.
+    ctx.update(&mut app, keys(".notes<enter>/hello<enter>i<esc>"));
     let screen = super::pr::screen_text(&ctx);
-    assert!(screen.contains("draft"), "{screen}");
+    assert!(!screen.contains("New comment"), "{screen}");
 
-    // `e` resumes editing on the comment box.
-    ctx.update(&mut app, keys("e<space>more<esc>"));
+    // Non-empty box asks to confirm; `n` keeps editing, `y` discards.
+    ctx.update(&mut app, keys("idraft<esc>"));
     let screen = super::pr::screen_text(&ctx);
-    assert!(screen.contains("draft more"), "{screen}");
+    assert!(screen.contains("Discard unsaved comment?"), "{screen}");
 
-    // `enter` also resumes editing on the comment box.
-    ctx.update(&mut app, keys("<enter>!<esc>"));
+    ctx.update(&mut app, keys("n!"));
     let screen = super::pr::screen_text(&ctx);
-    assert!(screen.contains("draft more!"), "{screen}");
+    assert!(screen.contains("draft!"), "{screen}");
 
-    // `K` discards the unsaved comment box.
-    ctx.update(&mut app, keys("K"));
+    ctx.update(&mut app, keys("<esc>y"));
     let screen = super::pr::screen_text(&ctx);
-    assert!(!screen.contains("draft more!"), "{screen}");
+    assert!(!screen.contains("draft!"), "{screen}");
+    assert!(!screen.contains("New comment"), "{screen}");
+
+    // Save a comment, then press `e` and `esc` without editing: closes immediately.
+    ctx.update(&mut app, keys("isaved<enter>/saved<enter>e<esc>"));
+    let screen = super::pr::screen_text(&ctx);
+    assert!(!screen.contains("Edit comment"), "{screen}");
+    assert!(screen.contains("saved"), "{screen}");
 }
