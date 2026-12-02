@@ -66,7 +66,11 @@ impl OpTrait for FoldOrBack {
             // it: q closes it.
             if !app.screen_mut().fold_unfolded_here()?
                 && app.state.screens.len() > 1
-                && app.screen().pr.is_none()
+                && !app
+                    .screen()
+                    .threads
+                    .as_ref()
+                    .is_some_and(|t| t.pr().is_some())
             {
                 app.state.screens.pop();
                 app.screen_mut().come_back()?;
@@ -78,7 +82,7 @@ impl OpTrait for FoldOrBack {
 
     fn display(&self, state: &State) -> String {
         let screen = state.screens.last().unwrap();
-        if screen.has_unfolded_here() || screen.pr.is_some() {
+        if screen.has_unfolded_here() || screen.threads.as_ref().is_some_and(|t| t.pr().is_some()) {
             "Fold".into()
         } else {
             "Back".into()
@@ -282,8 +286,9 @@ impl OpTrait for StepDiffContext {
                 None => app
                     .state
                     .repo
-                    .config()
-                    .and_then(|config| config.get_i32("diff.context"))
+                    .as_deref()
+                    .and_then(|repo| repo.config().ok())
+                    .and_then(|config| config.get_i32("diff.context").ok())
                     .map_or(3, |lines| lines.max(0) as u32),
             };
             let to = if wider {
@@ -439,7 +444,7 @@ fn ask_for_patterns(
 /// The files `git` covers, whatever paths it limits itself to, each once, in the order git names
 /// them.
 fn files_covered(app: &App, git: &crate::calling_process::GitCommand) -> Res<Vec<String>> {
-    let workdir = app.state.repo.workdir().ok_or(Error::NoRepoWorkdir)?;
+    let workdir = app.state.workspace_root()?;
     let output = git
         .listing_files()
         .current_dir(workdir.join(git.prefix()))
@@ -580,9 +585,13 @@ pub(crate) struct RendererFeatures;
 impl OpTrait for RendererFeatures {
     fn get_action(&self, _target: &ItemData) -> Option<Action> {
         Some(Rc::new(|app: &mut App, term: &mut Term| {
+            let git_config = match &app.state.repo {
+                Some(repo) => repo.config().map_err(Error::ReadGitConfig)?,
+                None => git2::Config::open_default().map_err(Error::ReadGitConfig)?,
+            };
             let offered = crate::diff_renderer::offered_features(
                 &app.state.config.general.diff_renderer.features,
-                &app.state.repo.config().map_err(Error::ReadGitConfig)?,
+                &git_config,
             )?;
             let general = &app.state.config.general;
             let commands: Vec<String> = general.commands.keys().cloned().collect();
@@ -652,11 +661,14 @@ impl OpTrait for RendererThemes {
         Some(Rc::new(|app: &mut App, term: &mut Term| {
             // The git config the renderer reads, since a theme it cannot find would change
             // nothing.
-            let dir = app.state.repo.workdir().unwrap_or(app.state.repo.path());
-            let git_config = match app.state.config.general.diff_renderer.git_config.open(dir) {
+            let dir = app.state.config_dir();
+            let git_config = match app.state.config.general.diff_renderer.git_config.open(&dir) {
                 Some(Some(git_config)) => git_config,
                 Some(None) => git2::Config::new().map_err(Error::ReadGitConfig)?,
-                None => app.state.repo.config().map_err(Error::ReadGitConfig)?,
+                None => match &app.state.repo {
+                    Some(repo) => repo.config().map_err(Error::ReadGitConfig)?,
+                    None => git2::Config::open_default().map_err(Error::ReadGitConfig)?,
+                },
             };
             let themes = crate::diff_renderer::themes(
                 &git_config,
@@ -711,10 +723,10 @@ impl OpTrait for RendererThemes {
             match picked {
                 Some(data) => {
                     app.state.theme = theme_of(&data);
-                    let dir = app.state.repo.workdir().unwrap_or(app.state.repo.path());
+                    let dir = app.state.config_dir();
                     if !app.state.read_only
                         && let Err(e) =
-                            crate::config_edit::set_theme(dir, app.state.theme.as_deref())
+                            crate::config_edit::set_theme(&dir, app.state.theme.as_deref())
                     {
                         app.display_error(e.to_string());
                     }
@@ -824,8 +836,13 @@ fn is_enabled_by_config(feature: &str, enabled: &[String]) -> bool {
 
 /// The features the user's own configuration enables now, by delta's name.
 pub(crate) fn enabled_by_config(state: &State) -> Vec<String> {
-    let dir = state.repo.workdir().unwrap_or(state.repo.path());
-    state.config.general.diff_renderer.enabled_features.get(dir)
+    let dir = state.config_dir();
+    state
+        .config
+        .general
+        .diff_renderer
+        .enabled_features
+        .get(&dir)
 }
 
 /// Make `key` toggle `feature`, or run the command of that name, at the top
@@ -852,8 +869,8 @@ fn set_feature_key(app: &mut App, feature: &str, key: char) {
     if app.state.read_only {
         return;
     }
-    let dir = app.state.repo.workdir().unwrap_or(app.state.repo.path());
-    if let Err(e) = crate::config_edit::set_feature_keys(dir, &before, &app.state.feature_keys) {
+    let dir = app.state.config_dir();
+    if let Err(e) = crate::config_edit::set_feature_keys(&dir, &before, &app.state.feature_keys) {
         app.display_error(e.to_string());
     }
 }

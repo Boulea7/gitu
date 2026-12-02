@@ -10,13 +10,14 @@ use crate::{
     git::{self, diff::Diff},
     item_data::ItemData,
     picker::{PickerData, PickerItem, PickerState},
-    prompt::HistoryKind,
-    review::{
-        self, Backend, CommentEditor, EditorTarget, OpenPr, Side, ViewedState,
-        github::{GitHubPr, PrState},
+    pr::{
+        self, CommentEditor, EditorTarget, OpenThreads, PrBackend, Side, ViewedState,
+        github::{GitHubPr, PrState as GitHubPrState},
         local::{self, LocalBackend, NOT_DRAFT, Purpose},
         remote::Consent,
+        workspace::WorkspaceThreads,
     },
+    prompt::HistoryKind,
     screen,
     style::Style,
     term::Term,
@@ -70,12 +71,9 @@ pub(crate) struct PrOpenOnGithub;
 impl OpTrait for PrOpenOnGithub {
     fn get_action(&self, _target: &ItemData) -> Option<Action> {
         Some(Rc::new(|app, _term| {
-            let on_screen = app
-                .screen()
-                .pr
-                .clone()
-                .filter(|pr| !pr.backend.as_local().is_some_and(LocalBackend::is_files));
-            let url = if let Some(pr) = on_screen {
+            let on_screen = app.screen().threads.clone().filter(|t| t.pr().is_some());
+            let url = if let Some(threads) = on_screen {
+                let pr = threads.pr().unwrap();
                 match pr.backend.url() {
                     Some(url) => Some(url),
                     None => {
@@ -83,14 +81,17 @@ impl OpTrait for PrOpenOnGithub {
                         pr.backend.url()
                     }
                 }
-            } else if let Some(url) =
-                LocalBackend::stored(Rc::clone(&app.state.repo), Arc::clone(&app.state.github))?
-                    .and_then(|local| local.url())
-            {
-                Some(url)
             } else {
-                let branch = local::current_branch(&app.state.repo)?;
-                app.state.github.pr_for_branch(&branch)?.map(|pr| pr.url)
+                let repo = app.state.repo()?;
+                if let Some(url) =
+                    LocalBackend::stored(Rc::clone(&repo), Arc::clone(&app.state.github))?
+                        .and_then(|local| local.url())
+                {
+                    Some(url)
+                } else {
+                    let branch = local::current_branch(&repo)?;
+                    app.state.github.pr_for_branch(&branch)?.map(|pr| pr.url)
+                }
             };
             match url {
                 Some(url) => app.state.github.open(&url),
@@ -112,19 +113,23 @@ pub(crate) struct PrToggleWalkthrough;
 impl OpTrait for PrToggleWalkthrough {
     fn get_action(&self, _target: &ItemData) -> Option<Action> {
         Some(Rc::new(|app, _term| {
-            let Some(pr) = app.screen().pr.clone() else {
+            let Some(threads) = app.screen().threads.clone() else {
                 app.display_error(NO_REVIEW);
                 return Ok(());
             };
-            if pr.view.get() == review::PrView::Walkthrough {
-                pr.view.set(review::PrView::Full);
+            let Some(pr) = threads.pr() else {
+                app.display_error(NO_REVIEW);
+                return Ok(());
+            };
+            if pr.view.get() == pr::PrView::Walkthrough {
+                pr.view.set(pr::PrView::Full);
             } else {
-                pr.reread_threads()?;
+                threads.reread_threads()?;
                 if pr.walkthroughs.borrow().is_empty() {
                     app.display_error("No walkthrough for this PR");
                     return Ok(());
                 }
-                pr.view.set(review::PrView::Walkthrough);
+                pr.view.set(pr::PrView::Walkthrough);
             }
             app.screen_mut().refresh()?;
             Ok(())
@@ -141,7 +146,11 @@ pub(crate) struct PrCheckpoint;
 impl OpTrait for PrCheckpoint {
     fn get_action(&self, _target: &ItemData) -> Option<Action> {
         Some(Rc::new(|app, _term| {
-            let Some(pr) = app.screen().pr.clone() else {
+            let Some(threads) = app.screen().threads.clone() else {
+                app.display_error(NO_REVIEW);
+                return Ok(());
+            };
+            let Some(pr) = threads.pr() else {
                 app.display_error(NO_REVIEW);
                 return Ok(());
             };
@@ -151,13 +160,13 @@ impl OpTrait for PrCheckpoint {
             };
             let oid = local.set_checkpoint()?;
             *pr.last_reviewed.borrow_mut() = Some(oid);
-            if pr.view.get() == review::PrView::SinceReviewed {
-                pr.view.set(review::PrView::Full);
+            if pr.view.get() == pr::PrView::SinceReviewed {
+                pr.view.set(pr::PrView::Full);
                 app.screen_mut().refresh()?;
             }
             app.display_info(format!(
                 "Checkpoint set at {}",
-                review::walkthrough::short_oid(oid)
+                pr::walkthrough::short_oid(oid)
             ));
             Ok(())
         }))
@@ -174,14 +183,18 @@ pub(crate) struct PrSinceReviewed;
 impl OpTrait for PrSinceReviewed {
     fn get_action(&self, _target: &ItemData) -> Option<Action> {
         Some(Rc::new(|app, _term| {
-            let Some(pr) = app.screen().pr.clone() else {
+            let Some(threads) = app.screen().threads.clone() else {
                 app.display_error(NO_REVIEW);
                 return Ok(());
             };
-            if pr.view.get() == review::PrView::SinceReviewed {
-                pr.view.set(review::PrView::Full);
+            let Some(pr) = threads.pr() else {
+                app.display_error(NO_REVIEW);
+                return Ok(());
+            };
+            if pr.view.get() == pr::PrView::SinceReviewed {
+                pr.view.set(pr::PrView::Full);
             } else {
-                pr.reread_threads()?;
+                threads.reread_threads()?;
                 let Some(last) = *pr.last_reviewed.borrow() else {
                     app.display_error("No review checkpoint set: O m marks one");
                     return Ok(());
@@ -189,11 +202,11 @@ impl OpTrait for PrSinceReviewed {
                 if pr.since_reviewed_range().is_none() {
                     app.display_info(format!(
                         "No commits since last reviewed ({})",
-                        review::walkthrough::short_oid(last)
+                        pr::walkthrough::short_oid(last)
                     ));
                     return Ok(());
                 }
-                pr.view.set(review::PrView::SinceReviewed);
+                pr.view.set(pr::PrView::SinceReviewed);
             }
             app.screen_mut().refresh()?;
             Ok(())
@@ -210,7 +223,11 @@ pub(crate) struct PrClearWalkthrough;
 impl OpTrait for PrClearWalkthrough {
     fn get_action(&self, _target: &ItemData) -> Option<Action> {
         Some(Rc::new(|app, _term| {
-            let Some(pr) = app.screen().pr.clone() else {
+            let Some(threads) = app.screen().threads.clone() else {
+                app.display_error(NO_REVIEW);
+                return Ok(());
+            };
+            let Some(pr) = threads.pr() else {
                 app.display_error(NO_REVIEW);
                 return Ok(());
             };
@@ -220,8 +237,8 @@ impl OpTrait for PrClearWalkthrough {
             };
             let removed = local.clear_walkthroughs(None)?;
             pr.walkthroughs.borrow_mut().clear();
-            if pr.view.get() == review::PrView::Walkthrough {
-                pr.view.set(review::PrView::Full);
+            if pr.view.get() == pr::PrView::Walkthrough {
+                pr.view.set(pr::PrView::Full);
                 app.screen_mut().refresh()?;
             }
             app.display_info(format!("Cleared {removed} walkthrough chapter(s)"));
@@ -237,7 +254,8 @@ impl OpTrait for PrClearWalkthrough {
 /// Check out the GitHub PR `selector` refers to, and open it as `O O` opens the current branch's.
 /// Uncommitted changes stop it, rather than being carried onto the PR's branch.
 fn open_pr(app: &mut App, term: &mut Term, selector: Option<&str>) -> Res<()> {
-    let workdir = app.state.repo.workdir().ok_or(Error::NoRepoWorkdir)?;
+    let repo = app.state.repo()?;
+    let workdir = repo.workdir().ok_or(Error::NoRepoWorkdir)?;
     let uncommitted = git::status(workdir)?
         .files
         .iter()
@@ -257,9 +275,9 @@ fn open_pr(app: &mut App, term: &mut Term, selector: Option<&str>) -> Res<()> {
 /// A PR opened before is drawn as last fetched while GitHub is asked for it, unless it is to be
 /// `expected`'s, as GitHub was just asked for that.
 pub(crate) fn open_current(app: &mut App, term: &mut Term, expected: Option<u64>) -> Res<()> {
+    let repo = app.state.repo()?;
     if expected.is_none()
-        && let Some(local) =
-            LocalBackend::stored(Rc::clone(&app.state.repo), Arc::clone(&app.state.github))?
+        && let Some(local) = LocalBackend::stored(Rc::clone(&repo), Arc::clone(&app.state.github))?
     {
         // How the branch stands against the PR as GitHub last described it is said now, and
         // again once GitHub answers if that has changed.
@@ -282,10 +300,7 @@ pub(crate) fn open_current(app: &mut App, term: &mut Term, expected: Option<u64>
         }
         return app.ask_github(ask_github(app, pr, Some(checked), None));
     }
-    let local = LocalBackend::for_current_branch(
-        Rc::clone(&app.state.repo),
-        Arc::clone(&app.state.github),
-    )?;
+    let local = LocalBackend::for_current_branch(repo, Arc::clone(&app.state.github))?;
     // A PR not checked against GitHub, as gh couldn't say what it is, says so instead.
     let checked = match local.unchecked() {
         Some(_) => Default::default(),
@@ -343,7 +358,7 @@ fn confirm_authors(app: &mut App, term: &mut Term, local: &LocalBackend) -> Res<
     Ok(())
 }
 
-/// Sync the current branch's PR with GitHub (see [`review::post::sync`]): if the branch is out of
+/// Sync the current branch's PR with GitHub (see [`pr::post::sync`]): if the branch is out of
 /// step with GitHub and a safe git command can reconcile it (fetch, non-forced push, or
 /// fast-forward), ask to run it first; then add every draft comment to the user's pending review
 /// on GitHub and fetch. With no PR on GitHub, ask before creating one.
@@ -354,13 +369,13 @@ impl OpTrait for PrSync {
             app.take_github_answer(true)?;
             // The PR on screen, if it is a local PR's, which may be into another base than the
             // default.
-            let on_screen = app.screen().pr.clone();
+            let on_screen = app.screen().threads.clone();
             let for_current_branch;
             let local = match on_screen.as_ref().and_then(|pr| pr.backend.as_local()) {
                 Some(local) => local,
                 None => {
                     for_current_branch = LocalBackend::for_current_branch(
-                        Rc::clone(&app.state.repo),
+                        app.state.repo()?,
                         Arc::clone(&app.state.github),
                     )?;
                     &for_current_branch
@@ -391,12 +406,12 @@ impl OpTrait for PrSync {
                         ..Default::default()
                     },
                 )?;
-                Some(review::post::CreatePr { title, body })
+                Some(pr::post::CreatePr { title, body })
             } else {
                 None
             };
             let github = Arc::clone(&app.state.github);
-            let synced = review::post::sync(local, github, create_pr.as_ref());
+            let synced = pr::post::sync(local, github, create_pr.as_ref());
             // What sync did is shown, as drafts it moved, even when it posted nothing.
             reread_pr(app)?;
             app.update_screens()?;
@@ -454,10 +469,10 @@ fn reconcile_for_sync(
 /// The safe git command that resolves `out_of_step` for `O s`, together with how to display it and
 /// whether it pushes commits to GitHub. Returns `None` when the user must reconcile manually.
 fn sync_fix_command(
-    out_of_step: &crate::review::standing::OutOfStep,
+    out_of_step: &crate::pr::standing::OutOfStep,
     pr: Option<&GitHubPr>,
 ) -> Option<(String, std::process::Command, bool)> {
-    use crate::review::standing::Shortfall;
+    use crate::pr::standing::Shortfall;
     let (branch, remote) = (&out_of_step.branch, &out_of_step.remote);
     let mut cmd = std::process::Command::new("git");
     match &out_of_step.shortfall {
@@ -511,28 +526,28 @@ fn is_thread(data: &ItemData) -> bool {
 /// in the other prompts, enter or right goes to the thread under the cursor, and esc clears what was
 /// typed, or, with nothing typed, closes the view.
 fn show_threads(app: &mut App, term: &mut Term) -> Res<()> {
-    // With no PR on screen, the current branch's is opened, as `O O` opens it.
-    if app.screen().pr.is_none() {
+    // With no threads on screen, the current branch's PR is opened, as `O O` opens it.
+    if app.screen().threads.is_none() {
         open_current(app, term, None)?;
     }
-    let pr = app.screen().pr.clone().expect("the PR just opened");
+    let threads = app.screen().threads.clone().expect("threads just opened");
     let pattern = Rc::new(std::cell::RefCell::new(String::new()));
-    let (view_pr, view_pattern, repo) = (
-        Rc::clone(&pr),
+    let (view_threads, view_pattern, repo) = (
+        Rc::clone(&threads),
         Rc::clone(&pattern),
-        Rc::clone(&app.state.repo),
+        app.state.repo.clone(),
     );
+    let config_dir = app.state.config_dir();
     let size = term.size().map_err(Error::Term)?;
     let screen = screen::Screen::new(
         Arc::clone(&app.state.config),
         app.render_params(size),
         Box::new(move |params| {
             let config = &params.config;
-            let dir = repo.workdir().unwrap_or(repo.path());
-            let options = comment_options(&view_pr, config, dir, &params.features);
-            Ok(screen::review::thread_view(
-                &view_pr,
-                &repo,
+            let options = comment_options(&view_threads, config, &config_dir, &params.features);
+            Ok(screen::threads::thread_view(
+                &view_threads,
+                repo.as_deref(),
                 params.width(),
                 &options,
                 Style::from(&config.style.pr_summary),
@@ -617,28 +632,30 @@ fn show_threads(app: &mut App, term: &mut Term) -> Res<()> {
 }
 
 /// Open a screen with the diff of the PR `backend` is for, with its checkboxes and threads.
-fn show_pr(app: &mut App, term: &mut Term, backend: Rc<dyn Backend>) -> Res<Rc<OpenPr>> {
-    let pr = Rc::new(OpenPr::new(backend)?);
+fn show_pr(app: &mut App, term: &mut Term, backend: Rc<dyn PrBackend>) -> Res<Rc<OpenThreads>> {
+    let pr = Rc::new(OpenThreads::for_pr(backend)?);
+    let pr_state = pr.pr().expect("for_pr sets PrState");
+    let repo = app.state.repo()?;
 
-    let (threads_pr, repo) = (Rc::clone(&pr), Rc::clone(&app.state.repo));
+    let (threads_pr, decor_repo) = (Rc::clone(&pr), Rc::clone(&repo));
     let (width, height) = term.size().map_err(Error::Term)?;
     let mut screen = screen::pager::pr_decorated(
         Arc::clone(&app.state.config),
-        Rc::clone(&app.state.repo),
-        app.render_params((width.saturating_sub(review::FILE_PREFIX_WIDTH), height)),
+        Rc::clone(&repo),
+        app.render_params((width.saturating_sub(pr::FILE_PREFIX_WIDTH), height)),
         Rc::clone(&pr),
-        vec!["git".into(), "diff".into(), pr.diff_range()?],
+        vec!["git".into(), "diff".into(), pr_state.diff_range()?],
         Rc::new(move |params, items| {
             let config = &params.config;
-            let dir = repo.workdir().unwrap_or(repo.path());
+            let dir = decor_repo.workdir().unwrap_or(decor_repo.path());
             let options = comment_options(&threads_pr, config, dir, &params.features);
-            let layout = screen::review::Layout {
+            let layout = screen::threads::Layout {
                 width: params.width(),
                 top_margin: config.general.pr_summary_top_margin,
             };
             let error_style = Style::from(&config.style.error_msg);
             let summary_style = Style::from(&config.style.pr_summary);
-            screen::review::with_threads(
+            screen::threads::with_threads(
                 items,
                 &threads_pr,
                 layout,
@@ -648,8 +665,8 @@ fn show_pr(app: &mut App, term: &mut Term, backend: Rc<dyn Backend>) -> Res<Rc<O
             )
         }),
     )?;
-    *pr.git.borrow_mut() = screen.git_command.clone();
-    screen.show_pr(Rc::clone(&pr));
+    *pr_state.git.borrow_mut() = screen.git_command.clone();
+    screen.show_threads(Rc::clone(&pr));
     app.state.screens.push(screen);
     tell_finished_pr(app, &pr);
     Ok(pr)
@@ -663,7 +680,7 @@ impl OpTrait for OpenFile {
     fn get_action(&self, target: &ItemData) -> Option<Action> {
         let under_cursor = file_of(target).map(|(diff, file_i)| {
             let line = line_of(target).map(|(_, line)| line);
-            (review::file_path(diff, file_i), line)
+            (pr::file_path(diff, file_i), line)
         });
         Some(Rc::new(move |app, term| {
             let (path, line) = match (&under_cursor, app.screen().file.is_some()) {
@@ -687,7 +704,7 @@ impl OpTrait for OpenFile {
 fn pick_file(app: &mut App, term: &mut Term) -> Res<Option<String>> {
     let error =
         |e: git2::Error| Error::LocalPr(format!("Couldn't list the repository's files: {e}"));
-    let repo = Rc::clone(&app.state.repo);
+    let repo = app.state.repo()?;
     let workdir = repo.workdir().ok_or_else(|| {
         Error::LocalPr("Couldn't list files: repository has no working tree".into())
     })?;
@@ -728,40 +745,46 @@ fn pick_file(app: &mut App, term: &mut Term) -> Res<Option<String>> {
     }
 }
 
-/// Build the file view screen for `path` (relative to `repo`'s working tree), at `line` if given,
-/// with the threads of the branch's files review under their lines when experimental features are
-/// enabled.
+/// Build the file view screen for `disk_path` (displayed as `display_path` relative to `root`), at
+/// `line` if given, with workspace threads under their lines when experimental features are
+/// enabled. Works with or without a git repository.
 pub(crate) fn file_screen(
     config: Arc<crate::config::Config>,
-    repo: Rc<git2::Repository>,
-    github: Arc<dyn crate::review::github::GitHub>,
+    repo: Option<Rc<git2::Repository>>,
+    root: std::path::PathBuf,
     mut params: crate::items::RenderParams,
-    path: String,
+    disk_path: std::path::PathBuf,
+    display_path: String,
     line: Option<u32>,
 ) -> Res<crate::screen::Screen> {
+    let config_dir = repo
+        .as_deref()
+        .map(|r| r.workdir().unwrap_or(r.path()).to_path_buf())
+        .unwrap_or_else(|| root.clone());
     let mut screen = if config.general.experimental {
-        let backend = LocalBackend::for_files(Rc::clone(&repo), github, None)?;
-        let pr = Rc::new(OpenPr::new(Rc::new(backend))?);
-        let threads_pr = Rc::clone(&pr);
-        params.size.0 = params.size.0.saturating_sub(review::FILE_PREFIX_WIDTH);
+        let backend = WorkspaceThreads::new(root, repo.as_deref())?;
+        let threads = Rc::new(OpenThreads::for_workspace(Rc::new(backend))?);
+        let decor_threads = Rc::clone(&threads);
+        params.size.0 = params.size.0.saturating_sub(pr::FILE_PREFIX_WIDTH);
         let mut screen = screen::pager::whole(
             Arc::clone(&config),
-            Rc::clone(&repo),
+            repo,
             params,
-            path.clone(),
+            disk_path,
+            display_path.clone(),
             Rc::new(move |params, items| {
                 let config = &params.config;
-                let dir = repo.workdir().unwrap_or(repo.path());
-                let options = comment_options(&threads_pr, config, dir, &params.features);
-                let layout = screen::review::Layout {
+                let options =
+                    comment_options(&decor_threads, config, &config_dir, &params.features);
+                let layout = screen::threads::Layout {
                     width: params.width(),
                     top_margin: config.general.pr_summary_top_margin,
                 };
                 let error_style = Style::from(&config.style.error_msg);
                 let summary_style = Style::from(&config.style.pr_summary);
-                screen::review::with_threads(
+                screen::threads::with_threads(
                     items,
-                    &threads_pr,
+                    &decor_threads,
                     layout,
                     &options,
                     summary_style,
@@ -769,33 +792,37 @@ pub(crate) fn file_screen(
                 )
             }),
         )?;
-        screen.show_pr(pr);
+        screen.show_threads(threads);
         screen
     } else {
         screen::pager::whole(
             config,
             repo,
             params,
-            path.clone(),
+            disk_path,
+            display_path.clone(),
             Rc::new(|_params, items| items),
         )?
     };
-    screen.file = Some(path);
+    screen.file = Some(display_path);
     if let Some(line) = line {
         screen.select_matching(|data| new_line_of(data) == Some(line));
     }
     Ok(screen)
 }
 
-/// Open the file view: the file at `path` whole, as in the working tree, at `line`, with the
-/// threads of the branch's files review under their lines.
+/// Open the file view: the file at `path` whole, as in the working tree, at `line`, with
+/// workspace threads under their lines.
 fn open_file(app: &mut App, term: &mut Term, path: String, line: Option<u32>) -> Res<()> {
     let size = term.size().map_err(Error::Term)?;
+    let root = app.state.workspace_root()?;
+    let disk_path = root.join(&path);
     let screen = file_screen(
         Arc::clone(&app.state.config),
-        Rc::clone(&app.state.repo),
-        Arc::clone(&app.state.github),
+        app.state.repo.clone(),
+        root,
         app.render_params(size),
+        disk_path,
         path,
         line,
     )?;
@@ -814,7 +841,7 @@ fn new_line_of(data: &ItemData) -> Option<u32> {
 /// Once a push is done, ask GitHub again for the PR on screen, if there is one, as GitHub may
 /// have it at the commits pushed, waiting for GitHub to have them (see [`local::ask`]).
 pub(crate) fn after_push(app: &mut App, _term: &mut Term) -> Res<()> {
-    let Some(pr) = app.screen().pr.clone() else {
+    let Some(pr) = app.screen().threads.clone() else {
         return Ok(());
     };
     let Some(local) = pr.backend.as_local() else {
@@ -826,25 +853,27 @@ pub(crate) fn after_push(app: &mut App, _term: &mut Term) -> Res<()> {
     app.ask_github(ask_github(app, pr, None, pushed))
 }
 
-/// Read the checkboxes and review threads of the PR on screen again, as recorded here, as they
-/// may have changed elsewhere, such as by an agent.
+/// Read the checkboxes and threads of the screen again, as recorded here, as they may have
+/// changed elsewhere, such as by an agent.
 pub(crate) fn reread_pr(app: &mut App) -> Res<()> {
-    if let Some(pr) = app.screen().pr.clone() {
-        *pr.viewed.borrow_mut() = pr.backend.viewed()?;
-        pr.repin()?;
-        *pr.options.borrow_mut() = None;
+    if let Some(threads) = app.screen().threads.clone() {
+        if let Some(pr) = threads.pr() {
+            *pr.viewed.borrow_mut() = pr.backend.viewed()?;
+        }
+        threads.repin()?;
+        *threads.options.borrow_mut() = None;
     }
     Ok(())
 }
 
-/// Read the PR on screen again, as [`reread_pr`] does, and ask GitHub for it again, as `g r`
-/// does: what GitHub says is drawn when it arrives.
+/// Read the PR or workspace threads on screen again, as [`reread_pr`] does, and ask GitHub for it
+/// again if it is a PR, as `g r` does: what GitHub says is drawn when it arrives.
 pub(crate) fn refresh_pr(app: &mut App) -> Res<()> {
     reread_pr(app)?;
     app.update_screens()?;
-    match app.screen().pr.clone() {
-        Some(pr) => app.ask_github(ask_github(app, pr, None, None)),
-        None => Ok(()),
+    match app.screen().threads.clone() {
+        Some(pr) if pr.pr().is_some() => app.ask_github(ask_github(app, pr, None, None)),
+        _ => Ok(()),
     }
 }
 
@@ -862,7 +891,7 @@ fn rebuild_status(app: &mut App) -> Res<()> {
 /// GitHub being asked for a local PR on screen, on a thread of its own, so that the screen can
 /// be used meanwhile.
 pub(crate) struct AskingGitHub {
-    pub pr: Rc<OpenPr>,
+    pub pr: Rc<OpenThreads>,
     /// For a PR being opened, what was said of how its branch stands against the PR as GitHub
     /// last described it, so that GitHub's answer says what has changed.
     opening: Option<local::Checked>,
@@ -884,16 +913,15 @@ impl AskingGitHub {
     }
 }
 
-/// Start asking GitHub for the PR `pr`, if it is a local PR rather than a files review, waiting
-/// for GitHub to have it at the commit `pushed`, if given (see [`local::ask`]). Its answer is
-/// for [`App::take_github_answer`].
+/// Start asking GitHub for the PR `pr`, if it is a local PR, waiting for GitHub to have it at the
+/// commit `pushed`, if given (see [`local::ask`]). Its answer is for [`App::take_github_answer`].
 fn ask_github(
     app: &App,
-    pr: Rc<OpenPr>,
+    pr: Rc<OpenThreads>,
     opening: Option<local::Checked>,
     pushed: Option<String>,
 ) -> Option<AskingGitHub> {
-    let local = pr.backend.as_local().filter(|local| !local.is_files())?;
+    let local = pr.backend.as_local()?;
     let (github, head) = (Arc::clone(&app.state.github), local.head().to_owned());
     let (send, answer) = mpsc::channel();
     std::thread::spawn(move || {
@@ -916,7 +944,10 @@ pub(crate) fn apply_answer(
     answer: Res<local::Answer>,
 ) -> Res<()> {
     let AskingGitHub { pr, opening, .. } = asked;
-    pr.asking.set(false);
+    let pr_state = pr.pr().ok_or_else(|| {
+        Error::LocalPr("Couldn't take GitHub's answer: screen is not a PR".to_owned())
+    })?;
+    pr_state.asking.set(false);
     let local = pr.backend.as_local().ok_or_else(|| {
         Error::LocalPr("Couldn't take GitHub's answer: the PR is not a local PR".to_owned())
     })?;
@@ -944,14 +975,18 @@ pub(crate) fn apply_answer(
     };
     rebuild_status(app)?;
     if applied {
-        let version = pr.version.get();
-        *pr.viewed.borrow_mut() = pr.backend.viewed()?;
+        let version = pr_state.version.get();
+        *pr_state.viewed.borrow_mut() = pr_state.backend.viewed()?;
         pr.repin()?;
-        match pr.version.get() == version {
+        match pr_state.version.get() == version {
             true => app.redecorate_pr(&pr),
             false => {
                 for screen in &mut app.state.screens {
-                    if screen.pr.as_ref().is_some_and(|on| Rc::ptr_eq(on, &pr)) {
+                    if screen
+                        .threads
+                        .as_ref()
+                        .is_some_and(|on| Rc::ptr_eq(on, &pr))
+                    {
                         screen.refresh()?;
                     }
                 }
@@ -982,11 +1017,11 @@ pub(crate) fn apply_answer(
 /// it is asked once for each set of features in force, and again after the review is read
 /// again, rather than each time the rows are built.
 pub(crate) fn comment_options(
-    pr: &OpenPr,
+    pr: &OpenThreads,
     config: &crate::config::Config,
     dir: &std::path::Path,
     features: &[String],
-) -> Rc<screen::review::CommentOptions> {
+) -> Rc<screen::threads::CommentOptions> {
     let overlay = crate::diff_renderer::feature_overlay(features);
     if let Some((asked_with, options)) = &*pr.options.borrow()
         && *asked_with == overlay
@@ -996,9 +1031,9 @@ pub(crate) fn comment_options(
     let values = config.general.diff_renderer.options.get(
         dir,
         overlay.as_deref(),
-        &screen::review::OPTION_NAMES,
+        &screen::threads::OPTION_NAMES,
     );
-    let options = Rc::new(screen::review::CommentOptions::of(
+    let options = Rc::new(screen::threads::CommentOptions::of(
         &values,
         config.general.diff_renderer.color_mode,
     ));
@@ -1012,10 +1047,14 @@ pub(crate) struct ToggleViewed;
 impl OpTrait for ToggleViewed {
     fn get_action(&self, target: &ItemData) -> Option<Action> {
         let (diff, file_i) = file_of(target)?;
-        let path = review::file_path(diff, file_i);
+        let path = pr::file_path(diff, file_i);
         Some(Rc::new(move |app, _term| {
             app.take_github_answer(true)?;
-            let Some(pr) = app.screen().pr.clone() else {
+            let Some(threads) = app.screen().threads.clone() else {
+                app.display_error(NO_REVIEW);
+                return Ok(());
+            };
+            let Some(pr) = threads.pr() else {
                 app.display_error(NO_REVIEW);
                 return Ok(());
             };
@@ -1049,15 +1088,21 @@ impl OpTrait for ToggleLocalOnly {
     fn get_action(&self, target: &ItemData) -> Option<Action> {
         let (thread_id, comment_id) = comment_of(target)?;
         Some(Rc::new(move |app, _term| {
-            let Some(pr) = app.screen().pr.clone() else {
+            let Some(threads) = app.screen().threads.clone() else {
                 app.display_error(NO_REVIEW);
                 return Ok(());
             };
-            let Some(local) = pr.backend.as_local() else {
+            if threads.backend.as_workspace().is_some() {
+                app.display_error(
+                    "A comment on a file is local-only: there is no PR to post it to",
+                );
+                return Ok(());
+            }
+            let Some(local) = threads.backend.as_local() else {
                 app.display_error("Only a local PR's comments can be local-only");
                 return Ok(());
             };
-            let Some(comment) = pr.comment(&thread_id, &comment_id) else {
+            let Some(comment) = threads.comment(&thread_id, &comment_id) else {
                 app.display_error("The comment has been deleted");
                 return Ok(());
             };
@@ -1067,7 +1112,7 @@ impl OpTrait for ToggleLocalOnly {
             }
             let to_local = !comment.local_only;
             local.move_comment(&comment_id, to_local)?;
-            pr.reread_threads()?;
+            threads.reread_threads()?;
             app.screen_mut().redecorate();
             app.display_info(if to_local {
                 "Moved the comment to local-only: sync won't post it"
@@ -1092,15 +1137,15 @@ impl OpTrait for ToggleLocalOnly {
 const BUILTIN_PROMPTS: [(&str, &str); 3] = [
     (
         "walkthrough",
-        "Write a guided walkthrough of {range} using `delta tui review walkthrough set`. Start with a gentle overview of why the change exists, order steps by narrative flow, keep each step's explanation short and lucid (1-2 plain sentences — explain the idea, don't list every symbol visible in the diff), orient the reader in the call graph, and cover every +/- line exactly once.",
+        "Write a guided walkthrough of {range} using `delta tui pr walkthrough set`. Start with a gentle overview of why the change exists, order steps by narrative flow, keep each step's explanation short and lucid (1-2 plain sentences — explain the idea, don't list every symbol visible in the diff), orient the reader in the call graph, and cover every +/- line exactly once.",
     ),
     (
         "walkthrough-since-reviewed",
-        "Write a short, lucid follow-up walkthrough chapter covering changes since my last review checkpoint ({range}) using `delta tui review walkthrough set --since-reviewed`.",
+        "Write a short, lucid follow-up walkthrough chapter covering changes since my last review checkpoint ({range}) using `delta tui pr walkthrough set --since-reviewed`.",
     ),
     (
         "review",
-        "Review {range} and leave review comments on the diff using `delta tui review comment`.",
+        "Review {range} and leave review comments on the diff using `delta tui threads comment`.",
     ),
 ];
 
@@ -1156,32 +1201,57 @@ fn resolve_prompt_template(template: &str, workdir: &std::path::Path) -> Res<Str
     })
 }
 
+/// Send `body` to an agent for `threads` (whether workspace files or a local PR).
+fn send_message_for(
+    threads: &OpenThreads,
+    body: &str,
+    thread: Option<&str>,
+    command: Option<&str>,
+) -> Res<()> {
+    if let Some(ws) = threads.backend.as_workspace() {
+        return ws.send_message(body, thread, command);
+    }
+    if let (Some(local), Some(version)) = (
+        threads.backend.as_local(),
+        threads.pr().and_then(|p| p.version.get()),
+    ) {
+        return local.send_message(body, thread, &version, command);
+    }
+    Err(Error::LocalPr(
+        "Couldn't send: this view doesn't support messaging an agent".to_owned(),
+    ))
+}
+
 /// Expand `{range}`, `{from}`, `{to}`, `{head}`, `{base}`, `{file}`, and `{input}` in `template`.
 fn expand_prompt_placeholders(
     app: &mut App,
     term: &mut Term,
     name: &str,
     template: &str,
-    pr: &OpenPr,
-    version: &local::Version,
+    threads: &OpenThreads,
     file_under_cursor: Option<&str>,
 ) -> Res<Option<String>> {
-    let Some(local) = pr.backend.as_local() else {
-        return Ok(Some(template.to_owned()));
-    };
-    let (range, from_oid) = if pr.view.get() == review::PrView::SinceReviewed
-        && let (Some(r), Some(last)) = (pr.since_reviewed_range(), *pr.last_reviewed.borrow())
+    let mut out = if let (Some(local), Some(pr_state)) = (threads.backend.as_local(), threads.pr())
+        && let Some(version) = pr_state.version.get()
     {
-        (r, last)
+        let (range, from_oid) = if pr_state.view.get() == pr::PrView::SinceReviewed
+            && let (Some(r), Some(last)) = (
+                pr_state.since_reviewed_range(),
+                *pr_state.last_reviewed.borrow(),
+            ) {
+            (r, last)
+        } else {
+            (version.range(), version.merge_base)
+        };
+        template
+            .replace("{range}", &range)
+            .replace("{from}", &from_oid.to_string())
+            .replace("{to}", &version.head.to_string())
+            .replace("{head}", local.head())
+            .replace("{base}", local.base())
     } else {
-        (version.range(), version.merge_base)
+        template.to_owned()
     };
-    let mut out = template
-        .replace("{range}", &range)
-        .replace("{from}", &from_oid.to_string())
-        .replace("{to}", &version.head.to_string())
-        .replace("{head}", local.head())
-        .replace("{base}", local.base());
     if out.contains("{file}") {
         let Some(path) = file_under_cursor else {
             app.display_error(format!(
@@ -1208,34 +1278,31 @@ fn expand_prompt_placeholders(
     Ok(Some(out))
 }
 
-/// Send the named canned prompt `name` to an agent for the PR on screen (about the thread under
-/// the cursor, or else the whole PR).
+/// Send the named canned prompt `name` to an agent for the threads on screen (about the thread
+/// under the cursor, or else the whole PR / workspace).
 pub(crate) fn send_named_prompt(app: &mut App, term: &mut Term, name: &str) -> Res<()> {
-    let Some(pr) = app.screen().pr.clone() else {
+    let Some(threads) = app.screen().threads.clone() else {
         app.display_error(NO_REVIEW);
         return Ok(());
     };
-    let Some(local) = pr.backend.as_local() else {
-        app.display_error("Only a local PR can message an agent");
+    if threads.backend.as_workspace().is_none() && threads.backend.as_local().is_none() {
+        app.display_error("Only a local PR or file view can message an agent");
         return Ok(());
-    };
-    let Some(version) = pr.version.get() else {
+    }
+    if let Some(pr_state) = threads.pr()
+        && pr_state.version.get().is_none()
+    {
         app.display_error(
             "Couldn't send: the diff is not the PR's, as its command was changed with :",
         );
         return Ok(());
-    };
+    }
     let prompts = all_agent_prompts(&app.state.config);
     let Some(raw) = prompts.get(name) else {
         app.display_error(format!("No agent prompt named {name}"));
         return Ok(());
     };
-    let workdir = app
-        .state
-        .repo
-        .workdir()
-        .unwrap_or_else(|| app.state.repo.path())
-        .to_owned();
+    let workdir = app.state.config_dir();
     let template = match resolve_prompt_template(raw, &workdir) {
         Ok(t) => t,
         Err(e) => {
@@ -1245,23 +1312,16 @@ pub(crate) fn send_named_prompt(app: &mut App, term: &mut Term, name: &str) -> R
     };
     let selected = app.screen().get_selected_item().data.clone();
     let thread = comment_of(&selected).map(|(thread_id, _)| thread_id);
-    let file_path = file_of(&selected).map(|(diff, file_i)| review::file_path(diff, file_i));
-    let Some(body) = expand_prompt_placeholders(
-        app,
-        term,
-        name,
-        &template,
-        &pr,
-        &version,
-        file_path.as_deref(),
-    )?
+    let file_path = file_of(&selected).map(|(diff, file_i)| pr::file_path(diff, file_i));
+    let Some(body) =
+        expand_prompt_placeholders(app, term, name, &template, &threads, file_path.as_deref())?
     else {
         return Ok(());
     };
-    local.send_message(
+    send_message_for(
+        &threads,
         &body,
         thread.as_deref(),
-        &version,
         app.state.config.general.send_message_command.as_deref(),
     )?;
     app.display_info("Message sent");
@@ -1304,20 +1364,22 @@ impl OpTrait for MessageAgent {
             return None;
         }
         Some(Rc::new(move |app, term| {
-            let Some(pr) = app.screen().pr.clone() else {
+            let Some(threads) = app.screen().threads.clone() else {
                 app.display_error(NO_REVIEW);
                 return Ok(());
             };
-            let Some(local) = pr.backend.as_local() else {
-                app.display_error("Only a local PR can message an agent");
+            if threads.backend.as_workspace().is_none() && threads.backend.as_local().is_none() {
+                app.display_error("Only a local PR or file view can message an agent");
                 return Ok(());
-            };
-            let Some(version) = pr.version.get() else {
+            }
+            if let Some(pr_state) = threads.pr()
+                && pr_state.version.get().is_none()
+            {
                 app.display_error(
                     "Couldn't send: the diff is not the PR's, as its command was changed with :",
                 );
                 return Ok(());
-            };
+            }
             let default = match thread {
                 Some(_) => "Please respond to this thread",
                 None => "Please respond to the comments",
@@ -1355,10 +1417,10 @@ impl OpTrait for MessageAgent {
                 Err(Error::PromptAborted) => return Ok(()),
                 Err(e) => return Err(e),
             };
-            local.send_message(
+            send_message_for(
+                &threads,
                 &body,
                 thread.as_deref(),
-                &version,
                 app.state.config.general.send_message_command.as_deref(),
             )?;
             app.display_info("Message sent");
@@ -1380,7 +1442,11 @@ impl OpTrait for ShowOnGithub {
     fn get_action(&self, target: &ItemData) -> Option<Action> {
         if let ItemData::PrSummary = target {
             return Some(Rc::new(|app, _term| {
-                let Some(pr) = app.screen().pr.clone() else {
+                let Some(threads) = app.screen().threads.clone() else {
+                    app.display_error(NO_REVIEW);
+                    return Ok(());
+                };
+                let Some(pr) = threads.pr() else {
                     app.display_error(NO_REVIEW);
                     return Ok(());
                 };
@@ -1404,10 +1470,14 @@ impl OpTrait for ShowOnGithub {
             }));
         }
         let (diff, file_i) = file_of(target)?;
-        let path = review::file_path(diff, file_i);
+        let path = pr::file_path(diff, file_i);
         let line = line_of(target);
         Some(Rc::new(move |app, _term| {
-            let Some(pr) = app.screen().pr.clone() else {
+            let Some(threads) = app.screen().threads.clone() else {
+                app.display_error(NO_REVIEW);
+                return Ok(());
+            };
+            let Some(pr) = threads.pr() else {
                 app.display_error(NO_REVIEW);
                 return Ok(());
             };
@@ -1513,13 +1583,13 @@ impl OpTrait for WriteComment {
             _ => {
                 let (diff, file_i) = file_of(target)?;
                 line_of(target).map(|line| EditorTarget::Line {
-                    path: review::file_path(diff, file_i),
+                    path: pr::file_path(diff, file_i),
                     line,
                 })
             }
         };
         Some(Rc::new(move |app, term| {
-            let Some(pr) = app.screen().pr.clone() else {
+            let Some(pr) = app.screen().threads.clone() else {
                 app.display_error(NO_REVIEW);
                 return Ok(());
             };
@@ -1557,7 +1627,7 @@ impl OpTrait for EditComment {
     fn get_action(&self, target: &ItemData) -> Option<Action> {
         let (thread_id, comment_id) = comment_of(target)?;
         Some(Rc::new(move |app, term| {
-            let Some(pr) = app.screen().pr.clone() else {
+            let Some(pr) = app.screen().threads.clone() else {
                 app.display_error(NO_REVIEW);
                 return Ok(());
             };
@@ -1598,7 +1668,7 @@ impl OpTrait for EditComment {
 /// Unless the user has said so already while delta runs, ask before they start writing on a PR
 /// that is merged or closed, as comments there are seldom read. The PR's state is as GitHub last
 /// said, which opening the PR asks; with none known, nothing is asked.
-fn confirm_finished_pr(app: &mut App, term: &mut Term, pr: &OpenPr) -> Res<()> {
+fn confirm_finished_pr(app: &mut App, term: &mut Term, pr: &OpenThreads) -> Res<()> {
     let Some((number, state)) = finished(pr) else {
         return Ok(());
     };
@@ -1615,7 +1685,7 @@ fn confirm_finished_pr(app: &mut App, term: &mut Term, pr: &OpenPr) -> Res<()> {
 
 /// Say that the PR is merged or closed, if it is, as GitHub last said, unless a message has said
 /// so already while delta runs.
-fn tell_finished_pr(app: &mut App, pr: &OpenPr) {
+fn tell_finished_pr(app: &mut App, pr: &OpenThreads) {
     if let Some((number, state)) = finished(pr)
         && app.state.told_finished_prs.insert(number)
     {
@@ -1625,12 +1695,12 @@ fn tell_finished_pr(app: &mut App, pr: &OpenPr) {
 
 /// The PR's number on GitHub, and whether it is "merged" or "closed", if it is either, as GitHub
 /// last said.
-fn finished(pr: &OpenPr) -> Option<(u64, &'static str)> {
-    let github_pr = pr.backend.github_pr()?;
+fn finished(pr: &OpenThreads) -> Option<(u64, &'static str)> {
+    let github_pr = pr.pr()?.backend.github_pr()?;
     match github_pr.state {
-        PrState::Open => None,
-        PrState::Merged => Some((github_pr.number, "merged")),
-        PrState::Closed => Some((github_pr.number, "closed")),
+        GitHubPrState::Open => None,
+        GitHubPrState::Merged => Some((github_pr.number, "merged")),
+        GitHubPrState::Closed => Some((github_pr.number, "closed")),
     }
 }
 
@@ -1643,7 +1713,7 @@ const PUBLIC_DELETE: &str = "This comment is public on GitHub: delete it there? 
 pub(crate) fn delete_comment(thread_id: String, comment_id: String) -> Action {
     Rc::new(move |app, term| {
         app.take_github_answer(true)?;
-        let Some(pr) = app.screen().pr.clone() else {
+        let Some(pr) = app.screen().threads.clone() else {
             app.display_error(NO_REVIEW);
             return Ok(());
         };
@@ -1694,9 +1764,9 @@ pub(crate) fn comment_of(target: &ItemData) -> Option<(String, String)> {
 /// Whether keys go to a comment box on the screen.
 pub(crate) fn editor_has_focus(app: &App) -> bool {
     app.screen()
-        .pr
+        .threads
         .as_ref()
-        .is_some_and(|pr| pr.editor.borrow().is_some())
+        .is_some_and(|t| t.editor.borrow().is_some())
 }
 
 /// Placeholder ops for `comment_editor.*` bindings, handled directly by [`handle_editor_key`]
@@ -1737,7 +1807,7 @@ impl OpTrait for CommentSubmitAndMessage {
 /// Edit the comment box that has focus as `key` says, or leave it: a box with nothing written in
 /// it goes when left.
 pub(crate) fn handle_editor_key(app: &mut App, term: &mut Term, key: KeyEvent) -> Res<()> {
-    let Some(pr) = app.screen().pr.clone() else {
+    let Some(pr) = app.screen().threads.clone() else {
         return Ok(());
     };
     let bound_op = app
@@ -1796,7 +1866,7 @@ pub(crate) fn handle_editor_key(app: &mut App, term: &mut Term, key: KeyEvent) -
 /// message for the thread. What was written is kept if it is not posted.
 fn post_comment(app: &mut App, term: &mut Term, and_message: bool) -> Res<()> {
     app.take_github_answer(true)?;
-    let Some(pr) = app.screen().pr.clone() else {
+    let Some(pr) = app.screen().threads.clone() else {
         return Ok(());
     };
     let Some((target, body)) = pr
@@ -1852,11 +1922,13 @@ fn post_comment(app: &mut App, term: &mut Term, and_message: bool) -> Res<()> {
                 })
                 .map(|t| t.id.clone()),
         };
-        if let (Some(local), Some(version)) = (pr.backend.as_local(), pr.version.get()) {
-            local.send_message(
+        if pr.backend.as_workspace().is_some()
+            || (pr.backend.as_local().is_some() && pr.pr().and_then(|p| p.version.get()).is_some())
+        {
+            send_message_for(
+                &pr,
                 "Please respond to this thread",
                 thread_id.as_deref(),
-                &version,
                 app.state.config.general.send_message_command.as_deref(),
             )?;
             app.screen_mut().redecorate();
@@ -1871,7 +1943,7 @@ fn post_comment(app: &mut App, term: &mut Term, and_message: bool) -> Res<()> {
 
 /// Insert a paste into the comment box that has focus.
 pub(crate) fn paste_into_editor(app: &mut App, text: &str) {
-    if let Some(pr) = app.screen().pr.clone()
+    if let Some(pr) = app.screen().threads.clone()
         && let Some(editor) = pr.editor.borrow_mut().as_mut()
     {
         editor.text.insert_str(text);
@@ -1884,7 +1956,7 @@ pub(crate) fn paste_into_editor(app: &mut App, text: &str) {
 fn show_editor(app: &mut App) {
     let screen = app.screen_mut();
     screen.redecorate();
-    let Some(pr) = screen.pr.clone() else {
+    let Some(pr) = screen.threads.clone() else {
         return;
     };
     let row = match pr.editor.borrow().as_ref() {

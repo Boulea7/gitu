@@ -26,8 +26,8 @@ impl OpTrait for Checkout {
                 term,
                 PickerState::with_refs(PickerParams {
                     prompt: "Checkout".into(),
-                    refs: &git::branches_tags(&app.state.repo)?,
-                    exclude_ref: git::head_ref(&app.state.repo)?,
+                    refs: &git::branches_tags(&*app.state.repo()?)?,
+                    exclude_ref: git::head_ref(&*app.state.repo()?)?,
                     default: app.selected_rev(),
                     allow_custom_input: true,
                 }),
@@ -94,8 +94,8 @@ impl OpTrait for Delete {
                 term,
                 PickerState::with_branches(PickerParams {
                     prompt: "Delete".into(),
-                    refs: &git::branches(&app.state.repo, None)?,
-                    exclude_ref: git::head_ref(&app.state.repo)?,
+                    refs: &git::branches(&*app.state.repo()?, None)?,
+                    exclude_ref: git::head_ref(&*app.state.repo()?)?,
                     default: default.clone(),
                     allow_custom_input: false,
                 }),
@@ -120,14 +120,15 @@ pub fn delete(app: &mut App, term: &mut Term, branch_name: &str) -> Res<()> {
         return Err(Error::BranchNameRequired);
     }
 
-    if get_current_branch_name(&app.state.repo).unwrap() == branch_name {
+    let repo = app.state.repo()?;
+    if get_current_branch_name(&repo).unwrap() == branch_name {
         return Err(Error::CannotDeleteCurrentBranch);
     }
 
     let mut cmd = Command::new("git");
     cmd.args(["branch", "-d"]);
 
-    if !is_branch_merged(&app.state.repo, branch_name).unwrap_or(false) {
+    if !is_branch_merged(&repo, branch_name).unwrap_or(false) {
         app.confirm(term, "Branch is not fully merged. Really delete? [y/n]")?;
         cmd.arg("-f");
     }
@@ -148,7 +149,7 @@ impl OpTrait for Rename {
                 term,
                 PickerState::with_branches(PickerParams {
                     prompt: "Rename branch".into(),
-                    refs: &git::branches(&app.state.repo, None)?,
+                    refs: &git::branches(&*app.state.repo()?, None)?,
                     exclude_ref: None,
                     default: default.clone(),
                     allow_custom_input: false,
@@ -217,18 +218,19 @@ impl OpTrait for Spinoff {
                 return Err(Error::BranchNameRequired);
             }
 
-            if does_branch_exist(&app.state.repo, &new_branch_name)? {
+            let repo = app.state.repo()?;
+            if does_branch_exist(&repo, &new_branch_name)? {
                 return Err(Error::SpinoffBranchExists(new_branch_name.to_string()));
             }
 
-            let current_branch = get_current_branch(&app.state.repo)?;
-            let current_branch_name = get_current_branch_name(&app.state.repo)?;
+            let current_branch = get_current_branch(&repo)?;
+            let current_branch_name = get_current_branch_name(&repo)?;
 
             if current_branch_name == new_branch_name {
                 return Err(Error::CannotSpinoffCurrentBranch);
             }
 
-            let base_commit_oid = app.state.repo.head().map_err(Error::GetHead)?.target();
+            let base_commit_oid = repo.head().map_err(Error::GetHead)?.target();
 
             let upstream_branch_commit_oid = get_branch_upstream(&current_branch)?
                 .map(|branch| branch.into_reference())
@@ -253,7 +255,7 @@ impl OpTrait for Spinoff {
 
             let base_oid = base_commit_oid.ok_or(Error::BaseCommitOid)?;
             let upstream_oid = upstream_branch_commit_oid.ok_or(Error::UpstreamCommitOid)?;
-            let merge_base = &app.state.repo.merge_base(base_oid, upstream_oid).unwrap();
+            let merge_base = &repo.merge_base(base_oid, upstream_oid).unwrap();
 
             let mut cmd = Command::new("git");
             cmd.args([

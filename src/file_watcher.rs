@@ -59,6 +59,40 @@ impl FileWatcher {
         })
     }
 
+    /// Watch a single file and its workspace threads store file when running outside a git repo.
+    pub fn for_file(file: &Path, store: &Path) -> Res<Self> {
+        let pending_updates = Arc::new(AtomicBool::new(false));
+        let pending_updates_w = pending_updates.clone();
+        let errors = Arc::new(Mutex::new(vec![]));
+        let errors_w = Arc::clone(&errors);
+        let watching = Arc::new(AtomicBool::new(false));
+        let watching_w = Arc::clone(&watching);
+        let seen = Arc::new(Mutex::new(vec![]));
+        let seen_w = Arc::clone(&seen);
+        let file = file.to_path_buf();
+        let store = store.to_path_buf();
+
+        std::thread::spawn(move || {
+            match watch_file(
+                &file,
+                &store,
+                pending_updates_w,
+                Arc::clone(&errors_w),
+                seen_w,
+            ) {
+                Ok(()) => watching_w.store(true, Ordering::Relaxed),
+                Err(e) => report(&errors_w, format!("File watcher stopped: {e}")),
+            }
+        });
+
+        Ok(Self {
+            pending_updates,
+            watching,
+            seen,
+            errors,
+        })
+    }
+
     pub fn pending_updates(&self) -> bool {
         self.pending_updates.swap(false, Ordering::Relaxed)
     }
@@ -117,6 +151,15 @@ fn watch(
     // A linked worktree's git dir and refs live outside its working directory.
     let common_dir_outside_workdir =
         (!git_dirs.common_dir.starts_with(&workdir)).then(|| git_dirs.common_dir.clone());
+    let workspace_store = crate::threads::workspace::store_path_for_root(&workdir);
+    let workspace_store_dir = workspace_store.parent().map(Path::to_path_buf);
+    if let Some(dir) = &workspace_store_dir {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let workspace_store_dir = workspace_store_dir.map(|d| canonical(&d));
+    let workspace_store_path = workspace_store_dir
+        .as_ref()
+        .and_then(|d| workspace_store.file_name().map(|n| d.join(n)));
 
     let mut watcher = notify::recommended_watcher(move |res: Result<Event, notify::Error>| {
         let event = match res {
@@ -134,6 +177,20 @@ fn watch(
             // A directory is modified, as Windows says, when what is in it changes, as when a lock
             // file comes and goes; what changed is reported with its own path.
             if matches!(event.kind, EventKind::Modify(_)) && path.is_dir() {
+                continue;
+            }
+            if workspace_store_path.as_deref() == Some(path.as_path()) {
+                log::info!("Workspace threads changed: {:?} ({:?})", path, event.kind);
+                seen.lock()
+                    .expect("no watcher thread panics holding it")
+                    .push(path);
+                pending_updates_w.store(true, Ordering::Relaxed);
+                break;
+            }
+            if workspace_store_dir
+                .as_deref()
+                .is_some_and(|dir| path.starts_with(dir))
+            {
                 continue;
             }
             let relevant = match git_dirs.is_relevant(&path) {
@@ -176,6 +233,14 @@ fn watch(
             .add(&common_dir, RecursiveMode::Recursive)
             .map_err(Error::FileWatcher)?;
     }
+    if let Some(dir) = workspace_store.parent()
+        && dir.exists()
+    {
+        let dir = canonical(dir);
+        if !dir.starts_with(&workdir) {
+            let _ = paths.add(&dir, RecursiveMode::NonRecursive);
+        }
+    }
     paths.commit().map_err(Error::FileWatcher)?;
 
     log::info!(
@@ -183,6 +248,72 @@ fn watch(
         RecommendedWatcher::kind()
     );
 
+    std::mem::forget(watcher);
+    Ok(())
+}
+
+fn watch_file(
+    file: &Path,
+    store: &Path,
+    pending_updates_w: Arc<AtomicBool>,
+    errors: Arc<Mutex<Vec<String>>>,
+    seen: Arc<Mutex<Vec<PathBuf>>>,
+) -> Res<()> {
+    let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let file_dir = file.parent().map(canonical);
+    let file_target = file_dir
+        .as_ref()
+        .and_then(|d| file.file_name().map(|n| d.join(n)));
+    let store_dir = store.parent().map(|d| {
+        let _ = std::fs::create_dir_all(d);
+        canonical(d)
+    });
+    let store_target = store_dir
+        .as_ref()
+        .and_then(|d| store.file_name().map(|n| d.join(n)));
+
+    let mut watcher = notify::recommended_watcher(move |res: Result<Event, notify::Error>| {
+        let event = match res {
+            Ok(event) => event,
+            Err(e) => {
+                report(&errors, format!("File watcher error: {e}"));
+                return;
+            }
+        };
+        if !is_changed(&event) {
+            return;
+        }
+        for path in event.paths {
+            if matches!(event.kind, EventKind::Modify(_)) && path.is_dir() {
+                continue;
+            }
+            if file_target.as_deref() == Some(path.as_path())
+                || store_target.as_deref() == Some(path.as_path())
+            {
+                seen.lock()
+                    .expect("no watcher thread panics holding it")
+                    .push(path);
+                pending_updates_w.store(true, Ordering::Relaxed);
+                break;
+            }
+        }
+    })
+    .map_err(Error::FileWatcher)?;
+
+    let mut paths = watcher.paths_mut();
+    if let Some(dir) = &file_dir {
+        paths
+            .add(dir, RecursiveMode::NonRecursive)
+            .map_err(Error::FileWatcher)?;
+    }
+    if let Some(dir) = &store_dir
+        && file_dir.as_ref() != Some(dir)
+    {
+        paths
+            .add(dir, RecursiveMode::NonRecursive)
+            .map_err(Error::FileWatcher)?;
+    }
+    paths.commit().map_err(Error::FileWatcher)?;
     std::mem::forget(watcher);
     Ok(())
 }

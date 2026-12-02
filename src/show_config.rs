@@ -2,7 +2,7 @@
 //! what it does, and its value in the repository it is run in.
 //!
 //! The settings are those [`config_git`] reads, named as it names them, and the delta options
-//! gitu draws comments with ([`crate::screen::review::OPTIONS`]). What a setting does is the
+//! gitu draws comments with ([`crate::screen::threads::OPTIONS`]). What a setting does is the
 //! comment over it in gitu's defaults, which the defaults keep for each one.
 
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
     config_git::{self, Kind, parse_delta_style},
     config_migrate::quoted,
     error::Error,
-    screen::review::{OPTION_NAMES, OPTIONS, comment_style_default},
+    screen::threads::{OPTION_NAMES, OPTIONS, comment_style_default},
     term::styled,
 };
 use figment::{

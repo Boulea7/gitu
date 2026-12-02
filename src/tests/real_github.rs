@@ -4,10 +4,10 @@
 //! them, which is closed, and the branches deleted, when the test ends.
 
 use super::*;
-use crate::review::remote::WriteToken;
+use crate::pr::remote::WriteToken;
 use crate::{
     error::Error,
-    review::{
+    pr::{
         Place, Side,
         github::{Gh, GitHub},
     },
@@ -94,22 +94,34 @@ impl RealPr {
         })
     }
 
-    /// What `delta tui review <args>` prints, with `input` on stdin.
+    /// What `delta tui threads/pr <args>` prints, with `input` on stdin.
     fn review(&self, args: &[&str], input: &str) -> Result<String, Error> {
         use clap::Parser;
-        let args = crate::cli::Args::try_parse_from(["gitu", "review"].iter().chain(args))
+        let is_pr_sub = matches!(
+            args.first().copied(),
+            Some("sync" | "fetch" | "move" | "checkpoint" | "walkthrough")
+        );
+        let sub = if is_pr_sub { "pr" } else { "threads" };
+        let parsed = crate::cli::Args::try_parse_from(["gitu", sub].iter().chain(args))
             .unwrap_or_else(|e| panic!("{e}"));
-        let Some(crate::cli::Commands::Review { command }) = args.command else {
-            unreachable!()
-        };
         let mut out = vec![];
-        crate::review::cli::run(
-            &command,
-            git2::Repository::open(&self.dir).unwrap(),
-            self.github(),
-            &mut input.as_bytes(),
-            &mut out,
-        )?;
+        match parsed.command {
+            Some(crate::cli::Commands::Threads { command }) => crate::pr::cli::run_threads(
+                &command,
+                git2::Repository::open(&self.dir).ok(),
+                self.github(),
+                &mut input.as_bytes(),
+                &mut out,
+            )?,
+            Some(crate::cli::Commands::Pr { command }) => crate::pr::cli::run_pr(
+                &command,
+                git2::Repository::open(&self.dir).unwrap(),
+                self.github(),
+                &mut input.as_bytes(),
+                &mut out,
+            )?,
+            _ => unreachable!(),
+        }
         Ok(String::from_utf8(out).unwrap())
     }
 
@@ -672,12 +684,12 @@ fn a_files_viewed_checkbox_is_set_on_github() {
     github
         .set_viewed(WriteToken::for_test(), &github_pr, "lines.txt", true)
         .unwrap();
-    assert_eq!(viewed(&github_pr), crate::review::ViewedState::Viewed);
+    assert_eq!(viewed(&github_pr), crate::pr::ViewedState::Viewed);
 
     github
         .set_viewed(WriteToken::for_test(), &github_pr, "lines.txt", false)
         .unwrap();
-    assert_eq!(viewed(&github_pr), crate::review::ViewedState::Unviewed);
+    assert_eq!(viewed(&github_pr), crate::pr::ViewedState::Unviewed);
 }
 
 /// Posting from a branch with no PR on GitHub creates one only when told to: creating a PR makes
@@ -1132,7 +1144,7 @@ fn github_takes_a_thread_on_exactly_the_lines_gitu_counts_as_in_its_diff() {
     let pr = RealPr::new(stdext::function_name!());
     run(&pr.dir, &["git", "config", "diff.context", "7"]);
     let github = pr.github();
-    let local = crate::review::local::LocalBackend::new(
+    let local = crate::pr::local::LocalBackend::new(
         Rc::new(git2::Repository::open(&pr.dir).unwrap()),
         Arc::clone(&github) as Arc<dyn GitHub>,
         Some(pr.head.clone()),

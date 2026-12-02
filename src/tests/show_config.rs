@@ -5,7 +5,7 @@ use super::*;
 use crate::{
     cli::{Args, ConfigFormat},
     config_git,
-    screen::review::OPTION_NAMES,
+    screen::threads::OPTION_NAMES,
     show_config::{self, Shown},
 };
 use clap::{CommandFactory, Parser};

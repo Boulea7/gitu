@@ -28,10 +28,10 @@ pub(crate) mod bindings;
 pub(crate) mod blame;
 pub(crate) mod pager;
 pub(crate) mod rebase_todo;
-pub(crate) mod review;
 pub(crate) mod show_refs;
 pub(crate) mod show_stash;
 pub(crate) mod status;
+pub(crate) mod threads;
 
 const BOTTOM_CONTEXT_LINES: usize = 2;
 
@@ -298,9 +298,8 @@ pub(crate) struct Screen {
     /// does not add to it.
     unfolded: HashSet<ItemId>,
     search: Option<Search>,
-    /// The PR this screen shows the diff of, whose files are drawn with their Viewed
-    /// checkboxes.
-    pub(crate) pr: Option<Rc<crate::review::OpenPr>>,
+    /// Line-anchored threads open on this screen (workspace files or a PR).
+    pub(crate) threads: Option<Rc<crate::threads::OpenThreads>>,
     /// For the file view, the file it shows whole, by its path.
     pub(crate) file: Option<String>,
     /// What adds rows of gitu's own to those built, such as a PR's review threads, each time
@@ -369,7 +368,7 @@ impl Screen {
             seen: HashSet::new(),
             unfolded: HashSet::new(),
             search: None,
-            pr: None,
+            threads: None,
             file: None,
             decorate: None,
             undecorated: vec![],
@@ -390,19 +389,19 @@ impl Screen {
         Ok(screen)
     }
 
-    /// Make the screen show the PR `pr`, its rows having been rendered narrower than the screen
-    /// by the PR's checkboxes, as [`Screen::params`] renders them.
-    pub(crate) fn show_pr(&mut self, pr: Rc<crate::review::OpenPr>) {
-        self.size.0 += crate::review::FILE_PREFIX_WIDTH;
-        self.rendered_width += crate::review::FILE_PREFIX_WIDTH;
-        self.pr = Some(pr);
+    /// Attach `threads` (workspace files or a PR) to this screen, its rows having been rendered
+    /// narrower than the screen by [`crate::threads::FILE_PREFIX_WIDTH`].
+    pub(crate) fn show_threads(&mut self, threads: Rc<crate::threads::OpenThreads>) {
+        self.size.0 += crate::threads::FILE_PREFIX_WIDTH;
+        self.rendered_width += crate::threads::FILE_PREFIX_WIDTH;
+        self.threads = Some(threads);
     }
 
     fn params(&self) -> RenderParams {
         let prefix = self
-            .pr
+            .threads
             .as_ref()
-            .map_or(0, |_| crate::review::FILE_PREFIX_WIDTH);
+            .map_or(0, |_| crate::threads::FILE_PREFIX_WIDTH);
         RenderParams {
             size: (self.size.0.saturating_sub(prefix), self.size.1),
             features: Rc::clone(&self.features),
@@ -2251,7 +2250,7 @@ impl Screen {
     /// Whether a click at `(column, screen_line)` lands directly on a PR file's `[ ]` / `[x]`
     /// Viewed checkbox.
     pub(crate) fn is_delta_checkbox_click(&self, screen_line: usize, column: u16) -> bool {
-        self.pr.is_some()
+        self.threads.as_ref().is_some_and(|t| t.pr().is_some())
             && (1..=3).contains(&column)
             && self
                 .item_at_row(screen_line)
@@ -2476,10 +2475,11 @@ fn layout_item<'a>(layout: &mut UiTree<'a>, screen: &'a Screen, hide_cursor: boo
         layout.row(opts(), |layout| layout_span(layout, gutter_char));
 
         let item = &screen.items[line.item_index];
-        if let (Some(pr), ItemData::Delta { diff, file_i, .. }) = (&screen.pr, &item.data) {
-            let path = crate::review::file_path(diff, *file_i);
+        if let (Some(threads), ItemData::Delta { diff, file_i, .. }) = (&screen.threads, &item.data)
+        {
+            let path = crate::threads::file_path(diff, *file_i);
             layout.row(opts(), |layout| {
-                layout_span(layout, (pr.checkbox(&path).into(), bg));
+                layout_span(layout, (threads.checkbox(&path).into(), bg));
             });
         }
         if let Some(row) = screen.standing_in_row(item) {

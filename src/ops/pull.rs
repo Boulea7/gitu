@@ -21,7 +21,7 @@ pub(crate) struct PullFromPushRemote;
 impl OpTrait for PullFromPushRemote {
     fn get_action(&self, _target: &ItemData) -> Option<Action> {
         Some(Rc::new(
-            |app: &mut App, term: &mut Term| match get_push_remote(&app.state.repo)? {
+            |app: &mut App, term: &mut Term| match get_push_remote(&*app.state.repo()?)? {
                 None => {
                     let push_remote_name = app.prompt(
                         term,
@@ -35,7 +35,7 @@ impl OpTrait for PullFromPushRemote {
                     Ok(())
                 }
                 Some(push_remote) => {
-                    let refspec = git::get_head_name(&app.state.repo)?;
+                    let refspec = git::get_head_name(&*app.state.repo()?)?;
                     pull(app, term, &[&push_remote, &refspec])
                 }
             },
@@ -43,7 +43,10 @@ impl OpTrait for PullFromPushRemote {
     }
 
     fn display(&self, state: &State) -> String {
-        match get_push_remote(&state.repo) {
+        let Some(repo) = state.repo.as_deref() else {
+            return "pushRemote, setting that".into();
+        };
+        match get_push_remote(repo) {
             Ok(Some(remote)) => format!("from {remote}"),
             Ok(None) => "pushRemote, setting that".into(),
             Err(e) => format!("error: {e}"),
@@ -52,7 +55,7 @@ impl OpTrait for PullFromPushRemote {
 }
 
 fn set_push_remote_and_pull(app: &mut App, term: &mut Term, push_remote_name: &str) -> Res<()> {
-    let repo = app.state.repo.clone();
+    let repo = app.state.repo()?;
     let push_remote = repo
         .find_remote(push_remote_name)
         .map_err(Error::GetRemote)?;
@@ -67,7 +70,7 @@ pub(crate) struct PullFromUpstream;
 impl OpTrait for PullFromUpstream {
     fn get_action(&self, _target: &ItemData) -> Option<Action> {
         Some(Rc::new(
-            |app: &mut App, term: &mut Term| match get_upstream_components(&app.state.repo)? {
+            |app: &mut App, term: &mut Term| match get_upstream_components(&*app.state.repo()?)? {
                 None => {
                     let upstream_name = app.prompt(
                         term,
@@ -89,7 +92,10 @@ impl OpTrait for PullFromUpstream {
     }
 
     fn display(&self, state: &State) -> String {
-        match get_upstream_shortname(&state.repo) {
+        let Some(repo) = state.repo.as_deref() else {
+            return "upstream, setting that".into();
+        };
+        match get_upstream_shortname(repo) {
             Ok(Some(upstream)) => format!("from {upstream}"),
             Ok(None) => "upstream, setting that".into(),
             Err(e) => format!("error: {e}"),
@@ -102,7 +108,7 @@ fn set_upstream_and_pull(app: &mut App, term: &mut Term, upstream_name: &str) ->
     cmd.args(["branch", "--set-upstream-to", upstream_name]);
     app.run_cmd(term, &[], cmd)?;
 
-    let Some((remote, branch)) = get_upstream_components(&app.state.repo)? else {
+    let Some((remote, branch)) = get_upstream_components(&*app.state.repo()?)? else {
         return Ok(());
     };
 

@@ -76,7 +76,8 @@ fn review_commands_are_refused() {
     let mut ctx = setup_clone!();
     let config = std::sync::Arc::new(crate::config::init_test_config_with(false).unwrap());
     for args in [
-        &["gitu", "review", "show"][..],
+        &["gitu", "threads", "show"][..],
+        &["gitu", "pr", "sync"][..],
         &["gitu", "--agent-instructions"],
         &["gitu", "--pr-state-machine-diagram=d2"],
     ] {
@@ -127,7 +128,7 @@ fn help_does_not_mention_review() {
         .to_string();
         for name in crate::config::EXPERIMENTAL_SETTINGS
             .into_iter()
-            .chain(crate::screen::review::OPTION_NAMES)
+            .chain(crate::screen::threads::OPTION_NAMES)
         {
             assert!(!help.contains(name), "{flag}: {name}: {help}");
         }

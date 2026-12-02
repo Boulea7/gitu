@@ -41,15 +41,15 @@ how a review moves between them, see `delta tui --pr-state-machine-diagram=d2`.
 
 Rules:
 
-- Pass `--agent <your-name>` to `review comment`, `review reply` and `review listen`. Without it,
+- Pass `--agent <your-name>` to `threads comment`, `threads reply` and `threads listen`. Without it,
   your comments look like the person's.
 - If your instructions say how to identify your session, such as by the tmux pane you run in,
-  pass it as `--agent-session <session>` to `review comment`, `review reply`, `review progress`
-  and `review listen`. The person can then go to your session from the thread in delta tui.
-- Write your side of a conversation with the person as local-only: pass `--local` to `review
-  comment` and `review reply`. Use the draft review only for comments meant for GitHub, such as a
+  pass it as `--agent-session <session>` to `threads comment`, `threads reply`, `threads progress`
+  and `threads listen`. The person can then go to your session from the thread in delta tui.
+- Write your side of a conversation with the person as local-only: pass `--local` to `threads
+  comment` and `threads reply`. Use the draft review only for comments meant for GitHub, such as a
   review of the branch. A reply is local-only by default when its thread's first comment is.
-- Never sync (`delta tui review sync`) unless the person asks you to. Sync posts the draft
+- Never sync (`delta tui pr sync`) unless the person asks you to. Sync posts the draft
   comments to the person's pending review on GitHub. On a branch with no GitHub PR it needs
   `--create-pr`, which creates a draft PR that everyone who can see the repository can see: give
   it only if the person asks for a PR.
@@ -60,12 +60,14 @@ Rules:
 - Edit, delete and move only your own comments, unless the person asks you to, though nothing
   stops you changing theirs.
 
-The commands act on the current branch's local PR. Its base is the base of the branch's GitHub
-PR, or else the repository's default branch on GitHub, as gh gives them, which needs the network.
-Use `--head` and `--base` for another branch, or to give the base without asking gh:
+The `delta tui threads` commands act on the current branch's local PR by default, or on workspace
+files with `--workspace` (or `--root <dir>` outside a git repository). For a PR, its base is the
+base of the branch's GitHub PR, or else the repository's default branch on GitHub, as gh gives
+them, which needs the network. Use `--head` and `--base` for another branch, or to give the base
+without asking gh:
 
 ```sh
-delta tui review show --head <branch> --base <branch>
+delta tui threads show --head <branch> --base <branch>
 ```
 
 ## 1. Write a review of a branch
@@ -73,7 +75,7 @@ delta tui review show --head <branch> --base <branch>
 1. See which branch and base the review is of, and any threads it already has:
 
    ```sh
-   delta tui review show
+   delta tui threads show
    ```
 
    The first line is `# Review of <branch> into <base>`.
@@ -83,7 +85,7 @@ delta tui review show --head <branch> --base <branch>
 3. Comment on a line of the diff. The comment is read from stdin:
 
    ```sh
-   delta tui review comment --agent <your-name> --path <path> --line <line> <<'EOF'
+   delta tui threads comment --agent <your-name> --path <path> --line <line> <<'EOF'
    🤖 This returns before the lock is released.
    EOF
    ```
@@ -92,7 +94,7 @@ delta tui review show --head <branch> --base <branch>
    line, add `--side old` and use its number in the base branch's version:
 
    ```sh
-   delta tui review comment --agent <your-name> --path <path> --line <line> --side old <<'EOF'
+   delta tui threads comment --agent <your-name> --path <path> --line <line> --side old <<'EOF'
    🤖 This check is still needed.
    EOF
    ```
@@ -103,7 +105,7 @@ delta tui review show --head <branch> --base <branch>
 4. Say what the review concludes overall in your reply to the person. [NOT YET BUILT: a review's
    overall comment.]
 
-5. Run `delta tui review show` to check what you wrote, then tell the person the review is
+5. Run `delta tui threads show` to check what you wrote, then tell the person the review is
    ready, and that `O O` in `delta tui` shows it.
 
 ## 2. Read and answer a review
@@ -111,7 +113,7 @@ delta tui review show --head <branch> --base <branch>
 1. Read the review:
 
    ```sh
-   delta tui review show
+   delta tui threads show
    ```
 
    This prints each thread under a heading with its file and line, such as `## src/main.rs:42`,
@@ -129,7 +131,7 @@ delta tui review show --head <branch> --base <branch>
    (draft, pending, submitted or dismissed):
 
    ```sh
-   delta tui review show --format json
+   delta tui threads show --format json
    ```
 
 2. For each thread, find the person's comments that no later comment of yours answers. Answer each
@@ -137,20 +139,20 @@ delta tui review show --head <branch> --base <branch>
    you changed:
 
    ```sh
-   delta tui review reply <thread-id> --agent <your-name> --local <<'EOF'
+   delta tui threads reply <thread-id> --agent <your-name> --local <<'EOF'
    🤖 Done in the latest commit: the lock is now released before returning.
    EOF
    ```
 
    If you disagree, reply saying why, and don't make the change.
 
-   `review reply` prints the id of the comment it adds.
+   `threads reply` prints the id of the comment it adds.
 
 3. To delete a comment of yours that is still local, in the draft review or local-only, find its
-   id in `delta tui review show --format json`, and:
+   id in `delta tui threads show --format json`, and:
 
    ```sh
-   delta tui review delete <comment-id>
+   delta tui threads delete <comment-id>
    ```
 
    A thread's first comment can't be deleted while the thread has replies: delete the replies
@@ -159,7 +161,7 @@ delta tui review show --head <branch> --base <branch>
    To edit a comment of yours that is still local, with its new text on stdin:
 
    ```sh
-   delta tui review edit <comment-id> <<'EOF'
+   delta tui threads edit <comment-id> <<'EOF'
    🤖 This returns before the lock is released, on the error path.
    EOF
    ```
@@ -167,8 +169,8 @@ delta tui review show --head <branch> --base <branch>
    To move a comment of yours between the draft review and local-only:
 
    ```sh
-   delta tui review move <comment-id> --local
-   delta tui review move <comment-id> --draft
+   delta tui pr move <comment-id> --local
+   delta tui pr move <comment-id> --draft
    ```
 
    A reply in the draft review whose thread's first comment is local-only stops the person's
@@ -179,28 +181,29 @@ delta tui review show --head <branch> --base <branch>
 5. When the branch has a GitHub PR, first copy its reviews into the local PR:
 
    ```sh
-   delta tui review fetch
+   delta tui pr fetch
    ```
 
-   Then `delta tui review show` prints them with the local ones. Fetch again to see changes
+   Then `delta tui threads show` prints them with the local ones. Fetch again to see changes
    made on GitHub. Don't edit or delete comments in the copies of reviews on GitHub: those that
    can be changed are the person's, and are changed on GitHub.
 
 ## 3. Listen for messages from the person
 
-The person can send you messages from a PR in `delta tui`, with `@`: about a thread, or about the
-whole PR. When they ask you to listen to delta, run this in the background:
+The person can send you messages from a PR or file view in `delta tui`, with `@`: about a thread,
+or about the whole PR or workspace. When they ask you to listen to delta, run this in the
+background:
 
 ```sh
-delta tui review listen --agent <your-name>
+delta tui threads listen --agent <your-name>
 ```
 
-It waits for messages to the current branch's PR, prints them, and exits. Each message starts
-with `# Message from <person> on <branch> into <base> at <commit>`, followed by
+It waits for messages to the workspace or the current branch's PR, prints them, and exits. Each PR
+message starts with `# Message from <person> on <branch> into <base> at <commit>`, followed by
 `, about thread <thread-id>` if it is about a thread. `<commit>` is the commit the person was
 looking at. Then come what the message says, the thread it is about, or every thread for a
-message about the whole PR, as `delta tui review show` prints them but in `<commit>`, and the
-command to answer it with. You don't need to run `review show`.
+message about the whole PR, as `delta tui threads show` prints them but in `<commit>`, and the
+command to answer it with. You don't need to run `threads show`.
 
 Do what each message asks, and answer it with the command it gives. While you work on a message
 about a thread, show the person your progress in the thread at each step, not only at the start:
@@ -208,15 +211,15 @@ for example before and after each command that takes more than a few seconds. Gi
 done so far, and what you are doing now, on stdin:
 
 ```sh
-delta tui review progress <thread-id> --agent <your-name> <<'EOF'
+delta tui threads progress <thread-id> --agent <your-name> <<'EOF'
 🤖 Found it: the lock is held across the early return. Fixing it now.
 EOF
 ```
 
 Each progress replaces the last, and your reply replaces it, so the person sees one comment that
-grows into your answer. Give the same `--agent` to `review progress` and `review reply`.
+grows into your answer. Give the same `--agent` to `threads progress` and `threads reply`.
 
-Then run `delta tui review listen` again. A message sent while you work
+Then run `delta tui threads listen` again. A message sent while you work
 is kept, and the next listen prints it at once. Each message is printed only once, so run one
 listen at a time for each branch.
 
@@ -224,11 +227,11 @@ Run these commands, and make and commit the changes messages ask for, in the wor
 branch is checked out, which may not be the one you were started in: `git worktree list` shows
 each worktree's branch. To listen to several branches, run a listen in each one's worktree.
 
-A message from the file view, where the person comments on any line of a file as committed, is
-on the files of a branch rather than a PR: it starts with
-`# Message from <person> on the files of <branch> (--base <branch>)`. Its threads are in the
-branch's files review, which other commands act on when given that `--base`. Its comments are
-always local-only.
+A message from the file view, where the person comments on any line of a working-tree file, is on
+the workspace rather than a PR: it starts with
+`# Message from <person> on workspace <name> (--workspace)` (or `--root <dir>` outside a git
+repository). Its threads are workspace threads, which other `delta tui threads` commands act on
+with `--workspace` (or `--root <dir>`). Its comments are always local-only.
 
 If HEAD is not `<commit>`, or the worktree has uncommitted changes, the files you see are not the
 ones the person saw: read theirs with `git show <commit>:<path>`. Make your changes on the branch
@@ -240,17 +243,17 @@ your answer.
 Sync posts the whole draft review, the person's comments with yours, into one pending review. When
 the person asks for your review to be posted on its own, do this, syncing only because they asked:
 
-1. Move each of the person's comments in the draft review to local-only, with `review move
+1. Move each of the person's comments in the draft review to local-only, with `pr move
    <comment-id> --local`. Their comments are those whose `agent` is `null`.
 2. Sync:
 
    ```sh
-   delta tui review sync
+   delta tui pr sync
    ```
 
 3. Tell the person to submit the pending review on GitHub, with a body such as "Review by an
    agent".
-4. Once they have, move their comments back with `review move <comment-id> --draft`.
+4. Once they have, move their comments back with `pr move <comment-id> --draft`.
 
 ## 5. Write a walkthrough of a branch
 
@@ -258,7 +261,7 @@ A walkthrough turns a diff into a narrative-ordered sequence of steps, stored as
 local PR. When a fresh walkthrough exists for HEAD, `delta tui` opens the PR in Walkthrough view
 (`W` toggles back to the standard diff; past chapters stay folded above the latest chapter).
 
-`delta tui review walkthrough set` enforces an exact-once coverage invariant: every `+` and `-`
+`delta tui pr walkthrough set` enforces an exact-once coverage invariant: every `+` and `-`
 line in the commit range must be claimed by exactly one span. If any line is missing or claimed
 twice, the command refuses and prints the exact `path: old/new lines` to fix.
 
@@ -268,7 +271,7 @@ twice, the command refuses and prints the exact `path: old/new lines` to fix.
 2. Pipe a JSON manifest to `walkthrough set`:
 
    ```sh
-   delta tui review walkthrough set --agent <your-name> <<'EOF'
+   delta tui pr walkthrough set --agent <your-name> <<'EOF'
    {
      "summary": "Teaches the parser to handle nested sections and validates their bounds.",
      "steps": [
@@ -302,10 +305,10 @@ twice, the command refuses and prints the exact `path: old/new lines` to fix.
    ```
 
    For a follow-up round after the person has marked a checkpoint (`O m` or
-   `delta tui review checkpoint`), cover only the new commits since that checkpoint:
+   `delta tui pr checkpoint`), cover only the new commits since that checkpoint:
 
    ```sh
-   delta tui review walkthrough set --since-reviewed --agent <your-name> <<'EOF'
+   delta tui pr walkthrough set --since-reviewed --agent <your-name> <<'EOF'
    ...
    EOF
    ```
@@ -313,11 +316,11 @@ twice, the command refuses and prints the exact `path: old/new lines` to fix.
    Other commands:
 
    ```sh
-   delta tui review walkthrough show
-   delta tui review walkthrough show --format json
-   delta tui review walkthrough clear
-   delta tui review checkpoint
-   delta tui review checkpoint --clear
+   delta tui pr walkthrough show
+   delta tui pr walkthrough show --format json
+   delta tui pr walkthrough clear
+   delta tui pr checkpoint
+   delta tui pr checkpoint --clear
    ```
 
 3. Manifest rules:

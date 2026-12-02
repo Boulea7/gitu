@@ -1,4 +1,4 @@
-//! gitu follows the review lifecycle's state machine ([`crate::review::lifecycle`]): driven
+//! gitu follows the review lifecycle's state machine ([`crate::pr::lifecycle`]): driven
 //! through random sequences of the model's actions, it is in the model's state after each one,
 //! and refuses what the model refuses. Since every state of the model keeps the lifecycle's
 //! invariants, so does gitu, for the sequences tried. gitu also changes only review data: no
@@ -14,10 +14,10 @@
 //! `GITU_LIFECYCLE_STEPS` actions (default 10), from the seed `GITU_LIFECYCLE_SEED`.
 
 use super::*;
-use crate::review::remote::WriteToken;
+use crate::pr::remote::WriteToken;
 use crate::{
     error::Error,
-    review::{
+    pr::{
         Comment, Place, Side, Subject, Thread, ViewedState,
         github::{GitHub, GitHubPr, GitHubReview, GitHubReviewState},
         lifecycle::{Action, CommentRef, Id, Model, Person, ReviewState, Rules, Store},
@@ -145,7 +145,7 @@ impl GitHub for User {
             base_ref: "main".into(),
             base_oid: oid("main"),
             head_oid: oid("feature"),
-            state: crate::review::github::PrState::Open,
+            state: crate::pr::github::PrState::Open,
             is_draft: false,
             checks: None,
             mergeable: None,
@@ -324,7 +324,7 @@ impl GitHub for User {
     fn comment_now(
         &self,
         comment_id: &str,
-    ) -> Result<Option<crate::review::github::CommentNow>, Error> {
+    ) -> Result<Option<crate::pr::github::CommentNow>, Error> {
         let server = self.server.borrow();
         let Some((_, author, body)) = server
             .threads
@@ -339,7 +339,7 @@ impl GitHub for User {
             .iter()
             .find(|r| r.comments.iter().any(|id| id == comment_id))
             .expect("a comment in a review");
-        Ok(Some(crate::review::github::CommentNow {
+        Ok(Some(crate::pr::github::CommentNow {
             body: body.clone(),
             public: review.state != ReviewState::Pending,
             mine: *author == self.login,
@@ -482,32 +482,45 @@ impl World {
         }
     }
 
-    /// What `delta tui review <args>` prints in `store`, with `input` on stdin.
+    /// What `delta tui threads/pr <args>` prints in `store`, with `input` on stdin.
     fn review(&self, store: Store, args: &[&str], input: &str) -> Result<String, Error> {
         use clap::Parser;
-        let args = crate::cli::Args::try_parse_from(["gitu", "review"].iter().chain(args))
+        let is_pr_sub = matches!(
+            args.first().copied(),
+            Some("sync" | "fetch" | "move" | "checkpoint" | "walkthrough")
+        );
+        let sub = if is_pr_sub { "pr" } else { "threads" };
+        let parsed = crate::cli::Args::try_parse_from(["gitu", sub].iter().chain(args))
             .unwrap_or_else(|e| panic!("{e}"));
-        let Some(crate::cli::Commands::Review { command }) = args.command else {
-            unreachable!()
-        };
         let github = Arc::new(User {
             server: Arc::clone(&self.server),
             login: login(store.owner()),
         });
         let mut out = vec![];
         let before = self.git_state();
-        let result = crate::review::cli::run(
-            &command,
-            git2::Repository::open(&self.dirs[&store]).unwrap(),
-            github,
-            &mut input.as_bytes(),
-            &mut out,
-        );
+        let result = match &parsed.command {
+            Some(crate::cli::Commands::Threads { command }) => crate::pr::cli::run_threads(
+                command,
+                git2::Repository::open(&self.dirs[&store]).ok(),
+                github,
+                &mut input.as_bytes(),
+                &mut out,
+            ),
+            Some(crate::cli::Commands::Pr { command }) => crate::pr::cli::run_pr(
+                command,
+                git2::Repository::open(&self.dirs[&store]).unwrap(),
+                github,
+                &mut input.as_bytes(),
+                &mut out,
+            ),
+            _ => unreachable!(),
+        };
         // Only review data: sync never moves the branch.
         assert_eq!(
             self.git_state(),
             before,
-            "{command:?} in {store:?} changed more than review data"
+            "{:?} in {store:?} changed more than review data",
+            parsed.command
         );
         result?;
         Ok(String::from_utf8(out).unwrap())
@@ -812,7 +825,7 @@ impl World {
     fn model_seen(&self, m: &Model) -> Seen {
         let line = |thread: Id| m.threads[&thread].placeable.then(|| self.lines[&thread]);
         // A review on GitHub, with each comment's text as `edits` gives it.
-        let review = |r: &crate::review::lifecycle::GitHubReview, edits: &dyn Fn(Id) -> u32| {
+        let review = |r: &crate::pr::lifecycle::GitHubReview, edits: &dyn Fn(Id) -> u32| {
             let mut comments: Vec<SeenComment> = r
                 .comments
                 .iter()

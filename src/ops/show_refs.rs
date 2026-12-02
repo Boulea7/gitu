@@ -11,8 +11,7 @@ pub(crate) struct ShowRefs;
 impl OpTrait for ShowRefs {
     fn get_action(&self, _target: &ItemData) -> Option<Action> {
         Some(Rc::new(|app: &mut App, _term: &mut Term| {
-            goto_refs_screen(app);
-            Ok(())
+            goto_refs_screen(app)
         }))
     }
 
@@ -21,15 +20,13 @@ impl OpTrait for ShowRefs {
     }
 }
 
-fn goto_refs_screen(app: &mut App) {
+fn goto_refs_screen(app: &mut App) -> crate::Res<()> {
+    let repo = app.state.repo()?;
     app.state.screens.drain(1..);
     let params = app.render_params(app.state.screens.last().unwrap().size);
     app.state.screens.push(
-        screen::show_refs::create(
-            Arc::clone(&app.state.config),
-            Rc::clone(&app.state.repo),
-            params,
-        )
-        .expect("Couldn't create screen"),
+        screen::show_refs::create(Arc::clone(&app.state.config), repo, params)
+            .expect("Couldn't create screen"),
     );
+    Ok(())
 }

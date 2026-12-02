@@ -20,9 +20,9 @@ mod key_parser;
 mod menu;
 mod ops;
 mod picker;
+mod pr;
 mod prompt;
 mod rebase_todo;
-mod review;
 mod screen;
 mod search;
 mod show_config;
@@ -33,6 +33,7 @@ pub mod term;
 mod tests;
 mod text_area;
 mod text_input;
+mod threads;
 mod ui;
 
 use bindings::Bindings;
@@ -106,7 +107,10 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
     }
     let reviewing = args.agent_instructions
         || args.pr_state_machine_diagram.is_some()
-        || matches!(args.command, Some(cli::Commands::Review { .. }));
+        || matches!(
+            args.command,
+            Some(cli::Commands::Threads { .. } | cli::Commands::Pr { .. })
+        );
     // `experimental` is set in git config, which `config` has not read yet.
     if reviewing {
         let dir = match open_repo_from_env() {
@@ -118,7 +122,7 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
         }
     }
     if args.agent_instructions {
-        print!("{}", review::AGENT_INSTRUCTIONS);
+        print!("{}", pr::AGENT_INSTRUCTIONS);
         return Ok(0);
     }
     if let Some(format) = args.show_config {
@@ -137,14 +141,26 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
         return Ok(0);
     }
     if let Some(cli::DiagramFormat::D2) = args.pr_state_machine_diagram {
-        print!("{}", review::diagram::d2());
+        print!("{}", pr::diagram::d2());
         return Ok(0);
     }
-    if let Some(cli::Commands::Review { command }) = &args.command {
-        review::cli::run(
+    if let Some(cli::Commands::Threads { command }) = &args.command {
+        pr::cli::run_threads(
+            command,
+            open_repo_from_env().ok(),
+            Arc::new(pr::github::Gh {
+                workdir: std::env::current_dir().map_err(Error::Term)?,
+            }),
+            &mut io::stdin(),
+            &mut io::stdout(),
+        )?;
+        return Ok(0);
+    }
+    if let Some(cli::Commands::Pr { command }) = &args.command {
+        pr::cli::run_pr(
             command,
             open_repo_from_env()?,
-            Arc::new(review::github::Gh {
+            Arc::new(pr::github::Gh {
                 workdir: std::env::current_dir().map_err(Error::Term)?,
             }),
             &mut io::stdin(),
@@ -162,18 +178,38 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
     log::debug!("Paging the output of {git_argv:?}");
 
     log::debug!("Opening repo");
-    let repo = match &args.file {
-        Some(file) => open_repo_for_file(file)?,
-        None => open_repo_from_env()?,
+    let repo: Option<Repository> = match &args.file {
+        Some(file) => open_repo_for_file(file).ok(),
+        None => Some(open_repo_from_env()?),
     };
-    let config = Arc::new(config.resolved(repo.workdir().unwrap_or(repo.path()), None)?);
+    let config_dir = match &repo {
+        Some(repo) => repo.workdir().unwrap_or(repo.path()).to_path_buf(),
+        None => args
+            .root
+            .clone()
+            .or_else(|| {
+                args.file
+                    .as_deref()
+                    .and_then(|f| f.parent())
+                    .map(Path::to_path_buf)
+            })
+            .filter(|p| p.exists())
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_default()),
+    };
+    let config = Arc::new(config.resolved(&config_dir, None)?);
 
     let piped = paging
-        .then(|| read_piped_input(git_argv, repo.workdir(), config.general.max_input_bytes))
+        .then(|| {
+            read_piped_input(
+                git_argv,
+                repo.as_ref().and_then(Repository::workdir),
+                config.general.max_input_bytes,
+            )
+        })
         .transpose()?;
 
     let mut app = app::App::create(
-        Rc::new(repo),
+        repo.map(Rc::new),
         term.size().map_err(Error::Term)?,
         args,
         Arc::clone(&config),

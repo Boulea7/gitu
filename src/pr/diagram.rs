@@ -188,7 +188,7 @@ pub(crate) fn d2() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::review::lifecycle::{Action, Person, Store};
+    use crate::pr::lifecycle::{Action, Person, Store};
 
     /// The diagram's edge for each of the state machine's actions, or `None` for one that
     /// changes no review's state. The match has no wildcard, so that a new action can't be added

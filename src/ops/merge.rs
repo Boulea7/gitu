@@ -71,8 +71,8 @@ impl OpTrait for Merge {
                 term,
                 PickerState::with_refs(PickerParams {
                     prompt: "Merge".into(),
-                    refs: &git::branches_tags(&app.state.repo)?,
-                    exclude_ref: git::head_ref(&app.state.repo)?,
+                    refs: &git::branches_tags(&*app.state.repo()?)?,
+                    exclude_ref: git::head_ref(&*app.state.repo()?)?,
                     default: rev.clone(),
                     allow_custom_input: true,
                 }),

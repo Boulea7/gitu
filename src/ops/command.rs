@@ -11,7 +11,7 @@ use crate::{
     screen,
     term::Term,
 };
-use std::{rc::Rc, sync::Arc};
+use std::sync::Arc;
 
 /// Run the command `name`, with what it asks for filled in from the item under
 /// the cursor, and `{input}` from a prompt, as a fetch is run: in the
@@ -103,7 +103,7 @@ pub(crate) fn open_view(app: &mut App, term: &mut Term, name: &str) -> Res<()> {
     let params = app.render_params(term.size().map_err(Error::Term)?);
     let screen = screen::pager::live_in(
         Arc::clone(&app.state.config),
-        Rc::clone(&app.state.repo),
+        app.state.repo()?,
         params,
         argv,
         prefix,
@@ -198,7 +198,7 @@ fn session_of(app: &App, target: &ItemData) -> Option<String> {
         return session.clone();
     }
     let (thread_id, _) = crate::ops::pr::comment_of(target)?;
-    app.screen().pr.as_ref()?.session(&thread_id)
+    app.screen().threads.as_ref()?.session(&thread_id)
 }
 
 /// `template` with each placeholder in `values` replaced by `written` of its

@@ -34,7 +34,7 @@ fn goto_status_screen(app: &mut App) -> Res<()> {
     let params = app.render_params(app.state.screens[0].size);
     app.state.screens.push(screen::status::create(
         Arc::clone(&app.state.config),
-        Rc::clone(&app.state.repo),
+        app.state.repo()?,
         params,
     )?);
 

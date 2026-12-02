@@ -89,7 +89,7 @@ pub(crate) struct StashWorktree;
 impl OpTrait for StashWorktree {
     fn get_action(&self, _target: &ItemData) -> Option<Action> {
         Some(Rc::new(|app: &mut App, term: &mut Term| -> Res<()> {
-            if is_working_tree_empty(&app.state.repo)? {
+            if is_working_tree_empty(&*app.state.repo()?)? {
                 return Err(Error::StashWorkTreeEmpty);
             }
 
@@ -134,7 +134,7 @@ fn is_working_tree_empty(repo: &Repository) -> Res<bool> {
 }
 
 fn stash_worktree(app: &mut App, term: &mut Term, input: &str) -> Res<()> {
-    let need_to_stash_index = is_something_staged(&app.state.repo)?;
+    let need_to_stash_index = is_something_staged(&*app.state.repo()?)?;
 
     let mut cmd = Command::new("git");
     cmd.args(["stash", "push"]);

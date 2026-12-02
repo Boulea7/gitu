@@ -3,8 +3,8 @@
 //! so that every worktree of the repository sees it (see [`Store`]).
 
 use super::{
-    ADDED_TO_DRAFT as ADDED, Backend, Comment, PendingReview, Place, Reaction, Side, Subject,
-    Thread, ViewedState, Working,
+    ADDED_TO_DRAFT as ADDED, Comment, PendingReview, Place, PrBackend, Side, Subject, Thread,
+    ThreadsBackend, ViewedState, Working,
     github::{
         CheckState, GitHub, GitHubBackend, GitHubPr, GitHubReview, GitHubReviewState,
         MergeableState, PrState, ReviewDecision,
@@ -13,6 +13,15 @@ use super::{
     remote::{self, Change, Consent},
     standing::{Divergence, OutOfStep, Shortfall, Theirs},
     walkthrough::{self, Manifest, Walkthrough},
+};
+use crate::threads::{
+    store::{
+        ADDED_LOCAL, Anchor, CONTEXT, HAS_REPLIES, ImportPayload, Lock, MarkdownThread, Quote,
+        StoredComment, StoredMessage, StoredThread, VERSION, build_anchor, locate, merge_imported,
+        new_id, prepare_import, replace_unfinished, run_send_message_command_in, threads_markdown,
+        undeliver_messages, working_messages, write_json_locked,
+    },
+    workspace::{WorkspaceMessage, WorkspaceThreads},
 };
 use crate::{Res, error::Error};
 use git2::{Oid, Repository};
@@ -186,41 +195,6 @@ impl LocalBackend {
             github,
             pr: github_pr,
         })
-    }
-
-    /// The files review of the branch `head`, by default the current branch: comments on the
-    /// lines of its files as committed, which the file view opens whole, apart from any PR of the
-    /// branch. It is recorded as a review of the branch into itself, and its comments are
-    /// local-only, as there is no PR to post them to.
-    pub fn for_files(
-        repo: Rc<Repository>,
-        github: Arc<dyn GitHub>,
-        head: Option<String>,
-    ) -> Res<Self> {
-        let head = match head {
-            Some(head) => head,
-            None => current_branch(&repo)?,
-        };
-        let reviewer = reviewer(&repo)?;
-        Ok(Self {
-            store: Store::new(repo.commondir(), &head, &head, &reviewer),
-            base_ref: format!("refs/heads/{head}"),
-            base: head.clone(),
-            head,
-            reviewer,
-            agent: None,
-            session: None,
-            local: Some(true),
-            github,
-            linked: RefCell::new(None),
-            unchecked: None,
-            repo,
-        })
-    }
-
-    /// Whether this is a branch's files review (see [`LocalBackend::for_files`]) rather than a PR.
-    pub fn is_files(&self) -> bool {
-        self.head == self.base
     }
 
     /// Why the PR was not checked against GitHub, if it wasn't.
@@ -483,7 +457,7 @@ impl LocalBackend {
         if pr.base_ref != self.base {
             return Err(Error::Gh(format!(
                 "GitHub's PR #{} is into {}, not {}, so its lines would not match. Open it with \
-                 its base: delta tui review show --base {}",
+                 its base: delta tui threads show --base {}",
                 pr.number, pr.base_ref, self.base, pr.base_ref
             )));
         }
@@ -792,25 +766,8 @@ impl LocalBackend {
             .map_err(|e| Error::LocalPr(format!("Couldn't find where {} branched: {e}", self.head)))
     }
 
-    /// The lines of the file at `path` in `commit`, or in the working tree for a files review;
-    /// none if it has no such file.
+    /// The lines of the file at `path` in `commit`; empty if it has no such file.
     fn file_lines(&self, commit: Oid, path: &str) -> Res<Vec<String>> {
-        if self.is_files() {
-            let workdir = self.repo.workdir().ok_or_else(|| {
-                Error::LocalPr(format!(
-                    "Couldn't read {path}: repository has no working tree"
-                ))
-            })?;
-            let bytes = match std::fs::read(workdir.join(path)) {
-                Ok(bytes) => bytes,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
-                Err(e) => return Err(Error::LocalPr(format!("Couldn't read {path}: {e}"))),
-            };
-            return Ok(String::from_utf8_lossy(&bytes)
-                .lines()
-                .map(str::to_owned)
-                .collect());
-        }
         let error = |e: git2::Error| {
             Error::LocalPr(format!("Couldn't read {path} in commit {commit}: {e}"))
         };
@@ -844,26 +801,12 @@ impl LocalBackend {
     /// Where a comment on `line` of the file at `path` is, numbered as in `commit`.
     fn anchor_at(&self, commit: Oid, path: &str, (side, line): (Side, u32)) -> Res<Anchor> {
         let lines = self.file_lines(commit, path)?;
-        let i = (line as usize).saturating_sub(1).min(lines.len());
-        let end = (i + 1).min(lines.len());
-        Ok(Anchor {
-            path: path.to_owned(),
-            side,
-            line,
-            start_line: None,
-            commit: commit.to_string(),
-            text: lines[i..end].to_vec(),
-            before: lines[i.saturating_sub(CONTEXT)..i].to_vec(),
-            after: lines[end..(end + CONTEXT).min(lines.len())].to_vec(),
-        })
+        Ok(build_anchor(&lines, path, side, line, commit.to_string()))
     }
 
     /// The ids of `threads` on lines GitHub can't take a comment on (see [`UNPUSHABLE`]).
     pub fn unpushable(&self, threads: &[Thread]) -> Res<HashSet<String>> {
         let mut ids = HashSet::new();
-        if self.is_files() {
-            return Ok(ids);
-        }
         for thread in threads {
             if let Some(line) = thread.line
                 && !self.in_diff(&thread.path, line)?
@@ -877,10 +820,6 @@ impl LocalBackend {
     /// Whether `line` of the file at `path` is in the PR's diff as GitHub has it, with 3 lines of
     /// context whatever git's `diff.context`: GitHub takes a comment only on a line in its diff.
     pub fn in_diff(&self, path: &str, (side, line): (Side, u32)) -> Res<bool> {
-        if self.is_files() {
-            let lines = self.file_lines(self.head_commit()?, path)?;
-            return Ok(side == Side::New && line >= 1 && line as usize <= lines.len());
-        }
         let error = |e: git2::Error| Error::LocalPr(format!("Couldn't diff the PR: {e}"));
         let tree = |oid| {
             self.repo
@@ -1017,7 +956,7 @@ impl LocalBackend {
         } else if since_reviewed {
             self.last_reviewed()?.ok_or_else(|| {
                 Error::LocalPr(
-                    "No review checkpoint is set: run `delta tui review checkpoint` first, or omit --since-reviewed"
+                    "No review checkpoint is set: run `delta tui pr checkpoint` first, or omit --since-reviewed"
                         .into(),
                 )
             })?
@@ -1108,7 +1047,7 @@ impl LocalBackend {
                 // A thread on a whole file has no line, nor one fetched from GitHub already
                 // outdated.
                 None
-            } else if !self.is_files() && anchor.commit == commit.to_string() {
+            } else if anchor.commit == commit.to_string() {
                 Some(anchor.line)
             } else {
                 let key = (commit, anchor.path.clone());
@@ -1484,90 +1423,12 @@ impl LocalBackend {
     /// with the same thread and comment ids updates existing threads without duplicating them.
     pub fn import(&self, payload: ImportPayload, default_path: Option<&str>) -> Res<usize> {
         let commit = self.head_commit()?;
-        let now = chrono::Local::now().fixed_offset();
-        let mut cached_lines: HashMap<String, Vec<String>> = HashMap::new();
-        let mut prepared = Vec::with_capacity(payload.threads.len());
-        for thread in payload.threads {
-            if thread.comments.is_empty() {
-                continue;
-            }
-            let path = thread
-                .path
-                .or_else(|| default_path.map(str::to_owned))
-                .ok_or_else(|| {
-                    Error::LocalPr("Imported thread has no `path` and no `--path` was given".into())
-                })?;
-            if !cached_lines.contains_key(&path) {
-                cached_lines.insert(path.clone(), self.file_lines(commit, &path)?);
-            }
-            let lines = &cached_lines[&path];
-            let matched_line = thread.line.or_else(|| {
-                find_line_for_quote(lines, thread.quote.as_deref(), thread.context.as_deref())
-            });
-            let (subject, anchor) = match matched_line {
-                Some(line) => (
-                    Subject::Line,
-                    self.anchor_at(commit, &path, (Side::New, line))?,
-                ),
-                None => (
-                    Subject::File,
-                    Anchor {
-                        path,
-                        side: Side::New,
-                        line: 1,
-                        start_line: None,
-                        commit: commit.to_string(),
-                        text: vec![],
-                        before: vec![],
-                        after: vec![],
-                    },
-                ),
-            };
-            prepared.push((thread.id, subject, anchor, thread.resolved, thread.comments));
-        }
-
-        let mut count = 0;
-        self.store.update(|file| {
-            for (thread_id, subject, anchor, resolved, comments) in prepared {
-                let to_stored = |c: ImportComment| StoredComment {
-                    id: c.id.unwrap_or_else(new_id),
-                    review: None,
-                    author: c.author,
-                    agent: None,
-                    session: None,
-                    body: c.body,
-                    created_at: c.created_at.unwrap_or(now),
-                    github: None,
-                    url: None,
-                    posting_since: None,
-                    reactions: vec![],
-                    unfinished: false,
-                };
-                if let Some(ref id) = thread_id
-                    && let Some(existing) = file.threads.iter_mut().find(|t| t.id == *id)
-                {
-                    existing.resolved = resolved;
-                    for c in comments {
-                        let cid = c.id.as_deref();
-                        if cid.is_some_and(|cid| existing.comments.iter().any(|e| e.id == cid)) {
-                            continue;
-                        }
-                        existing.comments.push(to_stored(c));
-                    }
-                    count += 1;
-                    continue;
-                }
-                file.threads.push(StoredThread {
-                    id: thread_id.unwrap_or_else(new_id),
-                    anchor,
-                    subject,
-                    resolved,
-                    github: None,
-                    comments: comments.into_iter().map(to_stored).collect(),
-                });
-                count += 1;
-            }
+        let prepared = prepare_import(payload, default_path, &commit.to_string(), |path| {
+            self.file_lines(commit, path)
         })?;
+        let count = prepared.len();
+        self.store
+            .update(|file| merge_imported(&mut file.threads, prepared))?;
         Ok(count)
     }
 
@@ -1738,9 +1599,6 @@ impl LocalBackend {
     /// Move a local comment to local-only if `local`, and otherwise to the draft review,
     /// starting the draft review if there is none.
     pub fn move_comment(&self, comment_id: &str, local: bool) -> Res<()> {
-        if !local && self.is_files() {
-            return Err(Error::LocalPr(FILES_ARE_LOCAL_ONLY.to_owned()));
-        }
         // A thread's first comment is posted on its line, which must be in GitHub's diff.
         if !local
             && let Some(thread) = self
@@ -1841,9 +1699,6 @@ impl LocalBackend {
         local: bool,
         add: impl FnOnce(&mut Vec<StoredThread>, StoredComment) -> bool,
     ) -> Res<Option<String>> {
-        if !local && self.is_files() {
-            return Err(Error::LocalPr(FILES_ARE_LOCAL_ONLY.to_owned()));
-        }
         let head = self.branch_commit(&self.head)?.to_string();
         let now = chrono::Local::now().fixed_offset();
         let id = new_id();
@@ -1946,13 +1801,10 @@ impl LocalBackend {
         .map(|_| ())
     }
 
-    /// The PR's review threads as markdown, for `delta tui review show` (see
+    /// The PR's review threads as markdown, for `delta tui threads show` (see
     /// [`threads_markdown`]).
     pub fn markdown(&self) -> Res<String> {
-        let title = match self.is_files() {
-            true => format!("Files of {}", self.head),
-            false => format!("Review of {} into {}", self.head, self.base),
-        };
+        let title = format!("Review of {} into {}", self.head, self.base);
         Ok(format!(
             "# {title}\n{}",
             self.markdown_in(&self.version()?, None)?
@@ -2028,10 +1880,7 @@ impl LocalBackend {
             Some(thread) => format!(", about thread {thread}"),
             None => String::new(),
         };
-        let on = match message.head == message.base {
-            true => format!("the files of {} (--base {})", message.head, message.base),
-            false => format!("{} into {}", message.head, message.base),
-        };
+        let on = format!("{} into {}", message.head, message.base);
         let mut out = format!(
             "# Message from {} on {on} at {}{about}\n\n{}\n",
             message.from,
@@ -2052,13 +1901,9 @@ impl LocalBackend {
 
     /// Make `messages`, which `listen` took but couldn't print, waiting again.
     pub fn undeliver(&self, messages: &[Message]) -> Res<()> {
-        self.store.update(|file| {
-            for message in &mut file.messages {
-                if messages.iter().any(|m| m.id == message.id) {
-                    message.delivered_at = None;
-                }
-            }
-        })
+        let ids: Vec<&str> = messages.iter().map(|m| m.id.as_str()).collect();
+        self.store
+            .update(|file| undeliver_messages(&mut file.messages, &ids))
     }
 
     /// Send `body` to an agent, about the thread `thread`, or else the whole PR, as its diff is
@@ -2114,43 +1959,8 @@ impl LocalBackend {
     /// Run `command`, `send-message-command`, in the repository's root, with `{branch}` filled
     /// in and `message` on its stdin.
     fn run_send_message_command(&self, command: &str, message: &str) -> Res<()> {
-        use std::io::Write;
-        use std::process::{Command, Stdio};
-        let failed = |why: String| {
-            Error::LocalPr(format!(
-                "Couldn't send the message: send-message-command {why}"
-            ))
-        };
-        let command = command.replace("{branch}", &shell_words::quote(&self.head));
         let dir = self.repo.workdir().ok_or(Error::NoRepoWorkdir)?;
-        let mut child = Command::new("sh")
-            .arg("-c")
-            .arg(&command)
-            .current_dir(dir)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| failed(format!("couldn't be run: {e}")))?;
-        let mut stdin = child.stdin.take().expect("stdin is piped");
-        // A command that doesn't read its stdin closes it.
-        match stdin.write_all(message.as_bytes()) {
-            Err(e) if e.kind() != io::ErrorKind::BrokenPipe => {
-                return Err(failed(format!("couldn't be given the message: {e}")));
-            }
-            _ => drop(stdin),
-        }
-        let output = child
-            .wait_with_output()
-            .map_err(|e| failed(format!("couldn't be run: {e}")))?;
-        if output.status.success() {
-            return Ok(());
-        }
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        Err(failed(match stderr.trim() {
-            "" => format!("failed ({})", output.status),
-            stderr => format!("failed: {stderr}"),
-        }))
+        run_send_message_command_in(dir, Some(&self.head), command, message)
     }
 
     /// The messages to agents that no `listen` has printed, marked printed. Those printed before
@@ -2174,7 +1984,7 @@ impl LocalBackend {
                 if message.delivered_at.is_some() && message.done_at.is_none() {
                     message.done_at = Some(now);
                 } else if message.delivered_at.is_none() {
-                    let version = match message.version() {
+                    let version = match message_version(message) {
                         Ok(version) => version,
                         Err(e) => {
                             unreadable = Some(e);
@@ -2284,9 +2094,6 @@ impl LocalBackend {
     }
 }
 
-const HAS_REPLIES: &str =
-    "Couldn't delete the comment: it starts a thread with replies. Delete the replies first";
-
 /// Where a comment that can be changed is, as [`LocalBackend::whose`] gives it.
 enum Changeable {
     Draft,
@@ -2305,89 +2112,6 @@ pub(crate) const NOT_DRAFT: &str = "Only a local comment, or your own on GitHub,
 const STOPPED_POSTING: &str = "Couldn't change the comment: a sync stopped while posting it, so it \
                                may be in your pending review on GitHub already. To change it, \
                                sync again, which finds it there, and then change it";
-
-/// Lines quoted in markdown: a line, or none, and the lines before and after it.
-pub(crate) struct Quote {
-    pub before: Vec<String>,
-    pub text: Vec<String>,
-    pub after: Vec<String>,
-}
-
-/// A thread as [`threads_markdown`] prints it.
-pub(crate) struct MarkdownThread<'a> {
-    pub thread: &'a Thread,
-    pub old_side: bool,
-    /// The line it was started on, if known, for a thread whose line has gone.
-    pub recorded_line: Option<u32>,
-    pub quote: Quote,
-}
-
-/// `threads` as markdown: by file and line, each under a heading of its own with its id, the
-/// lines it is on (the line marked `>`), and its comments, saying which are drafts and which
-/// local-only.
-fn threads_markdown(mut threads: Vec<MarkdownThread>) -> String {
-    threads.sort_by_key(|entry| {
-        let line = entry.thread.line.map(|(side, n)| (n, side == Side::Old));
-        (entry.thread.path.clone(), line)
-    });
-    let mut out = String::new();
-    for MarkdownThread {
-        thread,
-        old_side,
-        recorded_line,
-        quote,
-    } in &threads
-    {
-        let old = if *old_side { " (old side)" } else { "" };
-        let place = match (thread.line, recorded_line) {
-            _ if thread.subject == Subject::File => format!("{} (file)", thread.path),
-            (Some((_, n)), _) => match thread.start_line {
-                Some(start) => format!("{}:{start}-{n}{old}", thread.path),
-                None => format!("{}:{n}{old}", thread.path),
-            },
-            (None, Some(n)) => format!("{} (outdated: was line {n}{old})", thread.path),
-            (None, None) => format!("{} (outdated)", thread.path),
-        };
-        let resolved = match (thread.resolved, thread.deleted_on_github) {
-            (_, true) => ", deleted on GitHub",
-            (true, false) => ", resolved",
-            (false, false) => "",
-        };
-        out += &format!("\n## {place}\n\nThread id: {}{resolved}\n", thread.id);
-        if !quote.text.is_empty() {
-            out += "\n````\n";
-            for line in &quote.before {
-                out += &format!("  {line}\n");
-            }
-            for line in &quote.text {
-                out += &format!("> {line}\n");
-            }
-            for line in &quote.after {
-                out += &format!("  {line}\n");
-            }
-            out += "````\n";
-        }
-        for comment in &thread.comments {
-            let bucket = match (comment.draft, comment.local_only) {
-                (true, _) => "draft, ",
-                (_, true) => "local-only, ",
-                _ => "",
-            };
-            let unfinished = if comment.unfinished {
-                "unfinished, "
-            } else {
-                ""
-            };
-            let time = comment.created_at.format("%Y-%m-%d %H:%M");
-            out += &format!(
-                "\n**{}** ({bucket}{unfinished}{time})\n\n{}\n",
-                comment.agent.as_ref().unwrap_or(&comment.author),
-                comment.body.trim_end()
-            );
-        }
-    }
-    out
-}
 
 /// The draft review, as [`LocalBackend::to_post`] gives it.
 pub(crate) struct PostComment {
@@ -2430,167 +2154,6 @@ fn is_local(drafts: &HashSet<String>, comment: &StoredComment) -> bool {
         .review
         .as_ref()
         .is_none_or(|review| drafts.contains(review))
-}
-
-/// How many lines before and after a comment's line its anchor records.
-const CONTEXT: usize = 3;
-
-/// Put `comment` after `thread`'s comments, in place of its agent's unfinished comment there, if
-/// it has one, keeping that comment's id: it goes after the comments written since.
-fn replace_unfinished(thread: &mut StoredThread, mut comment: StoredComment) {
-    let unfinished = thread
-        .comments
-        .iter()
-        .position(|c| c.unfinished && comment.agent.is_some() && c.agent == comment.agent);
-    if let Some(i) = unfinished {
-        comment.id = thread.comments.remove(i).id;
-    }
-    thread.comments.push(comment);
-}
-
-/// An id for a new review, thread or comment, unique in all likelihood.
-/// JSON input for `delta tui review import`.
-#[derive(Deserialize)]
-pub struct ImportPayload {
-    pub threads: Vec<ImportThread>,
-}
-
-/// One thread in [`ImportPayload`].
-#[derive(Deserialize)]
-pub struct ImportThread {
-    pub id: Option<String>,
-    pub path: Option<String>,
-    pub line: Option<u32>,
-    pub quote: Option<String>,
-    pub context: Option<String>,
-    #[serde(default)]
-    pub resolved: bool,
-    pub comments: Vec<ImportComment>,
-}
-
-/// One comment in [`ImportThread`].
-#[derive(Deserialize)]
-pub struct ImportComment {
-    pub id: Option<String>,
-    pub author: String,
-    pub body: String,
-    pub created_at: Option<chrono::DateTime<chrono::FixedOffset>>,
-}
-
-/// Normalize text for matching plain-text quotes against markdown lines: strip common inline
-/// markdown delimiters and collapse whitespace.
-fn normalize_for_match(s: &str) -> String {
-    let stripped: String = s
-        .chars()
-        .filter(|&c| !matches!(c, '*' | '_' | '`' | '~'))
-        .collect();
-    stripped.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// Find the 1-based line number in `lines` matching `quote` (preferring a line that also matches
-/// `context`), or falling back to `context`.
-fn find_line_for_quote(
-    lines: &[String],
-    quote: Option<&str>,
-    context: Option<&str>,
-) -> Option<u32> {
-    let quote = quote.map(str::trim).filter(|s| !s.is_empty());
-    let context = context.map(str::trim).filter(|s| !s.is_empty());
-    let normalized_lines: Vec<String> = lines.iter().map(|l| normalize_for_match(l)).collect();
-    let find_matches = |needle: &str| -> Vec<usize> {
-        let exact: Vec<usize> = lines
-            .iter()
-            .enumerate()
-            .filter_map(|(i, l)| l.contains(needle).then_some(i))
-            .collect();
-        if !exact.is_empty() {
-            return exact;
-        }
-        let norm = normalize_for_match(needle);
-        if norm.is_empty() {
-            return vec![];
-        }
-        normalized_lines
-            .iter()
-            .enumerate()
-            .filter_map(|(i, l)| l.contains(&norm).then_some(i))
-            .collect()
-    };
-
-    if let Some(q) = quote {
-        let hits = find_matches(q);
-        if hits.len() == 1 {
-            return Some(hits[0] as u32 + 1);
-        }
-        if !hits.is_empty() {
-            if let Some(ctx) = context {
-                let norm_ctx = normalize_for_match(ctx);
-                if let Some(&hit) = hits.iter().find(|&&i| {
-                    lines[i].contains(ctx)
-                        || (!norm_ctx.is_empty() && normalized_lines[i].contains(&norm_ctx))
-                }) {
-                    return Some(hit as u32 + 1);
-                }
-            }
-            return Some(hits[0] as u32 + 1);
-        }
-    }
-    if let Some(ctx) = context
-        && let Some(&hit) = find_matches(ctx).first()
-    {
-        return Some(hit as u32 + 1);
-    }
-    None
-}
-
-fn new_id() -> String {
-    use sha2::{Digest, Sha256};
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNT: AtomicU64 = AtomicU64::new(0);
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_nanos());
-    let seed = format!(
-        "{nanos} {} {}",
-        std::process::id(),
-        COUNT.fetch_add(1, Ordering::Relaxed)
-    );
-    Sha256::digest(seed.as_bytes())[..6]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
-
-/// The line, numbered from 1, that `anchor`'s line is in `lines`, the lines of its file now: of
-/// the lines that are its text, the one with the most of its surrounding lines around it, and of
-/// those the nearest to where it was. `None` if no line is its text.
-fn locate(anchor: &Anchor, lines: &[String]) -> Option<u32> {
-    let [text] = anchor.text.as_slice() else {
-        return None;
-    };
-    let surrounding = |i: usize| {
-        let before = anchor
-            .before
-            .iter()
-            .rev()
-            .enumerate()
-            .filter(|(k, line)| i.checked_sub(k + 1).and_then(|j| lines.get(j)) == Some(line))
-            .count();
-        let after = anchor
-            .after
-            .iter()
-            .enumerate()
-            .filter(|(k, line)| lines.get(i + k + 1) == Some(line))
-            .count();
-        before + after
-    };
-    let line = (0..lines.len())
-        .filter(|&i| lines[i] == *text)
-        .max_by_key(|&i| {
-            let distance = (i + 1).abs_diff(anchor.line as usize);
-            (surrounding(i), std::cmp::Reverse(distance))
-        })?;
-    u32::try_from(line + 1).ok()
 }
 
 /// The base of `head`'s GitHub PR, or else the default branch of the repository gh would open a
@@ -2988,7 +2551,7 @@ impl PrSummary {
 fn drafts_kept(head: &str, bases: &[String]) -> String {
     let commands: Vec<String> = bases
         .iter()
-        .map(|base| format!("delta tui review show --head {head} --base {base}"))
+        .map(|base| format!("delta tui threads show --head {head} --base {base}"))
         .collect();
     match commands.as_slice() {
         [] => String::new(),
@@ -3086,7 +2649,7 @@ pub(crate) fn current_branch(repo: &Repository) -> Res<String> {
 }
 
 /// Who is reviewing: git's `user.name`.
-fn reviewer(repo: &Repository) -> Res<String> {
+pub(crate) fn reviewer(repo: &Repository) -> Res<String> {
     repo.config()
         .and_then(|config| config.get_string("user.name"))
         .map_err(|_| {
@@ -3096,113 +2659,7 @@ fn reviewer(repo: &Repository) -> Res<String> {
         })
 }
 
-/// Why a comment in a files review can't move to a draft review.
-const FILES_ARE_LOCAL_ONLY: &str =
-    "A comment on a file is local-only: there is no PR to post it to";
-
-impl Backend for LocalBackend {
-    fn diff_range(&self) -> Res<String> {
-        Ok(format!(
-            "{}...refs/heads/{}",
-            self.base_commit()?,
-            self.head
-        ))
-    }
-
-    fn as_local(&self) -> Option<&LocalBackend> {
-        Some(self)
-    }
-
-    fn github_pr(&self) -> Option<GitHubPr> {
-        self.linked_pr()
-    }
-
-    fn pending_review(&self) -> Res<Option<PendingReview>> {
-        Ok(pending_review(&self.store.read()?))
-    }
-
-    fn working(&self) -> Res<Vec<Working>> {
-        Ok(self
-            .store
-            .read()?
-            .messages
-            .into_iter()
-            .filter(|message| message.done_at.is_none())
-            .filter_map(|message| {
-                Some(Working {
-                    thread: message.thread,
-                    since: message.delivered_at?,
-                })
-            })
-            .collect())
-    }
-
-    fn summary(&self) -> Res<Option<PrSummary>> {
-        if self.is_files() {
-            return Ok(None);
-        }
-        let summary = summarize(&self.repo, &self.store.read()?, &self.base_ref, &self.head)?;
-        Ok(Some(summary))
-    }
-
-    /// A linked PR's are GitHub's, as last fetched.
-    fn viewed(&self) -> Res<HashMap<String, ViewedState>> {
-        let file = self.store.read()?;
-        if self.linked().is_some() {
-            return file
-                .github_viewed
-                .map(|viewed| viewed.into_iter().collect())
-                .ok_or_else(|| {
-                    Error::Gh(
-                        "Couldn't read the Viewed checkboxes: they haven't been fetched from \
-                         GitHub"
-                            .to_owned(),
-                    )
-                });
-        }
-        let ticked = file.viewed.get(&self.reviewer);
-        Ok(self
-            .files()?
-            .into_iter()
-            .map(|(path, blob)| {
-                let state = match ticked.and_then(|ticked| ticked.get(&path)) {
-                    None => ViewedState::Unviewed,
-                    Some(ticked) if *ticked == blob => ViewedState::Viewed,
-                    Some(_) => ViewedState::Dismissed,
-                };
-                (path, state)
-            })
-            .collect())
-    }
-
-    fn set_viewed(&self, path: &str, viewed: bool) -> Res<()> {
-        if let Some(linked) = self.linked() {
-            linked.set_viewed(path, viewed)?;
-            let state = match viewed {
-                true => ViewedState::Viewed,
-                false => ViewedState::Unviewed,
-            };
-            return self.store.update(|file| {
-                if let Some(ticked) = &mut file.github_viewed {
-                    ticked.insert(path.to_owned(), state);
-                }
-            });
-        }
-        let blob = self.files()?.remove(path).ok_or_else(|| {
-            Error::LocalPr(format!(
-                "Couldn't set the Viewed checkbox: {path} is not a file of the PR"
-            ))
-        })?;
-        self.store.update(|file| {
-            let ticked = file.viewed.entry(self.reviewer.clone()).or_default();
-            if viewed {
-                ticked.insert(path.to_owned(), blob);
-            } else {
-                ticked.remove(path);
-            }
-        })
-    }
-
+impl ThreadsBackend for LocalBackend {
     fn threads(&self) -> Res<Vec<Thread>> {
         self.threads_at(&self.version()?)
     }
@@ -3309,6 +2766,95 @@ impl Backend for LocalBackend {
             return Err(Error::LocalPr(HAS_REPLIES.to_owned()));
         }
         Ok("Comment deleted")
+    }
+
+    fn working(&self) -> Res<Vec<Working>> {
+        Ok(working_messages(&self.store.read()?.messages))
+    }
+
+    fn as_local(&self) -> Option<&LocalBackend> {
+        Some(self)
+    }
+}
+
+impl PrBackend for LocalBackend {
+    fn diff_range(&self) -> Res<String> {
+        Ok(format!(
+            "{}...refs/heads/{}",
+            self.base_commit()?,
+            self.head
+        ))
+    }
+
+    fn github_pr(&self) -> Option<GitHubPr> {
+        self.linked_pr()
+    }
+
+    fn pending_review(&self) -> Res<Option<PendingReview>> {
+        Ok(pending_review(&self.store.read()?))
+    }
+
+    fn summary(&self) -> Res<Option<PrSummary>> {
+        let summary = summarize(&self.repo, &self.store.read()?, &self.base_ref, &self.head)?;
+        Ok(Some(summary))
+    }
+
+    /// A linked PR's are GitHub's, as last fetched.
+    fn viewed(&self) -> Res<HashMap<String, ViewedState>> {
+        let file = self.store.read()?;
+        if self.linked().is_some() {
+            return file
+                .github_viewed
+                .map(|viewed| viewed.into_iter().collect())
+                .ok_or_else(|| {
+                    Error::Gh(
+                        "Couldn't read the Viewed checkboxes: they haven't been fetched from \
+                         GitHub"
+                            .to_owned(),
+                    )
+                });
+        }
+        let ticked = file.viewed.get(&self.reviewer);
+        Ok(self
+            .files()?
+            .into_iter()
+            .map(|(path, blob)| {
+                let state = match ticked.and_then(|ticked| ticked.get(&path)) {
+                    None => ViewedState::Unviewed,
+                    Some(ticked) if *ticked == blob => ViewedState::Viewed,
+                    Some(_) => ViewedState::Dismissed,
+                };
+                (path, state)
+            })
+            .collect())
+    }
+
+    fn set_viewed(&self, path: &str, viewed: bool) -> Res<()> {
+        if let Some(linked) = self.linked() {
+            linked.set_viewed(path, viewed)?;
+            let state = match viewed {
+                true => ViewedState::Viewed,
+                false => ViewedState::Unviewed,
+            };
+            return self.store.update(|file| {
+                if let Some(ticked) = &mut file.github_viewed {
+                    ticked.insert(path.to_owned(), state);
+                }
+            });
+        }
+        let blob = self.files()?.remove(path).ok_or_else(|| {
+            Error::LocalPr(format!(
+                "Couldn't set the Viewed checkbox: {path} is not a file of the PR"
+            ))
+        })?;
+        self.store.update(|file| {
+            let ticked = file.viewed.entry(self.reviewer.clone()).or_default();
+            if viewed {
+                ticked.insert(path.to_owned(), blob);
+            } else {
+                ticked.remove(path);
+            }
+        })
     }
 
     fn file_url(&self, path: &str, line: Option<(Side, u32)>) -> Option<String> {
@@ -3524,33 +3070,117 @@ pub(crate) fn active_listeners(
     Ok(active)
 }
 
-/// The messages to agents that no `listen` has printed in any of `reviews`, which are recorded in
-/// one directory, marked printed, with the index of the review each is in, once there are any.
-/// While there are none, it waits, watching the directory.
-pub(crate) fn wait_for_messages(reviews: &[LocalBackend]) -> Res<Vec<(usize, Message)>> {
-    let store = &reviews.first().expect("a review to listen to").store;
-    let dir = store.path.parent().expect("the store is in a directory");
-    fs::create_dir_all(dir).map_err(|e| store.error("watch", e))?;
-    // FSEvents gives the real paths of what changed, which a path through a symlink, such as
-    // macOS's /var, is not.
-    let dir = dir.canonicalize().map_err(|e| store.error("watch", e))?;
-    let watch_error = |e: notify::Error| {
-        Error::LocalPr(format!(
-            "Couldn't watch {} for messages: {e}",
-            dir.display()
-        ))
-    };
+/// A target that `delta tui threads listen` can watch for messages.
+pub(crate) enum ListenTarget {
+    Workspace(WorkspaceThreads),
+    Pr(Box<LocalBackend>),
+}
+
+/// A message received by `delta tui threads listen`.
+#[derive(Clone)]
+pub(crate) enum ListenedMessage {
+    Workspace(WorkspaceMessage),
+    Pr(Message),
+}
+
+impl ListenTarget {
+    fn store_dir(&self) -> &Path {
+        match self {
+            ListenTarget::Workspace(ws) => ws
+                .store_path()
+                .parent()
+                .expect("workspace store is in a directory"),
+            ListenTarget::Pr(pr) => pr.store.path.parent().expect("PR store is in a directory"),
+        }
+    }
+
+    fn take_messages(&self) -> Res<Vec<ListenedMessage>> {
+        match self {
+            ListenTarget::Workspace(ws) => Ok(ws
+                .take_messages()?
+                .into_iter()
+                .map(ListenedMessage::Workspace)
+                .collect()),
+            ListenTarget::Pr(pr) => Ok(pr
+                .take_messages()?
+                .into_iter()
+                .map(ListenedMessage::Pr)
+                .collect()),
+        }
+    }
+
+    pub(crate) fn message_markdown(&self, message: &ListenedMessage) -> Res<String> {
+        match (self, message) {
+            (ListenTarget::Workspace(ws), ListenedMessage::Workspace(m)) => ws.message_markdown(m),
+            (ListenTarget::Pr(pr), ListenedMessage::Pr(m)) => pr.message_markdown(m),
+            _ => unreachable!("message belongs to its target"),
+        }
+    }
+
+    pub(crate) fn undeliver(&self, messages: &[ListenedMessage]) -> Res<()> {
+        match self {
+            ListenTarget::Workspace(ws) => {
+                let msgs: Vec<_> = messages
+                    .iter()
+                    .filter_map(|m| match m {
+                        ListenedMessage::Workspace(m) => Some(m.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                ws.undeliver(&msgs)
+            }
+            ListenTarget::Pr(pr) => {
+                let msgs: Vec<_> = messages
+                    .iter()
+                    .filter_map(|m| match m {
+                        ListenedMessage::Pr(m) => Some(m.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                pr.undeliver(&msgs)
+            }
+        }
+    }
+}
+
+/// Wait for undelivered messages in any of `targets`, watching each target's store directory.
+pub(crate) fn wait_for_messages(targets: &[ListenTarget]) -> Res<Vec<(usize, ListenedMessage)>> {
+    let mut dirs: Vec<PathBuf> = vec![];
+    for target in targets {
+        let dir = target.store_dir();
+        fs::create_dir_all(dir).map_err(|e| {
+            Error::LocalPr(format!(
+                "Couldn't watch {} for messages: {e}",
+                dir.display()
+            ))
+        })?;
+        // FSEvents gives the real paths of what changed, which a path through a symlink, such as
+        // macOS's /var, is not.
+        let canonical = dir.canonicalize().map_err(|e| {
+            Error::LocalPr(format!(
+                "Couldn't watch {} for messages: {e}",
+                dir.display()
+            ))
+        })?;
+        if !dirs.contains(&canonical) {
+            dirs.push(canonical);
+        }
+    }
+    let watch_error =
+        |e: notify::Error| Error::LocalPr(format!("Couldn't watch for messages: {e}"));
     use notify::Watcher;
     let (sender, events) = std::sync::mpsc::channel();
     let mut watcher = notify::recommended_watcher(sender).map_err(watch_error)?;
     // Before looking, so that a message sent after looking wakes it.
-    watcher
-        .watch(&dir, notify::RecursiveMode::NonRecursive)
-        .map_err(watch_error)?;
+    for dir in &dirs {
+        watcher
+            .watch(dir, notify::RecursiveMode::NonRecursive)
+            .map_err(watch_error)?;
+    }
     loop {
         let mut messages = vec![];
-        for (i, review) in reviews.iter().enumerate() {
-            messages.extend(review.take_messages()?.into_iter().map(|m| (i, m)));
+        for (i, target) in targets.iter().enumerate() {
+            messages.extend(target.take_messages()?.into_iter().map(|m| (i, m)));
         }
         if !messages.is_empty() {
             return Ok(messages);
@@ -3559,16 +3189,15 @@ pub(crate) fn wait_for_messages(reviews: &[LocalBackend]) -> Res<Vec<(usize, Mes
             Ok(Ok(_)) => {}
             Ok(Err(e)) => return Err(watch_error(e)),
             Err(_) => {
-                return Err(Error::LocalPr(format!(
-                    "Couldn't watch {} for messages: the watcher stopped",
-                    dir.display()
-                )));
+                return Err(Error::LocalPr(
+                    "Couldn't watch for messages: the watcher stopped".to_owned(),
+                ));
             }
         }
     }
 }
 
-/// How to answer a message to an agent on the review `head` into `base`: by replying,
+/// How to answer a message to an agent on the PR `head` into `base`: by replying,
 /// local-only, in `thread`, or in any thread for a message about the whole PR. The agent's name
 /// is left for the agent to fill in.
 fn answer_markdown(head: &str, base: &str, thread: Option<&str>) -> String {
@@ -3584,21 +3213,18 @@ fn answer_markdown(head: &str, base: &str, thread: Option<&str>) -> String {
          with what you have done so far, and what you are doing now, on stdin. Each progress \
          replaces the last, and your reply replaces it:\n\n\
          ```sh\n\
-         delta tui review progress {thread} --head {head} --base {base} --agent <your-name> <<'EOF'\n\
+         delta tui threads progress {thread} --head {head} --base {base} --agent <your-name> <<'EOF'\n\
          🤖 <your progress>\n\
          EOF\n\
          ```\n\
          \nTo answer, {what}, local-only, with the reply on stdin:\n\n\
          ```sh\n\
-         delta tui review reply {thread} --head {head} --base {base} --local --agent <your-name> <<'EOF'\n\
+         delta tui threads reply {thread} --head {head} --base {base} --local --agent <your-name> <<'EOF'\n\
          🤖 <your reply>\n\
          EOF\n\
          ```\n"
     )
 }
-
-/// Status message when a comment or reply is saved as local-only.
-const ADDED_LOCAL: &str = "Comment added, local-only";
 
 /// Why a comment can't be posted to GitHub, as GitHub takes a comment only on a line in its diff of
 /// the PR, which has 3 lines of context.
@@ -3634,9 +3260,6 @@ pub(crate) struct Message {
     pub version: Version,
 }
 
-/// The version of [`PrFile`] that delta tui writes.
-const VERSION: u32 = 1;
-
 /// What is recorded about a local PR, as JSON.
 #[derive(Serialize, Deserialize)]
 struct PrFile {
@@ -3665,43 +3288,20 @@ struct PrFile {
     walkthroughs: Vec<Walkthrough>,
 }
 
-impl StoredMessage {
-    /// The commits the PR's diff was of when it was sent.
-    fn version(&self) -> Res<Version> {
-        let oid = |id: &str| {
-            Oid::from_str(id).map_err(|e| {
-                Error::LocalPr(format!(
-                    "Couldn't read message {}: {id} is not a commit id: {e}",
-                    self.id
-                ))
-            })
-        };
-        Ok(Version {
-            head: oid(&self.commit)?,
-            merge_base: oid(&self.merge_base)?,
+/// The commits the PR's diff was of when `message` was sent.
+fn message_version(message: &StoredMessage) -> Res<Version> {
+    let oid = |id: &str| {
+        Oid::from_str(id).map_err(|e| {
+            Error::LocalPr(format!(
+                "Couldn't read message {}: {id} is not a commit id: {e}",
+                message.id
+            ))
         })
-    }
-}
-
-/// A message from the reviewer to an agent, which `delta tui review listen` prints.
-#[derive(Serialize, Deserialize)]
-struct StoredMessage {
-    id: String,
-    body: String,
-    /// The thread the message is about, if it is about one rather than the whole PR.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    thread: Option<String>,
-    /// The commits the PR's diff was of when it was sent: its head's last commit, and where it
-    /// branched from its base.
-    commit: String,
-    merge_base: String,
-    created_at: chrono::DateTime<chrono::FixedOffset>,
-    /// When `listen` printed it to an agent; none until then.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    delivered_at: Option<chrono::DateTime<chrono::FixedOffset>>,
-    /// When the agent listened for the next message, having done what this one asked.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    done_at: Option<chrono::DateTime<chrono::FixedOffset>>,
+    };
+    Ok(Version {
+        head: oid(&message.commit)?,
+        merge_base: oid(&message.merge_base)?,
+    })
 }
 
 /// A GitHub PR, as a local PR's link to it records it.
@@ -3820,76 +3420,6 @@ impl ReviewState {
     }
 }
 
-/// Comments on a line of the PR's diff: the first and the replies. Each comment belongs to a
-/// review, which needn't be the first comment's.
-#[derive(Serialize, Deserialize)]
-struct StoredThread {
-    id: String,
-    anchor: Anchor,
-    /// What the thread is on: its anchor's line, or its whole file.
-    subject: Subject,
-    resolved: bool,
-    /// The GitHub id of the thread's first comment, once it is on GitHub, which is how a fetch
-    /// finds the thread, and what a reply posted to it replies to.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    github: Option<String>,
-    comments: Vec<StoredComment>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct StoredComment {
-    id: String,
-    /// The id of the review the comment is in: none for a local-only comment, which sync never
-    /// posts, such as a conversation with an agent.
-    review: Option<String>,
-    author: String,
-    /// The name of the agent that wrote the comment as the reviewer, if one did.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    agent: Option<String>,
-    /// Where that agent runs, as it said.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    session: Option<String>,
-    body: String,
-    created_at: chrono::DateTime<chrono::FixedOffset>,
-    /// The comment's id on GitHub, once it has been posted there.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    github: Option<String>,
-    /// The comment's page on GitHub, for a copy of a comment there.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    url: Option<String>,
-    /// For a draft comment, when an attempt to post it began that may not have finished: GitHub
-    /// may have added it though delta tui never heard back.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    posting_since: Option<chrono::DateTime<chrono::FixedOffset>>,
-    /// For a copy of a comment on GitHub, the reactions to it there.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    reactions: Vec<Reaction>,
-    /// For an agent's local-only comment, whether it is the progress `review progress` writes,
-    /// which the agent's reply replaces.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    unfinished: bool,
-}
-
-/// Where a thread is: a line of a file, on the old or the new side of the diff, numbered as in
-/// `commit`, which was the PR's head (for the new side) or where it branched from its base (for
-/// the old side) when the thread was started. The line's text, and the lines around it, are
-/// recorded so that the thread can be found again once the lines have moved.
-#[derive(Serialize, Deserialize)]
-struct Anchor {
-    path: String,
-    side: Side,
-    line: u32,
-    /// For a thread on several lines, the first: `line` is the last.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    start_line: Option<u32>,
-    commit: String,
-    /// The line, or none if the file was shorter than `line`.
-    text: Vec<String>,
-    /// Up to [`CONTEXT`] lines before the line, and after it.
-    before: Vec<String>,
-    after: Vec<String>,
-}
-
 /// The file a local PR is recorded in: `delta/review/<head>...<base>.json` in the repository's
 /// shared git directory (`git rev-parse --git-common-dir`), which all its worktrees use. Each
 /// change is made while holding a lock file beside it, and is written to a temporary file that
@@ -3901,9 +3431,6 @@ struct Store {
     /// git's `user.name`, whose the draft review is.
     reviewer: String,
 }
-
-/// How long to wait for another delta tui to finish writing.
-const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl Store {
     fn new(common_dir: &Path, head: &str, base: &str, reviewer: &str) -> Self {
@@ -4049,63 +3576,11 @@ impl Store {
     /// Write `file`, while holding the lock.
     fn write(&self, mut file: PrFile) -> Res<()> {
         file.version = VERSION;
-        let text = serde_json::to_string_pretty(&file).expect("a PrFile is JSON");
-        let temporary = self
-            .path
-            .with_extension(format!("json.{}.tmp", std::process::id()));
-        fs::write(&temporary, text + "\n").map_err(|e| self.error("write", e))?;
-        fs::rename(&temporary, &self.path).map_err(|e| self.error("write", e))
+        write_json_locked(&self.path, &file)
     }
 
     fn error(&self, doing: &str, e: io::Error) -> Error {
         Error::LocalPr(format!("Couldn't {doing} {}: {e}", self.path.display()))
-    }
-}
-
-/// A lock file, held until dropped.
-struct Lock(PathBuf);
-
-impl Lock {
-    fn acquire(path: &Path) -> Res<Self> {
-        let start = Instant::now();
-        loop {
-            match fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(path)
-            {
-                Ok(_) => return Ok(Self(path.to_owned())),
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists || being_removed(&e) => {
-                    if start.elapsed() > LOCK_TIMEOUT {
-                        return Err(Error::LocalPr(format!(
-                            "Couldn't write the review: {} has been there for over {}s. \
-                             Remove it if no delta tui is writing the review",
-                            path.display(),
-                            LOCK_TIMEOUT.as_secs()
-                        )));
-                    }
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                Err(e) => {
-                    return Err(Error::LocalPr(format!(
-                        "Couldn't lock {}: {e}",
-                        path.display()
-                    )));
-                }
-            }
-        }
-    }
-}
-
-/// Whether `e`, from creating a lock file, is Windows refusing to create it while another writer
-/// is still removing it, which it says is access denied: the lock is held until it is removed.
-fn being_removed(e: &io::Error) -> bool {
-    cfg!(windows) && e.kind() == io::ErrorKind::PermissionDenied
-}
-
-impl Drop for Lock {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
     }
 }
 

@@ -64,7 +64,7 @@ pub(crate) enum ItemData {
     },
     /// The upstream of the current branch, and how far ahead of and behind it
     /// the branch is.
-    /// For a branch diverged from it, where they part, as [`crate::review::standing::parted`]
+    /// For a branch diverged from it, where they part, as [`crate::pr::standing::parted`]
     /// says.
     BranchStatus(String, u32, u32, Option<String>),
     Error(String),

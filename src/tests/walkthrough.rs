@@ -5,28 +5,40 @@ use super::pr::FakeGitHub;
 use super::*;
 use std::sync::Arc;
 
-/// Run `delta tui review <args>` in `dir` with `input` on stdin.
+/// Run `delta tui pr/threads <args>` in `dir` with `input` on stdin.
 fn review_cli(
     dir: &std::path::Path,
     args: &[&str],
     input: &str,
 ) -> Result<String, crate::error::Error> {
     use clap::Parser;
-    let parsed = crate::cli::Args::try_parse_from(["gitu", "review"].iter().chain(args))
+    let is_pr_sub = matches!(
+        args.first().copied(),
+        Some("sync" | "fetch" | "move" | "checkpoint" | "walkthrough")
+    );
+    let sub = if is_pr_sub { "pr" } else { "threads" };
+    let parsed = crate::cli::Args::try_parse_from(["gitu", sub].iter().chain(args))
         .unwrap_or_else(|e| panic!("CLI failed to parse {:?}: {e}", args));
-    let Some(crate::cli::Commands::Review { command }) = parsed.command else {
-        unreachable!()
-    };
     let github = FakeGitHub::new("", "");
     *github.has_pr.borrow_mut() = false;
     let mut out = vec![];
-    crate::review::cli::run(
-        &command,
-        git2::Repository::open(dir).unwrap(),
-        Arc::new(github),
-        &mut input.as_bytes(),
-        &mut out,
-    )?;
+    match parsed.command {
+        Some(crate::cli::Commands::Threads { command }) => crate::pr::cli::run_threads(
+            &command,
+            git2::Repository::open(dir).ok(),
+            Arc::new(github),
+            &mut input.as_bytes(),
+            &mut out,
+        )?,
+        Some(crate::cli::Commands::Pr { command }) => crate::pr::cli::run_pr(
+            &command,
+            git2::Repository::open(dir).unwrap(),
+            Arc::new(github),
+            &mut input.as_bytes(),
+            &mut out,
+        )?,
+        _ => unreachable!(),
+    }
     Ok(String::from_utf8(out).unwrap())
 }
 
@@ -472,7 +484,7 @@ fn at_at_opens_prompt_picker_with_builtins_and_sends_walkthrough_prompt() {
     );
     // Picker shows names only, not the prompt body.
     assert!(
-        !picker.contains("delta tui review walkthrough set"),
+        !picker.contains("delta tui pr walkthrough set"),
         "picker should show prompt name, not full body:\n{picker}"
     );
 
@@ -482,7 +494,7 @@ fn at_at_opens_prompt_picker_with_builtins_and_sends_walkthrough_prompt() {
     assert!(after.contains("Message sent"), "{after}");
     let listened = review_cli(&ctx.dir, &["listen"], "").unwrap();
     assert!(
-        listened.contains("delta tui review walkthrough set"),
+        listened.contains("delta tui pr walkthrough set"),
         "expected walkthrough prompt sent to agent:\n{listened}"
     );
     assert!(

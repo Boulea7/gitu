@@ -58,7 +58,9 @@ struct Busying {
 }
 
 pub(crate) struct State {
-    pub repo: Rc<Repository>,
+    pub repo: Option<Rc<Repository>>,
+    /// Project root directory when opened without a git repository (or from `--root`).
+    pub workspace_root: Option<std::path::PathBuf>,
     pub config: Arc<Config>,
     pub pending_keys: Vec<(KeyModifiers, KeyCode)>,
     pub quit: bool,
@@ -107,7 +109,7 @@ pub(crate) struct State {
     pub(crate) terminal_width: Option<(u16, Instant)>,
     file_watcher: Option<FileWatcher>,
     inhibit_close_menu: bool,
-    pub github: Arc<dyn crate::review::github::GitHub>,
+    pub github: Arc<dyn crate::pr::github::GitHub>,
     /// GitHub being asked for a PR on screen (see [`App::ask_github`]).
     asking_github: Option<crate::ops::pr::AskingGitHub>,
 }
@@ -117,6 +119,35 @@ pub struct App {
 }
 
 impl State {
+    /// The git repository, or an error when running outside a git repository (e.g. `delta tui <file>`).
+    pub(crate) fn repo(&self) -> Res<Rc<Repository>> {
+        self.repo
+            .clone()
+            .ok_or_else(|| Error::LocalPr("This action requires a git repository".to_owned()))
+    }
+
+    /// Directory to resolve git/delta config from.
+    pub(crate) fn config_dir(&self) -> std::path::PathBuf {
+        if let Some(repo) = &self.repo {
+            return repo.workdir().unwrap_or(repo.path()).to_path_buf();
+        }
+        if let Some(root) = &self.workspace_root {
+            return root.clone();
+        }
+        std::env::current_dir().unwrap_or_default()
+    }
+
+    /// Project root directory for workspace threads.
+    pub(crate) fn workspace_root(&self) -> Res<std::path::PathBuf> {
+        if let Some(root) = &self.workspace_root {
+            return Ok(root.clone());
+        }
+        let repo = self.repo()?;
+        repo.workdir()
+            .map(std::path::Path::to_path_buf)
+            .ok_or(Error::NoRepoWorkdir)
+    }
+
     /// Whether changes are shown as difftastic sees them: whether the delta feature named
     /// difftastic is enabled, in-session or by the user's own configuration.
     pub(crate) fn difftastic(&self) -> bool {
@@ -127,13 +158,33 @@ impl State {
 
 impl App {
     pub fn create(
-        repo: Rc<Repository>,
+        repo: Option<Rc<Repository>>,
         size: (u16, u16),
         args: &cli::Args,
         config: Arc<Config>,
         enable_async_cmds: bool,
         piped: Option<Paged>,
     ) -> Res<Self> {
+        let (workspace_root, file_target) = if args.command.is_none()
+            && piped.is_none()
+            && let Some(ref file) = args.file
+        {
+            let (root, disk_path, display_path) =
+                resolve_file_target(repo.as_deref(), args.root.as_deref(), file)?;
+            (Some(root), Some((disk_path, display_path)))
+        } else {
+            (
+                repo.as_deref()
+                    .and_then(Repository::workdir)
+                    .map(std::path::Path::to_path_buf),
+                None,
+            )
+        };
+        let config_dir = repo
+            .as_deref()
+            .map(|r| r.workdir().unwrap_or(r.path()).to_path_buf())
+            .or_else(|| workspace_root.clone())
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
         let params = RenderParams {
             size,
             features: overlay(&[], config.general.diff_renderer.theme.as_deref()),
@@ -142,42 +193,50 @@ impl App {
                 .general
                 .diff_renderer
                 .enabled_features
-                .get(repo.workdir().unwrap_or(repo.path()))
+                .get(&config_dir)
                 .iter()
                 .any(|feature| feature == crate::ops::editor::DIFFTASTIC),
             difftastic_all: false,
             streaming: enable_async_cmds,
             config: Arc::clone(&config),
         };
-        let github: Arc<dyn crate::review::github::GitHub> = Arc::new(crate::review::github::Gh {
-            workdir: repo.workdir().unwrap_or(repo.path()).to_path_buf(),
+        let github: Arc<dyn crate::pr::github::GitHub> = Arc::new(crate::pr::github::Gh {
+            workdir: config_dir.clone(),
         });
+
+        let require_repo = || {
+            repo.clone()
+                .ok_or_else(|| Error::LocalPr("This command requires a git repository".to_owned()))
+        };
 
         let screens = match args.command {
             // A patch piped to gitu: git's output is already in hand, with the command it ran.
             _ if let Some(paged) = piped => {
                 vec![screen::pager::create(
                     Arc::clone(&config),
-                    Rc::clone(&repo),
+                    require_repo()?,
                     params,
                     paged,
                 )?]
             }
-            None if let Some(ref file) = args.file => {
-                let rel = repo_relative_path(&repo, file)?;
+            None if let Some((disk_path, display_path)) = file_target => {
+                let root = workspace_root
+                    .clone()
+                    .expect("file_target sets workspace_root");
                 vec![crate::ops::pr::file_screen(
                     Arc::clone(&config),
-                    Rc::clone(&repo),
-                    Arc::clone(&github),
+                    repo.clone(),
+                    root,
                     params,
-                    rel,
+                    disk_path,
+                    display_path,
                     None,
                 )?]
             }
             Some(cli::Commands::Show { ref reference }) => {
                 vec![screen::pager::show(
                     Arc::clone(&config),
-                    Rc::clone(&repo),
+                    require_repo()?,
                     params.clone(),
                     reference,
                 )?]
@@ -185,7 +244,7 @@ impl App {
             Some(cli::Commands::Blame { ref rev, ref file }) => {
                 vec![screen::blame::create(
                     Arc::clone(&config),
-                    Rc::clone(&repo),
+                    require_repo()?,
                     params.clone(),
                     file.clone(),
                     rev.clone(),
@@ -193,19 +252,21 @@ impl App {
                 )?]
             }
             Some(cli::Commands::Rebase { ref upstream }) => {
+                let repo = require_repo()?;
                 let todo = RebaseTodo::capture(&repo, OsStr::new(upstream), &[])?;
                 vec![rebase_todo_screen(&config, &repo, params.clone(), todo)?]
             }
             Some(cli::Commands::SequenceEditor { ref file }) => {
+                let repo = require_repo()?;
                 let todo = RebaseTodo::read(&repo, file)?;
                 vec![rebase_todo_screen(&config, &repo, params.clone(), todo)?]
             }
-            Some(cli::Commands::Review { .. }) => {
-                unreachable!("gitu::run runs the review command without the TUI")
+            Some(cli::Commands::Threads { .. } | cli::Commands::Pr { .. }) => {
+                unreachable!("gitu::run runs threads/pr commands without the TUI")
             }
             None => vec![screen::status::create(
                 Arc::clone(&config),
-                Rc::clone(&repo),
+                require_repo()?,
                 params,
             )?],
         };
@@ -213,12 +274,19 @@ impl App {
         let clipboard = Clipboard::new()
             .inspect_err(|e| log::warn!("Couldn't initialize clipboard: {e}"))
             .ok();
-        let read_only = config.general.read_only.is_on(&repo);
-        let prompt = prompt::Prompt::with_history(repo.path().join("delta"), read_only);
+        let read_only = repo
+            .as_deref()
+            .is_some_and(|r| config.general.read_only.is_on(r));
+        let history_dir = repo
+            .as_deref()
+            .map(|r| r.path().join("delta"))
+            .unwrap_or_else(crate::pr::workspace::threads_dir);
+        let prompt = prompt::Prompt::with_history(history_dir, read_only);
 
         let mut app = Self {
             state: State {
                 repo,
+                workspace_root,
                 feature_keys: config.general.diff_renderer.feature_keys.clone(),
                 theme: config.general.diff_renderer.theme.clone(),
                 config,
@@ -273,9 +341,22 @@ impl App {
             return Ok(None);
         }
 
-        let hiding_untracked_files = !self
-            .state
-            .repo
+        let Some(repo) = &self.state.repo else {
+            if let Some(root) = &self.state.workspace_root
+                && let Some(file) = self.screen().file.as_deref()
+            {
+                let disk_path = root.join(file);
+                let store_path = crate::pr::workspace::store_path_for_root(root);
+                return Ok(FileWatcher::for_file(&disk_path, &store_path)
+                    .inspect_err(|err| {
+                        self.display_error(err.to_string());
+                        self.display_info("File watcher disabled");
+                    })
+                    .ok());
+            }
+            return Ok(None);
+        };
+        let hiding_untracked_files = !repo
             .config()
             .map_err(Error::ReadGitConfig)?
             .get_bool("status.showUntrackedFiles")
@@ -287,7 +368,7 @@ impl App {
             return Ok(None);
         }
 
-        Ok(FileWatcher::new(&self.state.repo)
+        Ok(FileWatcher::new(repo)
             .inspect_err(|err| {
                 self.display_error(err.to_string());
                 self.display_info("File watcher disabled");
@@ -358,7 +439,13 @@ impl App {
 
         // A thread an agent is working on pulses: its PR is drawn again on each tick, until none
         // is. Skip during input events so scrolling does not redecorate the whole PR on every key.
-        if is_tick && self.screen().pr.as_ref().is_some_and(|pr| pr.pulsing.get()) {
+        if is_tick
+            && self
+                .screen()
+                .threads
+                .as_ref()
+                .is_some_and(|t| t.pulsing.get())
+        {
             self.screen_mut().redecorate();
             self.stage_redraw();
         }
@@ -440,16 +527,17 @@ impl App {
     /// `g r`, it neither fetches from GitHub nor reads Viewed.
     fn reread_review_threads(&mut self) -> Res<()> {
         for screen in &self.state.screens {
-            if let Some(pr) = &screen.pr {
-                if pr.backend.as_local().is_none() {
+            if let Some(threads) = &screen.threads {
+                if threads.backend.as_workspace().is_some() {
+                    threads.reread_threads()?;
+                } else if threads.backend.as_local().is_some() {
+                    threads.repin()?;
+                } else {
                     return Err(Error::LocalPr(
                         "Couldn't read review threads: the PR on screen is not a local PR"
                             .to_owned(),
                     ));
                 }
-                // A local PR's threads, pending review and summary are read from the store, and
-                // its branch may have moved.
-                pr.repin()?;
             }
         }
         Ok(())
@@ -502,9 +590,9 @@ impl App {
         }
         let features = self.overlay();
         self.state.config_features = Rc::clone(&features);
-        let dir = self.state.repo.workdir().unwrap_or(self.state.repo.path());
+        let dir = self.state.config_dir();
         let overlay = crate::diff_renderer::feature_overlay(&features);
-        match self.state.config.resolved(dir, overlay.as_deref()) {
+        match self.state.config.resolved(&dir, overlay.as_deref()) {
             Ok(config) => {
                 let config = Arc::new(config);
                 self.state.feature_keys = config.general.diff_renderer.feature_keys.clone();
@@ -783,10 +871,14 @@ impl App {
         };
         let pr = Rc::clone(&asking.pr);
         if let Some(asked) = self.state.asking_github.replace(asking) {
-            asked.pr.asking.set(false);
+            if let Some(pr_state) = asked.pr.pr() {
+                pr_state.asking.set(false);
+            }
             self.redecorate_pr(&asked.pr);
         }
-        pr.asking.set(true);
+        if let Some(pr_state) = pr.pr() {
+            pr_state.asking.set(true);
+        }
         self.redecorate_pr(&pr);
         if !self.state.enable_async_cmds {
             self.take_github_answer(true)?;
@@ -794,10 +886,10 @@ impl App {
         Ok(())
     }
 
-    /// Draw the screens showing the PR `pr` again, without rendering their diffs again.
-    pub(crate) fn redecorate_pr(&mut self, pr: &Rc<crate::review::OpenPr>) {
+    /// Draw the screens showing `pr` again, without rendering their diffs again.
+    pub(crate) fn redecorate_pr(&mut self, pr: &Rc<crate::pr::OpenThreads>) {
         for screen in &mut self.state.screens {
-            if screen.pr.as_ref().is_some_and(|on| Rc::ptr_eq(on, pr)) {
+            if screen.threads.as_ref().is_some_and(|on| Rc::ptr_eq(on, pr)) {
                 screen.redecorate();
             }
         }
@@ -980,7 +1072,7 @@ impl App {
             return Err(Error::CmdAlreadyRunning);
         }
 
-        cmd.current_dir(self.state.repo.workdir().expect("No workdir"));
+        cmd.current_dir(self.state.workspace_root()?);
 
         cmd.stdin(Stdio::piped());
         cmd.stdout(Stdio::piped());
@@ -1075,7 +1167,7 @@ impl App {
             return Err(Error::CmdAlreadyRunning);
         }
 
-        cmd.current_dir(self.state.repo.workdir().ok_or(Error::NoRepoWorkdir)?);
+        cmd.current_dir(self.state.workspace_root()?);
 
         self.state
             .current_cmd_log
@@ -1401,7 +1493,7 @@ impl App {
         };
         self.state.screens.push(screen::pager::log(
             Arc::clone(&self.state.config),
-            Rc::clone(&self.state.repo),
+            self.state.repo()?,
             params,
             COMMIT_PICK_LIMIT,
             vec![],
@@ -1781,34 +1873,50 @@ impl Default for PromptParams {
     }
 }
 
-/// Resolve `file` to a `/`-separated path relative to `repo`'s working tree.
-fn repo_relative_path(repo: &Repository, file: &std::path::Path) -> Res<String> {
-    let workdir = repo.workdir().ok_or_else(|| {
-        Error::LocalPr(format!(
-            "Couldn't open {}: repository has no working tree",
-            file.display()
-        ))
-    })?;
+/// Resolve `file` (with optional `repo` and explicit `--root`) to `(workspace_root, disk_path,
+/// display_path)`. Works inside or outside a git repository.
+fn resolve_file_target(
+    repo: Option<&Repository>,
+    explicit_root: Option<&std::path::Path>,
+    file: &std::path::Path,
+) -> Res<(std::path::PathBuf, std::path::PathBuf, String)> {
+    let cwd = std::env::current_dir().unwrap_or_default();
     let candidate = if file.is_absolute() {
         file.to_path_buf()
     } else {
-        match std::env::current_dir().ok().map(|d| d.join(file)) {
-            Some(p) if p.exists() => p,
-            _ => workdir.join(file),
+        let from_cwd = cwd.join(file);
+        if from_cwd.exists() {
+            from_cwd
+        } else if let Some(root) = explicit_root {
+            root.join(file)
+        } else if let Some(workdir) = repo.and_then(Repository::workdir) {
+            workdir.join(file)
+        } else {
+            from_cwd
         }
     };
-    let canon_workdir = std::fs::canonicalize(workdir).unwrap_or_else(|_| workdir.to_path_buf());
-    let canon_file = std::fs::canonicalize(&candidate).unwrap_or(candidate);
-    let rel = canon_file.strip_prefix(&canon_workdir).map_err(|_| {
+    let disk_path = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+    let root = if let Some(root) = explicit_root {
+        std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())
+    } else if let Some(workdir) = repo.and_then(Repository::workdir) {
+        std::fs::canonicalize(workdir).unwrap_or_else(|_| workdir.to_path_buf())
+    } else {
+        disk_path
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(|| cwd.clone())
+    };
+    let rel = disk_path.strip_prefix(&root).map_err(|_| {
         Error::LocalPr(format!(
-            "{} is outside the repository at {}",
+            "{} is outside the project root at {}",
             file.display(),
-            workdir.display()
+            root.display()
         ))
     })?;
-    Ok(rel
+    let display_path = rel
         .components()
         .map(|c| c.as_os_str().to_string_lossy())
         .collect::<Vec<_>>()
-        .join("/"))
+        .join("/");
+    Ok((root, disk_path, display_path))
 }

@@ -177,13 +177,9 @@ fn goto_show_screen(r: String, target: Option<(String, u32)>) -> Option<Action> 
             streaming: params.streaming && target.is_none(),
             ..params
         };
-        let mut screen = screen::pager::show(
-            Arc::clone(&app.state.config),
-            Rc::clone(&app.state.repo),
-            params,
-            &r,
-        )
-        .expect("Couldn't create screen");
+        let mut screen =
+            screen::pager::show(Arc::clone(&app.state.config), app.state.repo()?, params, &r)
+                .expect("Couldn't create screen");
         if let Some((file, line_num)) = &target {
             select_line(&mut screen, file, *line_num);
         }
@@ -228,7 +224,7 @@ fn goto_show_stash_screen(stash_ref: String) -> Option<Action> {
         app.state.screens.push(
             screen::show_stash::create(
                 Arc::clone(&app.state.config),
-                Rc::clone(&app.state.repo),
+                app.state.repo()?,
                 app.render_params(term.size().map_err(Error::Term)?),
                 stash_ref.clone(),
             )

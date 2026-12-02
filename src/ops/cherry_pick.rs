@@ -61,8 +61,8 @@ impl OpTrait for CherryPick {
                 term,
                 PickerState::with_refs(PickerParams {
                     prompt: "Cherry-pick".into(),
-                    refs: &git::branches_tags(&app.state.repo)?,
-                    exclude_ref: git::head_ref(&app.state.repo)?,
+                    refs: &git::branches_tags(&*app.state.repo()?)?,
+                    exclude_ref: git::head_ref(&*app.state.repo()?)?,
                     default: rev.clone().or_else(|| selected_rev(app)),
                     allow_custom_input: true,
                 }),

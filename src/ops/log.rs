@@ -30,7 +30,7 @@ pub(crate) struct LogCurrent;
 impl OpTrait for LogCurrent {
     fn get_action(&self, _target: &ItemData) -> Option<Action> {
         Some(Rc::new(|app: &mut App, _term: &mut Term| {
-            let pr = app.screen().pr.clone();
+            let pr = app.screen().threads.clone().filter(|t| t.pr().is_some());
             match pr {
                 Some(pr) => {
                     let local = pr.backend.as_local().ok_or_else(|| {
@@ -81,7 +81,7 @@ impl OpTrait for LogOther {
 }
 
 fn log_other(app: &mut App, _term: &mut Term, result: &str) -> Res<()> {
-    let oid_result = match app.state.repo.revparse_single(result) {
+    let oid_result = match app.state.repo()?.revparse_single(result) {
         Ok(rev) => Ok(rev.id()),
         Err(err) => Err(Error::FindGitRev(err)),
     };
@@ -117,7 +117,7 @@ fn push_log_screen(app: &mut App, revs: Vec<String>) -> Res<()> {
 
     app.state.screens.push(screen::pager::log(
         Arc::clone(&app.state.config),
-        Rc::clone(&app.state.repo),
+        app.state.repo()?,
         params,
         limit as usize,
         revs,

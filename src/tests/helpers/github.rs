@@ -1,11 +1,11 @@
 //! A GitHub that refuses every call, which the app is given in tests, so that no test reaches
 //! the real gh. A test that needs GitHub gives the app a fake.
 
-use crate::review::remote::WriteToken;
+use crate::pr::remote::WriteToken;
 use crate::{
     Res,
     error::Error,
-    review::{
+    pr::{
         Place, Thread, ViewedState,
         github::{GitHub, GitHubPr, GitHubReview},
     },
@@ -56,7 +56,7 @@ impl GitHub for NoGitHub {
     fn edit_comment(&self, _: WriteToken, _comment: &str, _body: &str) -> Res<()> {
         refused()
     }
-    fn comment_now(&self, _comment: &str) -> Res<Option<crate::review::github::CommentNow>> {
+    fn comment_now(&self, _comment: &str) -> Res<Option<crate::pr::github::CommentNow>> {
         refused()
     }
 

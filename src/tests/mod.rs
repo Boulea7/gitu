@@ -457,7 +457,7 @@ fn hide_untracked() {
     run(&ctx.dir, &["touch", "i-am-untracked"]);
 
     let mut app = ctx.init_app();
-    let mut config = app.state.repo.config().unwrap();
+    let mut config = app.state.repo().unwrap().config().unwrap();
     // Git expects "no|normal|all" here; "off" can error on some versions and break `git status`.
     config.set_str("status.showUntrackedFiles", "no").unwrap();
 
@@ -567,7 +567,8 @@ fn crlf_diff() {
     let mut ctx = setup_clone!();
     let mut app = ctx.init_app();
     app.state
-        .repo
+        .repo()
+        .unwrap()
         .config()
         .unwrap()
         .set_bool("core.autocrlf", true)

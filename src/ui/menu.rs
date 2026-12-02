@@ -47,7 +47,7 @@ fn is_review_op(op: &Op, data: &crate::item_data::ItemData) -> bool {
     is_comment_op(op, data) || is_pr_only_op(op)
 }
 
-/// Whether the row is a comment on a PR's screen that the user can change: one of their own.
+/// Whether the row is a comment on a screen with threads that the user can change: one of their own.
 fn my_comment(state: &State, data: &crate::item_data::ItemData) -> bool {
     let Some((thread_id, comment_id)) = crate::ops::pr::comment_of(data) else {
         return false;
@@ -55,8 +55,8 @@ fn my_comment(state: &State, data: &crate::item_data::ItemData) -> bool {
     state
         .screens
         .last()
-        .and_then(|screen| screen.pr.as_ref())
-        .and_then(|pr| pr.comment(&thread_id, &comment_id))
+        .and_then(|screen| screen.threads.as_ref())
+        .and_then(|threads| threads.comment(&thread_id, &comment_id))
         .is_some_and(|comment| comment.editable)
 }
 
@@ -84,9 +84,12 @@ pub(crate) fn layout_menu<'a>(layout: &mut UiTree<'a>, state: &'a State, size: (
         .list(&pending.menu)
         .filter(|keybind| !(state.read_only && keybind.op.writes()))
         .partition(|keybind| keybind.op.clone().implementation().is_target_op());
-    let review = state.screens.last().and_then(|screen| screen.pr.as_ref());
-    let has_review = review.is_some();
-    let is_pr = review.is_some_and(|r| r.is_pr());
+    let open_threads = state
+        .screens
+        .last()
+        .and_then(|screen| screen.threads.as_ref());
+    let has_review = open_threads.is_some();
+    let is_pr = open_threads.is_some_and(|t| t.pr().is_some());
     let (review_binds, target_binds): (Vec<_>, Vec<_>) = target_binds
         .into_iter()
         .filter(|keybind| {
@@ -217,7 +220,7 @@ pub(crate) fn layout_menu<'a>(layout: &mut UiTree<'a>, state: &'a State, size: (
         if !column.is_empty() {
             column.push(Line::Blank);
         }
-        column.push(heading(if is_pr { "PR" } else { "Comments" }.into()));
+        column.push(heading(if is_pr { "PR" } else { "Threads" }.into()));
         column.extend(binds(
             review_binds
                 .into_iter()

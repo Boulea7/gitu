@@ -92,7 +92,7 @@ fn open_blame(
         app.state.screens.push(
             screen::blame::create(
                 Arc::clone(&app.state.config),
-                Rc::clone(&app.state.repo),
+                app.state.repo()?,
                 app.render_params(term.size().map_err(Error::Term)?),
                 file_path.clone(),
                 commit.clone(),

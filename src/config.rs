@@ -850,13 +850,18 @@ pub(crate) fn init_test_config_with(experimental: bool) -> Res<Config> {
     let bindings = Bindings::from_menus(menus, &mut binding_errors);
     let picker_bindings = PickerBindings::from_config(bindings_config.picker, &mut binding_errors);
     assert!(binding_errors.is_empty(), "{binding_errors:?}");
+    let file = if experimental {
+        Figment::from(Toml::string("[general]\nexperimental = true\n"))
+    } else {
+        Figment::new()
+    };
     Ok(Config {
         general,
         style,
         bindings,
         picker_bindings,
         binding_errors,
-        file: Figment::new(),
+        file,
     })
 }
 

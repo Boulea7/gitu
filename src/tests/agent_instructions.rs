@@ -1,7 +1,7 @@
 //! `delta tui --agent-instructions` prints a skill for an AI agent: markdown with YAML front
 //! matter, describing commands that exist.
 
-use crate::{cli::Args, review::AGENT_INSTRUCTIONS};
+use crate::{cli::Args, pr::AGENT_INSTRUCTIONS};
 use clap::Parser;
 
 #[test]

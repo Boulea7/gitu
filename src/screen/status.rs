@@ -211,7 +211,7 @@ fn pr_items(repo: &Repository, branch: Option<&str>, config: &Config) -> Vec<Ite
         return vec![];
     };
     let base = crate::style::Style::from(&config.style.section_header);
-    let item = match crate::review::local::summary(repo, branch) {
+    let item = match crate::pr::local::summary(repo, branch) {
         Ok(None) => return vec![],
         Ok(Some(summary)) => Item {
             id: hash(SectionID::Pr),
@@ -239,7 +239,7 @@ fn listener_items(repo: &Repository, branch: Option<&str>) -> Vec<Item> {
     let Some(branch) = branch else {
         return vec![];
     };
-    let listeners = match crate::review::local::active_listeners(repo.commondir(), branch, None) {
+    let listeners = match crate::pr::local::active_listeners(repo.commondir(), branch, None) {
         Ok(listeners) if listeners.is_empty() => return vec![],
         Ok(listeners) => listeners,
         Err(e) => {
@@ -285,7 +285,7 @@ fn listener_items(repo: &Repository, branch: Option<&str>) -> Vec<Item> {
     out
 }
 
-fn listener_spans(listener: &crate::review::local::Listener) -> Vec<(String, crate::style::Style)> {
+fn listener_spans(listener: &crate::pr::local::Listener) -> Vec<(String, crate::style::Style)> {
     use crate::style::{Color, Style};
 
     let cyan = Style {
@@ -398,7 +398,7 @@ fn parted_from(repo: &Repository, upstream: &str, status: &BranchStatus) -> Res<
         Err(e) if e.code() == git2::ErrorCode::NotFound => None,
         Err(e) => return Err(error(e)),
     };
-    let Some(divergence) = crate::review::standing::Divergence::between(
+    let Some(divergence) = crate::pr::standing::Divergence::between(
         repo,
         ours,
         theirs,

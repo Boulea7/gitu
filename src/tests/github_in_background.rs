@@ -3,7 +3,7 @@
 
 use super::pr::{FakeGitHub, init_app, setup, thread};
 use super::*;
-use crate::{app::App, review::Side};
+use crate::{app::App, threads::Side};
 use crossterm::event::Event;
 use std::{
     path::Path,
@@ -26,7 +26,7 @@ fn init_async_app(ctx: &mut TestContext, github: &Arc<FakeGitHub>, runs: &Path) 
         .collect();
     ctx.debug = false;
     let mut app = ctx.init_app_streaming_with_args(Default::default());
-    app.state.github = Arc::clone(github) as Arc<dyn crate::review::github::GitHub>;
+    app.state.github = Arc::clone(github) as Arc<dyn crate::pr::github::GitHub>;
     app
 }
 

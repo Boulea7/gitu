@@ -25,7 +25,7 @@ pub(crate) struct PushToPushRemote;
 impl OpTrait for PushToPushRemote {
     fn get_action(&self, _target: &ItemData) -> Option<Action> {
         Some(Rc::new(
-            |app: &mut App, term: &mut Term| match get_push_remote(&app.state.repo)? {
+            |app: &mut App, term: &mut Term| match get_push_remote(&*app.state.repo()?)? {
                 None => {
                     let push_remote_name = app.prompt(
                         term,
@@ -39,7 +39,7 @@ impl OpTrait for PushToPushRemote {
                     Ok(())
                 }
                 Some(push_remote) => {
-                    let head_ref = git::get_head_name(&app.state.repo)?;
+                    let head_ref = git::get_head_name(&*app.state.repo()?)?;
                     let refspec = format!("{head_ref}:{head_ref}");
                     push(app, term, &[&push_remote, &refspec])
                 }
@@ -48,7 +48,10 @@ impl OpTrait for PushToPushRemote {
     }
 
     fn display(&self, state: &State) -> String {
-        match get_push_remote(&state.repo) {
+        let Some(repo) = state.repo.as_deref() else {
+            return "pushRemote, setting that".into();
+        };
+        match get_push_remote(repo) {
             Ok(Some(remote)) => format!("to {remote}"),
             Ok(None) => "pushRemote, setting that".into(),
             Err(e) => format!("error: {e}"),
@@ -57,7 +60,7 @@ impl OpTrait for PushToPushRemote {
 }
 
 fn set_push_remote_and_push(app: &mut App, term: &mut Term, push_remote_name: &str) -> Res<()> {
-    let repo = app.state.repo.clone();
+    let repo = app.state.repo()?;
     let push_remote = repo
         .find_remote(push_remote_name)
         .map_err(Error::GetRemote)?;
@@ -65,7 +68,7 @@ fn set_push_remote_and_push(app: &mut App, term: &mut Term, push_remote_name: &s
     // TODO Would be nice to have the command visible in the log. Resort to `git config`?
     set_push_remote(&repo, Some(&push_remote))?;
 
-    let head_ref = git::get_head_name(&app.state.repo)?;
+    let head_ref = git::get_head_name(&repo)?;
     let refspec = format!("{head_ref}:{head_ref}");
     push(app, term, &[push_remote_name, &refspec])
 }
@@ -74,7 +77,7 @@ pub(crate) struct PushToUpstream;
 impl OpTrait for PushToUpstream {
     fn get_action(&self, _target: &ItemData) -> Option<Action> {
         Some(Rc::new(
-            |app: &mut App, term: &mut Term| match get_upstream_components(&app.state.repo)? {
+            |app: &mut App, term: &mut Term| match get_upstream_components(&*app.state.repo()?)? {
                 None => {
                     let mut prompt = Rc::new(move |app: &mut App, term: &mut Term| {
                         let upstream_name = app.prompt(
@@ -96,10 +99,10 @@ impl OpTrait for PushToUpstream {
     }
 
     fn display(&self, state: &State) -> String {
-        match (
-            get_upstream_shortname(&state.repo),
-            is_upstream_gone(&state.repo),
-        ) {
+        let Some(repo) = state.repo.as_deref() else {
+            return "upstream, setting that".into();
+        };
+        match (get_upstream_shortname(repo), is_upstream_gone(repo)) {
             (Ok(Some(upstream)), Ok(true)) => format!("to {upstream}, creating it"),
             (Ok(Some(upstream)), Ok(false)) => format!("to {upstream}"),
             (Ok(None), _) => "upstream, setting that".into(),
@@ -113,7 +116,7 @@ fn set_upstream_and_push(app: &mut App, term: &mut Term, upstream_name: &str) ->
     cmd.args(["branch", "--set-upstream-to", upstream_name]);
     app.run_cmd(term, &[], cmd)?;
 
-    let Some((remote, branch)) = get_upstream_components(&app.state.repo)? else {
+    let Some((remote, branch)) = get_upstream_components(&*app.state.repo()?)? else {
         return Ok(());
     };
 
@@ -147,7 +150,7 @@ fn push_elsewhere(app: &mut App, term: &mut Term, remote: &str) -> Res<()> {
 }
 
 fn push_head_to(app: &mut App, term: &mut Term, remote: &str, branch: &str) -> Res<()> {
-    let head_ref = git::get_head_name(&app.state.repo)?;
+    let head_ref = git::get_head_name(&*app.state.repo()?)?;
     let refspec = format!("{head_ref}:refs/heads/{branch}");
     push(app, term, &[remote, &refspec])
 }

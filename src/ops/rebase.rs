@@ -81,8 +81,8 @@ impl OpTrait for RebaseElsewhere {
                 term,
                 PickerState::with_refs(PickerParams {
                     prompt: "Rebase onto".into(),
-                    refs: &git::branches_tags(&app.state.repo)?,
-                    exclude_ref: git::head_ref(&app.state.repo)?,
+                    refs: &git::branches_tags(&*app.state.repo()?)?,
+                    exclude_ref: git::head_ref(&*app.state.repo()?)?,
                     default: default_ref.clone().map(crate::item_data::Rev::Ref),
                     allow_custom_input: true,
                 }),
@@ -162,7 +162,8 @@ fn commit_rev(target: &ItemData) -> Option<OsString> {
 /// Edit the instruction list in gitu rather than in `$EDITOR`: git is asked for
 /// the todo it would have opened, and the screen applies it when started.
 fn open_todo_screen(app: &mut App, base: &OsStr, args: &[OsString]) -> Res<()> {
-    let todo = RebaseTodo::capture(&app.state.repo, base, args)?;
+    let repo = app.state.repo()?;
+    let todo = RebaseTodo::capture(&repo, base, args)?;
     if todo.entries.is_empty() {
         app.display_error("Nothing to rebase");
         return Ok(());
@@ -171,7 +172,7 @@ fn open_todo_screen(app: &mut App, base: &OsStr, args: &[OsString]) -> Res<()> {
     let params = app.render_params(app.screen().size);
     app.state.screens.push(screen::rebase_todo::create(
         Arc::clone(&app.state.config),
-        Rc::clone(&app.state.repo),
+        repo,
         params,
         Rc::new(RefCell::new(todo)),
     )?);

@@ -3,7 +3,8 @@
 //! until they submit it on GitHub.
 
 use super::{
-    Backend, Comment, Place, Reaction, Reactor, Side, Subject, Thread, ViewedState,
+    Comment, Place, PrBackend, Reaction, Reactor, Side, Subject, Thread, ThreadsBackend,
+    ViewedState,
     remote::{self, Change, Consent, WriteToken},
 };
 use crate::{Res, error::Error};
@@ -116,29 +117,7 @@ fn written_locally() -> Error {
     Error::Gh("Comments on a GitHub PR are written in the local PR linked to it".to_owned())
 }
 
-impl Backend for GitHubBackend {
-    fn github_pr(&self) -> Option<GitHubPr> {
-        Some(self.pr.clone())
-    }
-
-    /// The PR is checked out, and its diff taken to HEAD.
-    fn diff_range(&self) -> Res<String> {
-        Ok(format!("{}...HEAD", self.pr.base_oid))
-    }
-
-    fn viewed(&self) -> Res<HashMap<String, ViewedState>> {
-        self.github.viewed(&self.pr)
-    }
-
-    fn set_viewed(&self, path: &str, viewed: bool) -> Res<()> {
-        let change = Change::SetViewed {
-            pr: &self.pr,
-            path,
-            viewed,
-        };
-        remote::write(self.github.as_ref(), change, Consent::Private).map(|_| ())
-    }
-
+impl ThreadsBackend for GitHubBackend {
     fn threads(&self) -> Res<Vec<Thread>> {
         self.github.threads(&self.pr)
     }
@@ -168,6 +147,30 @@ impl Backend for GitHubBackend {
         _consent: Consent,
     ) -> Res<&'static str> {
         Err(written_locally())
+    }
+}
+
+impl PrBackend for GitHubBackend {
+    fn github_pr(&self) -> Option<GitHubPr> {
+        Some(self.pr.clone())
+    }
+
+    /// The PR is checked out, and its diff taken to HEAD.
+    fn diff_range(&self) -> Res<String> {
+        Ok(format!("{}...HEAD", self.pr.base_oid))
+    }
+
+    fn viewed(&self) -> Res<HashMap<String, ViewedState>> {
+        self.github.viewed(&self.pr)
+    }
+
+    fn set_viewed(&self, path: &str, viewed: bool) -> Res<()> {
+        let change = Change::SetViewed {
+            pr: &self.pr,
+            path,
+            viewed,
+        };
+        remote::write(self.github.as_ref(), change, Consent::Private).map(|_| ())
     }
 
     fn file_url(&self, path: &str, line: Option<(Side, u32)>) -> Option<String> {

@@ -145,7 +145,7 @@ impl TestContext {
             ..args
         };
         let mut app = App::create(
-            Rc::new(Repository::open(&self.dir).unwrap()),
+            Some(Rc::new(Repository::open(&self.dir).unwrap())),
             self.size,
             &args,
             Arc::clone(&self.config),
@@ -189,13 +189,32 @@ impl TestContext {
         self.init_app_inner(path, args, None)
     }
 
+    /// Start gitu outside a git repository (e.g. `delta tui <file>`).
+    pub fn init_app_without_repo(&mut self, args: Args) -> App {
+        let args = Args {
+            debug: self.debug,
+            ..args
+        };
+        let mut app = App::create(
+            None,
+            self.size,
+            &args,
+            Arc::clone(&self.config),
+            false,
+            None,
+        )
+        .unwrap();
+        app.redraw_now(&mut self.term).unwrap();
+        app
+    }
+
     fn init_app_inner(&mut self, path: PathBuf, args: Args, paged: Option<Paged>) -> App {
         let args = Args {
             debug: self.debug,
             ..args
         };
         let mut app = App::create(
-            Rc::new(Repository::open(path).unwrap()),
+            Some(Rc::new(Repository::open(path).unwrap())),
             self.size,
             &args,
             Arc::clone(&self.config),

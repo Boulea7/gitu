@@ -5,7 +5,7 @@ use crate::{
     config_git::{DecorationStyle, parse_delta_style},
     item_data::ItemData,
     items::{Item, ItemId, hash},
-    review::{self, CommentEditor, EditorTarget, OpenPr, Side, Thread},
+    pr::{self, CommentEditor, EditorTarget, OpenThreads, Side, Thread},
     style::{Modifier, Style},
 };
 use git2::Repository;
@@ -25,7 +25,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 /// of the side their line is on (see [`Layout`]).
 pub(crate) fn with_threads(
     items: Vec<Item>,
-    pr: &OpenPr,
+    pr: &OpenThreads,
     layout: Layout,
     options: &CommentOptions,
     summary_style: Style,
@@ -103,7 +103,7 @@ pub(crate) fn with_threads(
         let Some(path) = path_of
             .entry(*file_i)
             .or_insert_with(|| {
-                Some(review::file_path(diff, *file_i)).filter(|path| paths.contains(path.as_str()))
+                Some(pr::file_path(diff, *file_i)).filter(|path| paths.contains(path.as_str()))
             })
             .clone()
         else {
@@ -167,7 +167,9 @@ pub(crate) fn with_threads(
     };
 
     let mut out = Vec::with_capacity(items.len());
-    if let Some(summary) = pr.summary.borrow().as_ref() {
+    if let Some(pr_state) = pr.pr()
+        && let Some(summary) = pr_state.summary.borrow().as_ref()
+    {
         for _ in 0..layout.top_margin {
             out.push(Item {
                 unselectable: true,
@@ -177,7 +179,7 @@ pub(crate) fn with_threads(
         }
         out.push(Item {
             data: ItemData::PrSummary,
-            rendered: Some(Rc::new(summary.spans(summary_style, pr.asking.get()))),
+            rendered: Some(Rc::new(summary.spans(summary_style, pr_state.asking.get()))),
             ..Default::default()
         });
         out.push(Item {
@@ -194,41 +196,38 @@ pub(crate) fn with_threads(
             ..Default::default()
         });
     }
-    if let Some(out_of_step) = &*pr.out_of_step.borrow() {
-        out.push(warning_row(out_of_step));
-    }
-    if pr.view.get() == review::PrView::SinceReviewed
-        && let (Some(last), Some(version)) = (*pr.last_reviewed.borrow(), pr.version.get())
-    {
-        let banner = format!(
-            "Since last reviewed ({}..{}) — O d for full PR diff",
-            review::walkthrough::short_oid(last),
-            review::walkthrough::short_oid(version.head),
-        );
-        out.push(Item {
-            unselectable: true,
-            rendered: Some(Rc::new(vec![(
-                banner,
-                summary_style.patch(Style {
-                    add_modifier: Modifier::BOLD,
-                    ..Default::default()
-                }),
-            )])),
-            ..Default::default()
-        });
-    }
-    // In the file view, which shows one file, a thread on another is as expected.
-    let files_review = pr.is_files();
-    let not_shown = match files_review {
-        true => vec![],
-        false => not_in_diff(&threads, &pr.viewed.borrow(), &files),
-    };
-    for error in not_shown {
-        out.push(Item {
-            unselectable: true,
-            rendered: Some(Rc::new(vec![(error, error_style)])),
-            ..Default::default()
-        });
+    if let Some(pr_state) = pr.pr() {
+        if let Some(out_of_step) = &*pr_state.out_of_step.borrow() {
+            out.push(warning_row(out_of_step));
+        }
+        if pr_state.view.get() == pr::PrView::SinceReviewed
+            && let (Some(last), Some(version)) =
+                (*pr_state.last_reviewed.borrow(), pr_state.version.get())
+        {
+            let banner = format!(
+                "Since last reviewed ({}..{}) — O d for full PR diff",
+                pr::walkthrough::short_oid(last),
+                pr::walkthrough::short_oid(version.head),
+            );
+            out.push(Item {
+                unselectable: true,
+                rendered: Some(Rc::new(vec![(
+                    banner,
+                    summary_style.patch(Style {
+                        add_modifier: Modifier::BOLD,
+                        ..Default::default()
+                    }),
+                )])),
+                ..Default::default()
+            });
+        }
+        for error in not_in_diff(&threads, &pr_state.viewed.borrow(), &files) {
+            out.push(Item {
+                unselectable: true,
+                rendered: Some(Rc::new(vec![(error, error_style)])),
+                ..Default::default()
+            });
+        }
     }
     if out.len() > notices_start {
         out.push(Item {
@@ -260,7 +259,8 @@ pub(crate) fn with_threads(
                 thread,
                 depth,
                 on_line,
-                pr.unpushable.borrow().contains(&thread.id),
+                pr.pr()
+                    .is_some_and(|p| p.unpushable.borrow().contains(&thread.id)),
                 panel,
                 options,
                 &decoration(thread),
@@ -286,7 +286,7 @@ pub(crate) fn with_threads(
 /// rows, `rows`, one line for each file.
 fn not_in_diff(
     threads: &[Thread],
-    pr_files: &HashMap<String, review::ViewedState>,
+    pr_files: &HashMap<String, pr::ViewedState>,
     rows: &HashMap<String, usize>,
 ) -> Vec<String> {
     let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
@@ -311,13 +311,18 @@ fn not_in_diff(
 /// `items` with each file's comment count: at the end of the names' column of its line of the
 /// diffstat, against the `|`, or, for a file headed by the renderer's row, at the end of that
 /// row, which ends with the file's name. `width` is the width the diffstat was laid out in.
-fn with_comment_counts(mut items: Vec<Item>, pr: &OpenPr, width: usize, style: Style) -> Vec<Item> {
+fn with_comment_counts(
+    mut items: Vec<Item>,
+    pr: &OpenThreads,
+    width: usize,
+    style: Style,
+) -> Vec<Item> {
     // Laying out the diffstat again counts every file's lines, which is not done for nothing.
     if pr.threads.borrow().iter().all(|thread| thread.resolved) {
         return items;
     }
     let count = |diff: &crate::git::diff::Diff, file_i: usize| {
-        pr.comment_count(&review::file_path(diff, file_i))
+        pr.comment_count(&pr::file_path(diff, file_i))
             .map(|count| (count, style))
     };
     crate::items::label_stat_rows(&mut items, width, count);
@@ -725,7 +730,7 @@ fn thread_rows(
     }
     let mut notes = vec![];
     match thread.line {
-        None if thread.subject == review::Subject::File => notes.push("file".to_owned()),
+        None if thread.subject == pr::Subject::File => notes.push("file".to_owned()),
         None => notes.push("outdated".to_owned()),
         Some((side, n)) if !on_line => notes.push(match side {
             Side::Old => format!("old line {n}"),
@@ -776,10 +781,7 @@ fn thread_rows(
             notes.push("draft".to_owned());
         }
         if comment.local_only && unpushable {
-            notes.push(format!(
-                "local-only, unpushable: {}",
-                review::local::UNPUSHABLE
-            ));
+            notes.push(format!("local-only, unpushable: {}", pr::local::UNPUSHABLE));
         } else if comment.local_only {
             notes.push("local-only".to_owned());
         }
@@ -864,8 +866,8 @@ fn blank_item(id: ItemId, depth: usize, row: Row) -> Item {
 /// fuzzily as the picker matches: across all of a thread's comments, fuzzy matching finds the
 /// letters of almost any short word.
 pub(crate) fn thread_view(
-    pr: &OpenPr,
-    repo: &Repository,
+    pr: &OpenThreads,
+    repo: Option<&Repository>,
     width: usize,
     options: &CommentOptions,
     heading: Style,
@@ -880,6 +882,7 @@ pub(crate) fn thread_view(
         .get()
         .unwrap_or_else(|| chrono::Local::now().fixed_offset());
     let pulses = pulses(&threads, &pr.working.borrow(), now, options.pulse_timeout);
+    let version = pr.pr().and_then(|p| p.version.get());
     for thread in threads.iter() {
         let text = thread_text(thread).to_lowercase();
         if !pattern.iter().all(|word| text.contains(word.as_str())) {
@@ -895,17 +898,15 @@ pub(crate) fn thread_view(
         items.push(Item {
             id: hash(("thread_view_place", &thread.id)),
             unselectable: true,
-            rendered: Some(Rc::new(vec![(
-                place(thread, repo, pr.version.get()),
-                heading,
-            )])),
+            rendered: Some(Rc::new(vec![(place(thread, repo, version), heading)])),
             ..Default::default()
         });
         items.extend(thread_rows(
             thread,
             0,
             true,
-            pr.unpushable.borrow().contains(&thread.id),
+            pr.pr()
+                .is_some_and(|p| p.unpushable.borrow().contains(&thread.id)),
             panel,
             options,
             &options.decoration,
@@ -928,7 +929,7 @@ pub(crate) fn thread_view(
 fn thread_text(thread: &Thread) -> String {
     let mut words = vec![thread.path.clone()];
     match thread.line {
-        None if thread.subject == review::Subject::File => words.push("file".to_owned()),
+        None if thread.subject == pr::Subject::File => words.push("file".to_owned()),
         None => words.push("outdated".to_owned()),
         Some(_) => {}
     }
@@ -957,11 +958,15 @@ fn thread_text(thread: &Thread) -> String {
 
 /// Where `thread` is, as `path:line`, with the text of the line in `version`'s commits, when
 /// they say what it is.
-fn place(thread: &Thread, repo: &Repository, version: Option<review::local::Version>) -> String {
+fn place(
+    thread: &Thread,
+    repo: Option<&Repository>,
+    version: Option<pr::local::Version>,
+) -> String {
     let Some((side, n)) = thread.line else {
         let what = match thread.subject {
-            review::Subject::File => "file",
-            review::Subject::Line => "outdated",
+            pr::Subject::File => "file",
+            pr::Subject::Line => "outdated",
         };
         return format!("{} ({what})", thread.path);
     };
@@ -973,8 +978,9 @@ fn place(thread: &Thread, repo: &Repository, version: Option<review::local::Vers
         Side::Old => version.merge_base,
         Side::New => version.head,
     });
-    let text = commit
-        .and_then(|commit| line_in(repo, commit, &thread.path, n))
+    let text = repo
+        .zip(commit)
+        .and_then(|(repo, commit)| line_in(repo, commit, &thread.path, n))
         .map(|text| format!("  {}", text.trim()))
         .unwrap_or_default();
     format!("{}:{n}{old}{text}", thread.path)
@@ -1002,7 +1008,7 @@ const PULSE_PERIOD_SECONDS: f64 = 2.0;
 /// has passed.
 fn pulses(
     threads: &[Thread],
-    working: &[review::Working],
+    working: &[pr::Working],
     now: chrono::DateTime<chrono::FixedOffset>,
     timeout: chrono::Duration,
 ) -> HashMap<String, f64> {
@@ -1270,7 +1276,7 @@ impl<'a> Frame<'a> {
 
 /// When `comment` was made: as `options.timestamp_format` formats it in local time, or how long
 /// ago.
-fn timestamp(comment: &review::Comment, options: &CommentOptions) -> String {
+fn timestamp(comment: &pr::Comment, options: &CommentOptions) -> String {
     match &options.timestamp_format {
         Some(format) => comment
             .created_at
@@ -1285,7 +1291,7 @@ fn timestamp(comment: &review::Comment, options: &CommentOptions) -> String {
 /// which links to the comment's page if it has one, with `notes`, then its body wrapped to the
 /// width. All of it is drawn over the comment style, so that its background fills the rows.
 fn comment_rows(
-    comment: &review::Comment,
+    comment: &pr::Comment,
     notes: Option<&str>,
     width: usize,
     options: &CommentOptions,
@@ -1353,7 +1359,7 @@ fn comment_rows(
 
 /// A comment's reactions as they are shown: the emoji once for each person who reacted with it,
 /// linked to their page, and how many more reacted than GitHub gave.
-fn reactions_shown(reactions: &[review::Reaction]) -> Vec<Shown<'_>> {
+fn reactions_shown(reactions: &[pr::Reaction]) -> Vec<Shown<'_>> {
     let plain = |out: &mut Vec<Shown>, text: &str| out.extend(text.chars().map(|c| (c, None)));
     let mut out = vec![];
     for (i, reaction) in reactions.iter().enumerate() {
@@ -1507,15 +1513,15 @@ const MAX_WALKTHROUGH_BOX_WIDTH: usize = 90;
 /// so folding and review threads both work natively.
 pub(crate) fn build_walkthrough_items(
     diff_items: Vec<Item>,
-    emitted: &[review::walkthrough::EmittedSpan],
-    chapters: &[review::walkthrough::Walkthrough],
-    pr: &OpenPr,
+    emitted: &[pr::walkthrough::EmittedSpan],
+    chapters: &[pr::walkthrough::Walkthrough],
+    pr: &OpenThreads,
     repo: &Repository,
     params: &crate::items::RenderParams,
     options: &CommentOptions,
 ) -> Vec<Item> {
     use crate::item_data::SectionHeader;
-    use review::walkthrough::Attention;
+    use pr::walkthrough::Attention;
 
     let config = &params.config;
     let summary_style = Style::from(&config.style.pr_summary);
@@ -1559,7 +1565,7 @@ pub(crate) fn build_walkthrough_items(
         }
     }
 
-    let head_oid = pr.version.get().map(|v| v.head);
+    let head_oid = pr.pr().and_then(|p| p.version.get()).map(|v| v.head);
     let head_str = head_oid.map(|o| o.to_string());
     let bold = Style {
         add_modifier: Modifier::BOLD,
@@ -1575,7 +1581,7 @@ pub(crate) fn build_walkthrough_items(
         && latest.to_oid != *head_s
     {
         let to_short = &latest.to_oid[..latest.to_oid.len().min(7)];
-        let head_short = review::walkthrough::short_oid(head);
+        let head_short = pr::walkthrough::short_oid(head);
         out.push(warning_row(&format!(
             "Walkthrough is for {to_short} (HEAD is {head_short}) — O d for changes since checkpoint, W for full diff, O x to clear"
         )));

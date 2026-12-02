@@ -20,9 +20,9 @@ fn cursor_row(ctx: &TestContext) -> String {
         .to_owned()
 }
 
-/// Where `feature`'s files review is recorded.
+/// Where `ctx.dir`'s workspace threads are recorded.
 fn files_review(ctx: &TestContext) -> serde_json::Value {
-    let path = ctx.dir.join(".git/delta/review/feature...feature.json");
+    let path = crate::threads::workspace::store_path_for_root(&ctx.dir);
     serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
 }
 
@@ -109,7 +109,7 @@ fn file_view_comments_follow_working_tree_edits() {
     )
     .unwrap();
 
-    let shown = review_cli(&ctx.dir, &["show", "--base", "feature"]);
+    let shown = review_cli(&ctx.dir, &["show", "--workspace"]);
     assert!(
         shown.contains("## notes.md:4"),
         "expected comment to follow line 2 -> line 4:\n{shown}"
@@ -158,7 +158,7 @@ fn a_comment_in_the_file_view_is_local_only_in_the_files_review() {
     assert_eq!(thread["anchor"]["line"], 2, "{file}");
     assert!(thread["comments"][0]["review"].is_null(), "{file}");
 
-    let shown = review_cli(&ctx.dir, &["show", "--base", "feature"]);
+    let shown = review_cli(&ctx.dir, &["show", "--workspace"]);
     assert!(shown.contains("## notes.md:2"), "{shown}");
     assert!(shown.contains("make it louder"), "{shown}");
 }
@@ -203,8 +203,8 @@ fn at_in_the_file_view_sends_a_message_listen_prints_with_how_to_answer() {
     ctx.update(&mut app, keys("@<enter>"));
 
     let printed = review_cli(&ctx.dir, &["listen"]);
-    assert!(printed.contains("the files of feature"), "{printed}");
-    assert!(printed.contains("--base feature"), "{printed}");
+    assert!(printed.contains("on workspace "), "{printed}");
+    assert!(printed.contains("--workspace"), "{printed}");
     assert!(printed.contains(&thread), "{printed}");
     assert!(printed.contains("## notes.md:2"), "{printed}");
 }
@@ -257,7 +257,7 @@ fn the_file_view_takes_comments_on_the_base_branch() {
 
     ctx.update(&mut app, keys(".lines<enter>/old<enter>ifix this<ctrl+s>"));
 
-    let shown = review_cli(&ctx.dir, &["show", "--base", "main"]);
+    let shown = review_cli(&ctx.dir, &["show", "--workspace"]);
     assert!(shown.contains("## lines.txt:2"), "{shown}");
     assert!(shown.contains("fix this"), "{shown}");
 }
@@ -271,18 +271,17 @@ fn an_agent_answers_in_the_files_review_whatever_github_has() {
     run(&ctx.dir, &["git", "checkout", "main"]);
     let mut app = init_app(&mut ctx);
     ctx.update(&mut app, keys(".lines<enter>/old<enter>ifix this<ctrl+s>"));
-    let file = ctx.dir.join(".git/delta/review/main...main.json");
-    let file: serde_json::Value = serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
+    let file = files_review(&ctx);
     let thread = file["threads"][0]["id"].as_str().unwrap().to_owned();
 
     super::local_pr::review_cli_with_input(
         &ctx.dir,
-        &["reply", &thread, "--base", "main", "--agent", "claude"],
+        &["reply", &thread, "--workspace", "--agent", "claude"],
         "Done.\n",
     )
     .unwrap();
 
-    let shown = review_cli(&ctx.dir, &["show", "--base", "main"]);
+    let shown = review_cli(&ctx.dir, &["show", "--workspace"]);
     assert!(shown.contains("Done."), "{shown}");
 }
 
@@ -401,7 +400,7 @@ fn markdown_file_uses_markdown_renderer_and_takes_comments_on_source_lines() {
     // Comment on the paragraph (source line 3).
     ctx.update(&mut app, keys("/hello<enter>icheck wording<ctrl+s>"));
 
-    let shown = review_cli(&ctx.dir, &["show", "--base", "feature"]);
+    let shown = review_cli(&ctx.dir, &["show", "--workspace"]);
     assert!(shown.contains("## notes.md:1"), "{shown}");
     assert!(shown.contains("rename heading"), "{shown}");
     assert!(shown.contains("## notes.md:3"), "{shown}");
@@ -507,7 +506,7 @@ fn review_import_anchors_quotes_is_idempotent_and_shows_in_file_view() {
     )
     .unwrap();
 
-    let shown = review_cli(&ctx.dir, &["show", "--base", "feature"]);
+    let shown = review_cli(&ctx.dir, &["show", "--workspace"]);
     assert!(shown.contains("## doc.md:3"), "{shown}");
     assert_eq!(
         shown.matches("Agree with decoupling.").count(),
@@ -631,7 +630,7 @@ fn help_in_file_view_shows_comments_and_comment_editor_without_pr_only_keys() {
 
     ctx.update(&mut app, keys("?"));
     let screen = ctx.redact_buffer();
-    assert!(screen.contains("Comments"), "{screen}");
+    assert!(screen.contains("Threads"), "{screen}");
     assert!(screen.contains("Write a comment"), "{screen}");
     assert!(screen.contains("Send message"), "{screen}");
     assert!(screen.contains("Comment editor"), "{screen}");
@@ -643,7 +642,7 @@ fn help_in_file_view_shows_comments_and_comment_editor_without_pr_only_keys() {
     // On a saved comment, `?` shows Reply, Edit comment, Delete comment, Send message.
     ctx.update(&mut app, keys("<esc>imyremark<enter>/myremark<enter>?"));
     let screen = ctx.redact_buffer();
-    assert!(screen.contains("Comments"), "{screen}");
+    assert!(screen.contains("Threads"), "{screen}");
     assert!(screen.contains("Reply"), "{screen}");
     assert!(screen.contains("Edit comment"), "{screen}");
     assert!(screen.contains("Delete comment"), "{screen}");
@@ -727,4 +726,60 @@ fn file_view_opens_and_takes_comments_without_head_commit() {
     ctx.update(&mut app, keys("/hello<enter>ifirst comment<ctrl+s>"));
     let screen = super::pr::screen_text(&ctx);
     assert!(screen.contains("first comment"), "{screen}");
+}
+
+/// `delta tui <file>` and `delta tui threads --root <dir>` work completely outside a git repo.
+#[test]
+fn file_view_and_threads_cli_work_outside_a_git_repo() {
+    let mut ctx = setup_clone!();
+    ctx.config().general.experimental = true;
+    let standalone = std::env::temp_dir().join(format!(
+        "gitu-standalone-dir-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&standalone).unwrap();
+    let notes = standalone.join("notes.md");
+    fs::write(&notes, "# Notes\nhello standalone\n").unwrap();
+
+    let args = crate::cli::try_parse_with(
+        <crate::cli::Args as clap::CommandFactory>::command(),
+        [
+            "gitu",
+            notes.to_str().unwrap(),
+            "--root",
+            standalone.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    let mut app = ctx.init_app_without_repo(args);
+    ctx.update(
+        &mut app,
+        keys("/standalone<enter>iexplain this<ctrl+s>/explain<enter>@<enter>"),
+    );
+    let screen = super::pr::screen_text(&ctx);
+    assert!(screen.contains("explain this"), "{screen}");
+
+    let root_str = standalone.to_str().unwrap();
+    let listened = review_cli(&standalone, &["listen", "--root", root_str]);
+    assert!(listened.contains("explain this"), "{listened}");
+    assert!(listened.contains("--root "), "{listened}");
+
+    let store_path = crate::threads::workspace::store_path_for_root(&standalone);
+    let store: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&store_path).unwrap()).unwrap();
+    let thread_id = store["threads"][0]["id"].as_str().unwrap();
+    super::local_pr::review_cli_with_input(
+        &standalone,
+        &["reply", thread_id, "--root", root_str, "--agent", "bot"],
+        "Explained.\n",
+    )
+    .unwrap();
+
+    let shown = review_cli(&standalone, &["show", "--root", root_str]);
+    assert!(shown.contains("Explained."), "{shown}");
+    let _ = fs::remove_dir_all(&standalone);
 }

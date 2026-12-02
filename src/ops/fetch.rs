@@ -70,7 +70,7 @@ fn set_upstream_and_fetch(app: &mut App, term: &mut Term, upstream_name: &str) -
     cmd.args(["branch", "--set-upstream-to", upstream_name]);
     app.run_cmd(term, &[], cmd)?;
 
-    let Some((remote, _branch)) = get_upstream_components(&app.state.repo)? else {
+    let Some((remote, _branch)) = get_upstream_components(&*app.state.repo()?)? else {
         return Ok(());
     };
 
@@ -78,7 +78,7 @@ fn set_upstream_and_fetch(app: &mut App, term: &mut Term, upstream_name: &str) -
 }
 
 fn set_push_remote_and_fetch(app: &mut App, term: &mut Term, push_remote_name: &str) -> Res<()> {
-    let repo = app.state.repo.clone();
+    let repo = app.state.repo()?;
     let push_remote = repo
         .find_remote(push_remote_name)
         .map_err(Error::GetRemote)?;
@@ -93,7 +93,7 @@ pub(crate) struct FetchPushRemote;
 impl OpTrait for FetchPushRemote {
     fn get_action(&self, _target: &ItemData) -> Option<Action> {
         Some(Rc::new(
-            |app: &mut App, term: &mut Term| match get_push_remote(&app.state.repo)? {
+            |app: &mut App, term: &mut Term| match get_push_remote(&*app.state.repo()?)? {
                 None => {
                     let push_remote_name = app.prompt(
                         term,
@@ -112,7 +112,10 @@ impl OpTrait for FetchPushRemote {
     }
 
     fn display(&self, state: &State) -> String {
-        match get_push_remote(&state.repo) {
+        let Some(repo) = state.repo.as_deref() else {
+            return "from pushRemote, setting that".into();
+        };
+        match get_push_remote(repo) {
             Ok(Some(remote)) => format!("from {remote}"),
             Ok(None) => "from pushRemote, setting that".into(),
             Err(e) => format!("error: {e}"),
@@ -124,7 +127,7 @@ pub(crate) struct FetchUpstream;
 impl OpTrait for FetchUpstream {
     fn get_action(&self, _target: &ItemData) -> Option<Action> {
         Some(Rc::new(
-            |app: &mut App, term: &mut Term| match get_upstream_components(&app.state.repo)? {
+            |app: &mut App, term: &mut Term| match get_upstream_components(&*app.state.repo()?)? {
                 None => {
                     let mut prompt = Rc::new(move |app: &mut App, term: &mut Term| {
                         let upstream_name = app.prompt(
@@ -146,7 +149,10 @@ impl OpTrait for FetchUpstream {
     }
 
     fn display(&self, state: &State) -> String {
-        match get_upstream_remote(&state.repo) {
+        let Some(repo) = state.repo.as_deref() else {
+            return "from upstream, setting that".into();
+        };
+        match get_upstream_remote(repo) {
             Ok(Some(upstream)) => format!("from {upstream}"),
             Ok(None) => "from upstream, setting that".into(),
             Err(e) => format!("error: {e}"),

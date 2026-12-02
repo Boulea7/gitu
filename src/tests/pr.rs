@@ -4,11 +4,11 @@
 //! they are on.
 
 use super::*;
-use crate::review::remote::WriteToken;
+use crate::pr::remote::WriteToken;
 use crate::{
     app::App,
     error::Error,
-    review::{
+    pr::{
         Comment, Place, Side, Subject, Thread, ViewedState,
         github::{GitHub, GitHubPr},
     },
@@ -75,15 +75,15 @@ pub(super) struct FakeGitHub {
     /// place of `head_oid`.
     pub(super) head_from: Shared<Option<std::path::PathBuf>>,
     /// Whether the PR is open, closed or merged.
-    pub(super) state: Shared<crate::review::github::PrState>,
+    pub(super) state: Shared<crate::pr::github::PrState>,
     /// Whether the PR is a draft.
     pub(super) is_draft: Shared<bool>,
     /// Combined CI check status of the PR's head commit.
-    pub(super) checks: Shared<Option<crate::review::github::CheckState>>,
+    pub(super) checks: Shared<Option<crate::pr::github::CheckState>>,
     /// Whether GitHub can merge the PR cleanly.
-    pub(super) mergeable: Shared<Option<crate::review::github::MergeableState>>,
+    pub(super) mergeable: Shared<Option<crate::pr::github::MergeableState>>,
     /// Review approval status of the PR.
-    pub(super) review_decision: Shared<Option<crate::review::github::ReviewDecision>>,
+    pub(super) review_decision: Shared<Option<crate::pr::github::ReviewDecision>>,
     /// The heads GitHub gives for the PR, one each time it is asked, before the one it has, as
     /// GitHub takes in a push a little after the push returns.
     pub(super) stale_heads: Shared<Vec<String>>,
@@ -163,9 +163,9 @@ impl GitHub for FakeGitHub {
 
     /// One review for the comments in my pending review, and one for the rest. A test may set
     /// up a comment in my pending review without saying which review that is: it is R0.
-    fn reviews(&self, _pr: &GitHubPr) -> Result<Vec<crate::review::github::GitHubReview>, Error> {
+    fn reviews(&self, _pr: &GitHubPr) -> Result<Vec<crate::pr::github::GitHubReview>, Error> {
         self.answer();
-        use crate::review::github::{GitHubReview, GitHubReviewState};
+        use crate::pr::github::{GitHubReview, GitHubReviewState};
         let comments = |draft: bool| -> Vec<String> {
             self.threads
                 .borrow()
@@ -353,7 +353,7 @@ impl GitHub for FakeGitHub {
     fn comment_now(
         &self,
         comment_id: &str,
-    ) -> Result<Option<crate::review::github::CommentNow>, Error> {
+    ) -> Result<Option<crate::pr::github::CommentNow>, Error> {
         let mine = *self.submitted_by_me.borrow();
         Ok(self
             .threads
@@ -361,7 +361,7 @@ impl GitHub for FakeGitHub {
             .iter()
             .flat_map(|t| &t.comments)
             .find(|c| c.id == comment_id)
-            .map(|c| crate::review::github::CommentNow {
+            .map(|c| crate::pr::github::CommentNow {
                 body: c.body.clone(),
                 // As `reviews` has it: a draft is in my pending review, and the rest in the
                 // submitted one, which is mine if `submitted_by_me`.
@@ -450,7 +450,7 @@ impl FakeGitHub {
             delay: Shared::new(std::time::Duration::ZERO),
             threads_delay: Shared::new(std::time::Duration::ZERO),
             head_from: Shared::new(None),
-            state: Shared::new(crate::review::github::PrState::Open),
+            state: Shared::new(crate::pr::github::PrState::Open),
             is_draft: Shared::new(false),
             checks: Shared::new(None),
             mergeable: Shared::new(None),
@@ -1088,7 +1088,7 @@ fn side_by_side(ctx: &mut TestContext) {
 /// delta is given, which is the 80 columns but for the two gitu keeps for the
 /// cursor and those it keeps for a file's checkbox. The screen's column 0 is
 /// the cursor's.
-const RIGHT_PANEL: usize = 1 + (80 - 2 - crate::review::FILE_PREFIX_WIDTH as usize) / 2;
+const RIGHT_PANEL: usize = 1 + (80 - 2 - crate::pr::FILE_PREFIX_WIDTH as usize) / 2;
 
 /// In side-by-side, delta draws the new file in the right panel.
 #[test]
@@ -1836,7 +1836,7 @@ fn a_markdown_link_in_a_comment_shows_its_text_linked_to_its_url() {
 /// their page, without their name, and how many more reacted than GitHub gave.
 #[test]
 fn each_reaction_links_to_the_page_of_who_reacted() {
-    use crate::review::{Reaction, Reactor};
+    use crate::pr::{Reaction, Reactor};
     let reactor = |login: &str| Reactor {
         login: login.to_owned(),
         url: format!("https://github.com/{login}"),
@@ -2174,7 +2174,7 @@ fn esc_removes_an_empty_box() {
         ctx.redact_buffer()
     );
     assert_eq!(app.state.screens.len(), screens);
-    assert!(app.screen().pr.is_some());
+    assert!(app.screen().threads.is_some());
 }
 
 #[test]
@@ -3372,7 +3372,7 @@ fn the_prs_number_links_to_it() {
 fn a_merged_pr_says_so() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
-    *github.state.borrow_mut() = crate::review::github::PrState::Merged;
+    *github.state.borrow_mut() = crate::pr::github::PrState::Merged;
     let mut app = init_app(&mut ctx, &github);
 
     ctx.update(&mut app, keys("OO"));
@@ -3389,7 +3389,7 @@ fn a_merged_pr_says_so() {
 fn opening_a_merged_pr_says_it_is_merged() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
-    *github.state.borrow_mut() = crate::review::github::PrState::Merged;
+    *github.state.borrow_mut() = crate::pr::github::PrState::Merged;
     let mut app = init_app(&mut ctx, &github);
 
     ctx.update(&mut app, keys("OO"));
@@ -3403,7 +3403,7 @@ fn opening_a_merged_pr_says_it_is_merged() {
 fn opening_a_merged_pr_again_doesnt_say_it_again() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
-    *github.state.borrow_mut() = crate::review::github::PrState::Merged;
+    *github.state.borrow_mut() = crate::pr::github::PrState::Merged;
     let mut app = init_app(&mut ctx, &github);
     ctx.update(&mut app, keys("OOq"));
 
@@ -3431,7 +3431,7 @@ fn opening_an_open_pr_doesnt_say_its_state() {
 fn i_on_a_merged_pr_asks_before_the_box_opens() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
-    *github.state.borrow_mut() = crate::review::github::PrState::Merged;
+    *github.state.borrow_mut() = crate::pr::github::PrState::Merged;
     let mut app = init_app(&mut ctx, &github);
     ctx.update(&mut app, keys("OO/new<enter>"));
 
@@ -3452,7 +3452,7 @@ fn i_on_a_merged_pr_asks_before_the_box_opens() {
 fn y_on_a_merged_pr_opens_the_box_and_it_asks_only_once() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
-    *github.state.borrow_mut() = crate::review::github::PrState::Merged;
+    *github.state.borrow_mut() = crate::pr::github::PrState::Merged;
     let mut app = init_app(&mut ctx, &github);
     ctx.update(&mut app, keys("OO/new<enter>"));
 
@@ -3471,7 +3471,7 @@ fn y_on_a_merged_pr_opens_the_box_and_it_asks_only_once() {
 fn e_on_a_closed_pr_asks_before_the_box_opens() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
-    *github.state.borrow_mut() = crate::review::github::PrState::Closed;
+    *github.state.borrow_mut() = crate::pr::github::PrState::Closed;
     *github.threads.borrow_mut() = vec![pending_thread()];
     let mut app = init_app(&mut ctx, &github);
     ctx.update(&mut app, keys("OO/Why new<enter>"));
@@ -3516,7 +3516,7 @@ fn syncing_a_merged_pr_says_it_is_merged() {
     )];
     let mut app = init_app(&mut ctx, &github);
     ctx.update(&mut app, keys("OO/alice<enter>isure<ctrl+s>"));
-    *github.state.borrow_mut() = crate::review::github::PrState::Merged;
+    *github.state.borrow_mut() = crate::pr::github::PrState::Merged;
 
     ctx.update(&mut app, keys("Os"));
 

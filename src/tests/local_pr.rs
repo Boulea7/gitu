@@ -4,7 +4,7 @@
 
 use super::pr::{CreatedPr, FakeGitHub};
 use super::*;
-use crate::review::github::GitHub;
+use crate::pr::github::GitHub;
 use std::sync::Arc;
 
 /// A repository with `feature` checked out, which changes `lines.txt` and adds `added.txt`, and
@@ -484,7 +484,7 @@ pub(super) fn review_cli_with_input(
     review_cli_with_github(dir, args, input, Arc::new(github))
 }
 
-/// What `gitu review <args>` prints, run in `dir` with `input` on stdin and `github` as GitHub.
+/// What `gitu threads/pr <args>` prints, run in `dir` with `input` on stdin and `github` as GitHub.
 fn review_cli_with_github(
     dir: &std::path::Path,
     args: &[&str],
@@ -492,19 +492,31 @@ fn review_cli_with_github(
     github: Arc<FakeGitHub>,
 ) -> Result<String, crate::error::Error> {
     use clap::Parser;
-    let args = crate::cli::Args::try_parse_from(["gitu", "review"].iter().chain(args))
+    let is_pr_sub = matches!(
+        args.first().copied(),
+        Some("sync" | "fetch" | "move" | "checkpoint" | "walkthrough")
+    );
+    let sub = if is_pr_sub { "pr" } else { "threads" };
+    let parsed = crate::cli::Args::try_parse_from(["gitu", sub].iter().chain(args))
         .unwrap_or_else(|e| panic!("{e}"));
-    let Some(crate::cli::Commands::Review { command }) = args.command else {
-        unreachable!()
-    };
     let mut out = vec![];
-    crate::review::cli::run(
-        &command,
-        git2::Repository::open(dir).unwrap(),
-        github,
-        &mut input.as_bytes(),
-        &mut out,
-    )?;
+    match parsed.command {
+        Some(crate::cli::Commands::Threads { command }) => crate::pr::cli::run_threads(
+            &command,
+            git2::Repository::open(dir).ok(),
+            github,
+            &mut input.as_bytes(),
+            &mut out,
+        )?,
+        Some(crate::cli::Commands::Pr { command }) => crate::pr::cli::run_pr(
+            &command,
+            git2::Repository::open(dir).unwrap(),
+            github,
+            &mut input.as_bytes(),
+            &mut out,
+        )?,
+        _ => unreachable!(),
+    }
     Ok(String::from_utf8(out).unwrap())
 }
 
@@ -1270,7 +1282,7 @@ fn oo_on_a_stale_branch_whose_github_pr_was_rebased_and_merged_says_so() {
     );
 
     // Merged PR: leads with the PR being merged rather than rebase history.
-    *github.state.borrow_mut() = crate::review::github::PrState::Merged;
+    *github.state.borrow_mut() = crate::pr::github::PrState::Merged;
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
     ctx.update(&mut app, keys("OO"));
@@ -1618,7 +1630,7 @@ fn os_formats_branch_name_as_default_pr_title() {
         run(&ctx.dir, &["git", "branch", "-f", branch, "feature"]);
         let github = Arc::new(FakeGitHub::new(&base_oid, &feature_oid));
         *github.has_pr.borrow_mut() = false;
-        let local = crate::review::local::LocalBackend::new(
+        let local = crate::pr::local::LocalBackend::new(
             std::rc::Rc::clone(&repo),
             github as Arc<dyn GitHub>,
             Some(branch.to_owned()),
@@ -1753,7 +1765,7 @@ fn each_comment_is_drawn_in_the_style_of_where_it_is() {
     comment("1", "--local", "Local words");
     comment("2", "--draft", "Draft words");
     let github = github_at_head(&ctx);
-    let side = Some((crate::review::Side::New, 3));
+    let side = Some((crate::pr::Side::New, 3));
     let mut pending = super::pr::thread("t2", side, false, &[("me", "Pending words")]);
     pending.comments[0].draft = true;
     pending.comments[0].submitted = false;
@@ -2047,7 +2059,7 @@ fn review_edit_of_my_comment_in_a_submitted_review_needs_publish() {
     *github.submitted_by_me.borrow_mut() = true;
     *github.threads.borrow_mut() = vec![super::pr::thread(
         "t1",
-        Some((crate::review::Side::New, 2)),
+        Some((crate::pr::Side::New, 2)),
         false,
         &[("me", "Why new?")],
     )];
@@ -2086,7 +2098,7 @@ fn editing_my_comment_whose_review_was_submitted_on_github_since_the_fetch_needs
     let github = github_at_head(&ctx);
     let mut t = super::pr::thread(
         "t1",
-        Some((crate::review::Side::New, 2)),
+        Some((crate::pr::Side::New, 2)),
         false,
         &[("me", "Why new?")],
     );
@@ -2123,7 +2135,7 @@ fn editing_my_comment_from_a_copy_older_than_github_is_refused() {
     let github = github_at_head(&ctx);
     let mut t = super::pr::thread(
         "t1",
-        Some((crate::review::Side::New, 2)),
+        Some((crate::pr::Side::New, 2)),
         false,
         &[("me", "Why new?")],
     );
@@ -2157,7 +2169,7 @@ fn deleting_my_reply_whose_review_was_submitted_on_github_since_the_fetch_needs_
     let github = github_at_head(&ctx);
     let mut t = super::pr::thread(
         "t1",
-        Some((crate::review::Side::New, 2)),
+        Some((crate::pr::Side::New, 2)),
         false,
         &[("me", "Why new?"), ("me", "And more")],
     );
@@ -2240,7 +2252,7 @@ fn a_pr_not_handled_yet_says_how_to_see_its_drafts() {
 
     assert!(error.contains("no longer has open"), "{error}");
     assert!(
-        error.contains("delta tui review show --head feature --base main"),
+        error.contains("delta tui threads show --head feature --base main"),
         "{error}"
     );
 }
@@ -2259,11 +2271,11 @@ fn two_local_prs_for_a_branch_say_how_to_see_each_ones_drafts() {
         .to_string();
 
     assert!(
-        error.contains("delta tui review show --head feature --base main"),
+        error.contains("delta tui threads show --head feature --base main"),
         "{error}"
     );
     assert!(
-        error.contains("delta tui review show --head feature --base release"),
+        error.contains("delta tui threads show --head feature --base release"),
         "{error}"
     );
 }
@@ -2393,7 +2405,7 @@ fn fetching_a_thread_whose_commit_is_not_in_the_repository_is_an_error() {
     let github = Arc::new(FakeGitHub::new(main.trim(), &"0".repeat(40)));
     *github.threads.borrow_mut() = vec![super::pr::thread(
         "t1",
-        Some((crate::review::Side::New, 2)),
+        Some((crate::pr::Side::New, 2)),
         false,
         &[("alice", "Why new?")],
     )];
@@ -2413,7 +2425,7 @@ fn fetching_a_comment_in_no_review_is_an_error() {
     let github = github_at_head(&ctx);
     *github.threads.borrow_mut() = vec![super::pr::thread(
         "t1",
-        Some((crate::review::Side::New, 2)),
+        Some((crate::pr::Side::New, 2)),
         false,
         &[("alice", "Why new?")],
     )];
@@ -2989,7 +3001,7 @@ fn oo_recovers_from_a_stored_pr_whose_link_has_a_stale_base() {
 /// when the PR is open, and omits them once the PR is merged.
 #[test]
 fn pr_summary_shows_draft_ci_conflicts_and_review_decision() {
-    use crate::review::github::{CheckState, MergeableState, PrState, ReviewDecision};
+    use crate::pr::github::{CheckState, MergeableState, PrState, ReviewDecision};
 
     let mut ctx = setup_clone!();
     setup(&mut ctx);
@@ -3041,7 +3053,7 @@ fn pr_summary_shows_draft_ci_conflicts_and_review_decision() {
 /// PR screen and the status screen.
 #[test]
 fn pr_summary_colors_each_status_and_uses_unicode() {
-    use crate::review::github::{CheckState, MergeableState, PrState, ReviewDecision};
+    use crate::pr::github::{CheckState, MergeableState, PrState, ReviewDecision};
     use crate::style::Color;
 
     let mut ctx = setup_clone!();
@@ -3677,14 +3689,14 @@ fn run_as_printed(
     thread: &str,
     input: &str,
 ) -> Result<String, crate::error::Error> {
-    let prefix = format!("delta tui review {command} ");
+    let prefix = format!("delta tui threads {command} ");
     let command = printed
         .lines()
         .map(str::trim)
         .find(|line| line.starts_with(&prefix))
         .unwrap_or_else(|| panic!("no {command} command in:\n{printed}"));
     let args = command
-        .strip_prefix("delta tui review ")
+        .strip_prefix("delta tui threads ")
         .unwrap()
         .split_whitespace()
         .take_while(|arg| !arg.starts_with("<<"))
@@ -3919,7 +3931,7 @@ fn draw_at(
     app: &mut crate::app::App,
     time: chrono::DateTime<chrono::FixedOffset>,
 ) {
-    app.screen().pr.as_ref().unwrap().now.set(Some(time));
+    app.screen().threads.as_ref().unwrap().now.set(Some(time));
     app.update(&mut ctx.term, None).unwrap();
 }
 
@@ -3987,7 +3999,7 @@ fn a_keypress_does_not_redecorate_a_pulsing_pr() {
     // Advance time to the blue half of the pulse, then send a keypress: the pulse does not
     // redecorate during key input, and advances on the next tick.
     app.screen()
-        .pr
+        .threads
         .as_ref()
         .unwrap()
         .now
@@ -4464,7 +4476,7 @@ fn send_message_command_is_given_the_message() {
     assert!(sent.starts_with("# Message from"), "{sent}");
     assert!(sent.contains("fix this"), "{sent}");
     assert!(
-        sent.contains(&format!("delta tui review reply {thread} ")),
+        sent.contains(&format!("delta tui threads reply {thread} ")),
         "{sent}"
     );
     delivered_at(&ctx, 0);
@@ -4789,15 +4801,24 @@ fn stale_listener_file_without_lock_is_ignored_and_cleaned_up() {
     assert!(!lock_path.exists(), "stale lock should be removed");
 }
 
-/// Listeners for another branch or scoped to the files review are not shown in this PR's summary.
+/// Listeners for another branch or scoped to workspace files are not shown in this PR's summary.
 #[test]
 fn listener_on_another_branch_or_base_is_not_shown_on_this_pr() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
-    let other_branch =
-        listen_args_in_background(&ctx.dir, &["--head", "main", "--agent", "other-branch"]);
-    let files_only =
-        listen_args_in_background(&ctx.dir, &["--base", "feature", "--agent", "files-only"]);
+    run(&ctx.dir, &["git", "branch", "other", "feature"]);
+    let other_branch = listen_args_in_background(
+        &ctx.dir,
+        &[
+            "--head",
+            "other",
+            "--base",
+            "main",
+            "--agent",
+            "other-branch",
+        ],
+    );
+    let files_only = listen_args_in_background(&ctx.dir, &["--workspace", "--agent", "files-only"]);
     wait_for_listeners(&ctx.dir, 2);
 
     let mut app = init_app(&mut ctx);
@@ -4812,11 +4833,11 @@ fn listener_on_another_branch_or_base_is_not_shown_on_this_pr() {
     let files_screen = super::pr::screen_text(&ctx);
     assert!(files_screen.contains("Message sent"), "{files_screen}");
     listened(files_only);
-    run(&ctx.dir, &["git", "checkout", "main"]);
-    let mut main_app = init_app(&mut ctx);
-    ctx.update(&mut main_app, keys(".initial<enter>@wake-main<enter>"));
-    let main_screen = super::pr::screen_text(&ctx);
-    assert!(main_screen.contains("Message sent"), "{main_screen}");
+    run(&ctx.dir, &["git", "checkout", "other"]);
+    let mut other_app = init_app(&mut ctx);
+    ctx.update(&mut other_app, keys("OOgg@wake-other<enter>"));
+    let other_screen = super::pr::screen_text(&ctx);
+    assert!(other_screen.contains("Message sent"), "{other_screen}");
     listened(other_branch);
     wait_for_listeners(&ctx.dir, 0);
 }
@@ -4832,8 +4853,7 @@ fn status_view_shows_listening_agents_section_with_details_and_session() {
 
     let branch_listener =
         listen_args_in_background(&ctx.dir, &["--agent", "claude", "--agent-session", "%7"]);
-    let files_listener =
-        listen_args_in_background(&ctx.dir, &["--base", "feature", "--agent", "codex"]);
+    let files_listener = listen_args_in_background(&ctx.dir, &["--workspace", "--agent", "codex"]);
     wait_for_listeners(&ctx.dir, 2);
 
     let mut app = init_app(&mut ctx);

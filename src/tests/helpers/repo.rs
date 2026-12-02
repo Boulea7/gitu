@@ -179,6 +179,11 @@ pub fn set_env_vars() {
         // Opening the editor runs a command that does nothing, rather than the
         // editor of whoever runs the tests.
         env::set_var("GITU_SHOW_EDITOR", "true");
+        // Keep workspace thread stores out of the user's real data directory.
+        env::set_var(
+            "DELTA_THREADS_DIR",
+            env::temp_dir().join(format!("gitu-test-threads-{}", std::process::id())),
+        );
     }
 
     // libgit2 finds the global config by its own search path and reads none of

@@ -185,7 +185,7 @@ agent_prompts = {}
 #   alt_editor = "code --goto"
 
 # A shell command that `@` sends a message to an agent with, in place of leaving
-# it for `delta tui review listen`. It runs in the repository's root, with the
+# it for `delta tui threads listen`. It runs in the repository's root, with the
 # message on stdin as `listen` would print it, and `{branch}` filled in with the
 # PR's branch. If it fails, the message is not sent. e.g.:
 #   send_message_command = "jq -Rs . | temporal activity start --task-queue delta/{branch} --type AgentMessage --activity-id delta-$(uuidgen) --start-to-close-timeout 1h --input-file /dev/stdin"
@@ -372,7 +372,7 @@ root.show_on_github = ["o"]
 root.write_comment = ["i"]
 root.edit_comment = ["e"]
 root.toggle_local_only = ["p"]
-# Leave a message for an agent running `delta tui review listen`, about the
+# Leave a message for an agent running `delta tui threads listen`, about the
 # thread under the cursor, or else the whole PR.
 root.message_agent = ["@"]
 # Open the file under the cursor whole, as committed, at the cursor's line, or

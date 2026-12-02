@@ -12,6 +12,10 @@ pub struct Args {
     /// Open a file directly in the file view.
     pub file: Option<PathBuf>,
 
+    /// Project root directory for workspace threads when opening a file outside a git repository.
+    #[clap(long)]
+    pub root: Option<PathBuf>,
+
     /// Send keys on startup (eg: `gitu -k ll`).
     ///     It is possible to send:
     ///     - single char-keys: a, b, c, ...
@@ -114,14 +118,20 @@ pub enum Commands {
         #[clap(short, long)]
         rev: Option<String>,
     },
-    /// Read and write a local PR's reviews, for scripts and agents. The PR is the current branch,
-    /// unless --head says otherwise, into the base given by --base, or else into the base gh
-    /// gives: the base of the branch's GitHub PR, or the default branch of the repository gh
-    /// would open a PR against. Without --base, gh needs the network.
+    /// Read and write line-anchored comment threads on workspace files or a PR, for scripts and
+    /// agents. Pass --workspace or --root <dir> to target workspace files, or --head/--base (or
+    /// neither, inside a git repo) to target the current branch's PR.
     #[command(hide = true)]
-    Review {
+    Threads {
         #[command(subcommand)]
-        command: ReviewCommand,
+        command: ThreadsCommand,
+    },
+    /// PR-specific operations (syncing with GitHub, fetching, moving comments between draft and
+    /// local-only, review checkpoints, and walkthroughs).
+    #[command(hide = true)]
+    Pr {
+        #[command(subcommand)]
+        command: PrCommand,
     },
 }
 
@@ -153,59 +163,67 @@ pub enum ShowFormat {
 }
 
 #[derive(Debug, Subcommand)]
-pub enum ReviewCommand {
-    /// Copy the reviews of the branch's GitHub PR, as you see them, into the local PR, replacing
-    /// the copy fetched before. Local comments, draft or local-only, are not changed.
-    Fetch {
-        #[clap(long)]
-        head: Option<String>,
-        #[clap(long)]
-        base: Option<String>,
-    },
-    /// Edit a comment, with its new text read from stdin: a local comment, draft or local-only, or
-    /// your own comment in a review on GitHub, which is edited there and fetched again.
+pub enum ThreadsCommand {
+    /// Edit a comment, with its new text read from stdin: a local comment, or your own comment in
+    /// a review on GitHub, which is edited there and fetched again.
     Edit {
-        /// The comment's id, as `delta tui review show --format json` prints it.
+        /// The comment's id, as `delta tui threads show --format json` prints it.
         comment: String,
-        /// Change it although it is in a submitted review, which others see.
+        /// Change it although it is in a submitted review on GitHub, which others see.
         #[clap(long)]
         publish: bool,
+        /// Target the current git worktree's workspace threads.
+        #[clap(long, conflicts_with_all = ["root", "head", "base"])]
+        workspace: bool,
+        /// Target workspace threads for the given project root directory (works outside git).
+        #[clap(long, conflicts_with_all = ["head", "base"])]
+        root: Option<PathBuf>,
         #[clap(long)]
         head: Option<String>,
         #[clap(long)]
         base: Option<String>,
     },
-    /// Delete a local comment, draft or local-only, or your own reply in a review on GitHub. A
-    /// thread's first comment can't be deleted while the thread has replies.
+    /// Delete a local comment, or your own reply in a review on GitHub. A thread's first comment
+    /// can't be deleted while the thread has replies.
     Delete {
-        /// The comment's id, as `delta tui review show --format json` prints it.
+        /// The comment's id, as `delta tui threads show --format json` prints it.
         comment: String,
-        /// Delete it although it is in a submitted review, which others see.
+        /// Delete it although it is in a submitted review on GitHub, which others see.
         #[clap(long)]
         publish: bool,
+        /// Target the current git worktree's workspace threads.
+        #[clap(long, conflicts_with_all = ["root", "head", "base"])]
+        workspace: bool,
+        /// Target workspace threads for the given project root directory (works outside git).
+        #[clap(long, conflicts_with_all = ["head", "base"])]
+        root: Option<PathBuf>,
         #[clap(long)]
         head: Option<String>,
         #[clap(long)]
         base: Option<String>,
     },
-    /// Print the PR's review threads as markdown: each thread's file and line, the lines it is
-    /// on, and its comments.
+    /// Print threads as markdown (or JSON): each thread's file and line, the lines it is on, and
+    /// its comments.
     Show {
         #[clap(long, value_enum, default_value_t = ShowFormat::Markdown)]
         format: ShowFormat,
+        /// Target the current git worktree's workspace threads.
+        #[clap(long, conflicts_with_all = ["root", "head", "base"])]
+        workspace: bool,
+        /// Target workspace threads for the given project root directory (works outside git).
+        #[clap(long, conflicts_with_all = ["head", "base"])]
+        root: Option<PathBuf>,
         #[clap(long)]
         head: Option<String>,
         #[clap(long)]
         base: Option<String>,
     },
-    /// Comment on a line of the PR's diff, with the comment read from stdin. The comment starts a
-    /// thread, in your draft review, which is started if you have none, unless --local.
+    /// Comment on a line of a file or PR diff, with the comment read from stdin.
     Comment {
-        /// The file's path, from the top of the repository.
+        /// The file's path, relative to the project root / repository root.
         #[clap(long)]
         path: String,
-        /// The line, numbered as in the PR's head for the new side, or as where it branched from
-        /// its base for the old side.
+        /// The line number (1-based).
         #[clap(long)]
         line: u32,
         #[clap(long, value_enum, default_value_t = ReviewSide::New)]
@@ -213,28 +231,119 @@ pub enum ReviewCommand {
         /// The name of the agent writing the comment, shown with it.
         #[clap(long)]
         agent: Option<String>,
-        /// Where the agent runs, such as its tmux pane, for a command bound to a key in delta tui to
-        /// reach it with {agent-session}.
+        /// Where the agent runs, such as its tmux pane, for `{agent-session}`.
         #[clap(long, requires = "agent")]
         agent_session: Option<String>,
         /// Make the comment local-only: sync never posts it to GitHub.
         #[clap(long, conflicts_with = "draft")]
         local: bool,
-        /// Put the comment in your draft review, which sync posts to GitHub. This is the default.
+        /// Put the comment in your PR draft review, which sync posts to GitHub.
         #[clap(long)]
         draft: bool,
+        /// Target the current git worktree's workspace threads.
+        #[clap(long, conflicts_with_all = ["root", "head", "base"])]
+        workspace: bool,
+        /// Target workspace threads for the given project root directory (works outside git).
+        #[clap(long, conflicts_with_all = ["head", "base"])]
+        root: Option<PathBuf>,
         #[clap(long)]
         head: Option<String>,
         #[clap(long)]
         base: Option<String>,
     },
-    /// Import review threads as JSON from stdin into the branch's files review (or into a PR
-    /// when --base is given). Imported comments are local-only, and re-importing with the same
-    /// thread and comment ids updates existing threads without duplicating them.
+    /// Import threads as JSON from stdin into workspace threads (default) or a PR (when
+    /// --head/--base is given). Re-importing with the same ids updates without duplicating.
     Import {
-        /// Default file path (from the top of the repository) for threads that omit `path`.
+        /// Default file path (relative to the project root) for threads that omit `path`.
         #[clap(long)]
         path: Option<String>,
+        /// Target the current git worktree's workspace threads.
+        #[clap(long, conflicts_with_all = ["root", "head", "base"])]
+        workspace: bool,
+        /// Target workspace threads for the given project root directory (works outside git).
+        #[clap(long, conflicts_with_all = ["head", "base"])]
+        root: Option<PathBuf>,
+        #[clap(long)]
+        head: Option<String>,
+        #[clap(long)]
+        base: Option<String>,
+    },
+    /// Reply to a thread, with the reply read from stdin.
+    Reply {
+        /// The thread's id, as `delta tui threads show` prints it.
+        thread: String,
+        /// The name of the agent writing the reply, shown with it.
+        #[clap(long)]
+        agent: Option<String>,
+        /// Where the agent runs, such as its tmux pane, for `{agent-session}`.
+        #[clap(long, requires = "agent")]
+        agent_session: Option<String>,
+        /// Make the reply local-only: sync never posts it to GitHub.
+        #[clap(long, conflicts_with = "draft")]
+        local: bool,
+        /// Put the reply in your PR draft review, which sync posts to GitHub.
+        #[clap(long)]
+        draft: bool,
+        /// Target the current git worktree's workspace threads.
+        #[clap(long, conflicts_with_all = ["root", "head", "base"])]
+        workspace: bool,
+        /// Target workspace threads for the given project root directory (works outside git).
+        #[clap(long, conflicts_with_all = ["head", "base"])]
+        root: Option<PathBuf>,
+        #[clap(long)]
+        head: Option<String>,
+        #[clap(long)]
+        base: Option<String>,
+    },
+    /// Show an agent's progress on a thread, with the progress read from stdin, as its unfinished
+    /// comment there. Each progress replaces the last, and the agent's reply replaces it.
+    Progress {
+        /// The thread's id, as `delta tui threads show` prints it.
+        thread: String,
+        /// The name of the agent writing the progress, shown with it.
+        #[clap(long)]
+        agent: Option<String>,
+        /// Where the agent runs, such as its tmux pane, for `{agent-session}`.
+        #[clap(long, requires = "agent")]
+        agent_session: Option<String>,
+        /// Target the current git worktree's workspace threads.
+        #[clap(long, conflicts_with_all = ["root", "head", "base"])]
+        workspace: bool,
+        /// Target workspace threads for the given project root directory (works outside git).
+        #[clap(long, conflicts_with_all = ["head", "base"])]
+        root: Option<PathBuf>,
+        #[clap(long)]
+        head: Option<String>,
+        #[clap(long)]
+        base: Option<String>,
+    },
+    /// Wait for messages to agents, which the person sends in delta tui with `@`, print them, and
+    /// exit. Each message is printed once, by the first listen after it is sent.
+    Listen {
+        /// The name of the agent listening, shown in the PR summary while it waits.
+        #[clap(long)]
+        agent: Option<String>,
+        /// Where the agent runs, such as its tmux pane.
+        #[clap(long, requires = "agent")]
+        agent_session: Option<String>,
+        /// Listen only to the current git worktree's workspace threads.
+        #[clap(long, conflicts_with_all = ["root", "head", "base"])]
+        workspace: bool,
+        /// Listen only to workspace threads for the given project root directory (works outside git).
+        #[clap(long, conflicts_with_all = ["head", "base"])]
+        root: Option<PathBuf>,
+        #[clap(long)]
+        head: Option<String>,
+        #[clap(long)]
+        base: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PrCommand {
+    /// Copy the reviews of the branch's GitHub PR, as you see them, into the local PR, replacing
+    /// the copy fetched before. Local comments, draft or local-only, are not changed.
+    Fetch {
         #[clap(long)]
         head: Option<String>,
         #[clap(long)]
@@ -254,66 +363,10 @@ pub enum ReviewCommand {
         #[clap(long)]
         base: Option<String>,
     },
-    /// Reply to a thread, with the reply read from stdin. The reply is local-only if the thread's
-    /// first comment is, and otherwise goes into your draft review, which is started if you have
-    /// none.
-    Reply {
-        /// The thread's id, as `delta tui review show` prints it.
-        thread: String,
-        /// The name of the agent writing the reply, shown with it.
-        #[clap(long)]
-        agent: Option<String>,
-        /// Where the agent runs, such as its tmux pane, for a command bound to a key in delta tui to
-        /// reach it with {agent-session}.
-        #[clap(long, requires = "agent")]
-        agent_session: Option<String>,
-        /// Make the reply local-only: sync never posts it to GitHub.
-        #[clap(long, conflicts_with = "draft")]
-        local: bool,
-        /// Put the reply in your draft review, which sync posts to GitHub.
-        #[clap(long)]
-        draft: bool,
-        #[clap(long)]
-        head: Option<String>,
-        #[clap(long)]
-        base: Option<String>,
-    },
-    /// Show an agent's progress on a thread, with the progress read from stdin, as its unfinished
-    /// comment there, which is local-only. Each progress replaces the last, and the agent's
-    /// reply replaces it.
-    Progress {
-        /// The thread's id, as `delta tui review show` prints it.
-        thread: String,
-        /// The name of the agent writing the progress, shown with it.
-        #[clap(long)]
-        agent: Option<String>,
-        /// Where the agent runs, such as its tmux pane, for a command bound to a key in delta tui to
-        /// reach it with {agent-session}.
-        #[clap(long, requires = "agent")]
-        agent_session: Option<String>,
-        #[clap(long)]
-        head: Option<String>,
-        #[clap(long)]
-        base: Option<String>,
-    },
-    /// Wait for messages to agents, which the person sends from the PR in delta tui with @, print
-    /// them, and exit. Each message is printed once, by the first listen after it is sent.
-    Listen {
-        /// The name of the agent listening, shown in the PR summary while it waits.
-        #[clap(long)]
-        agent: Option<String>,
-        /// Where the agent runs, such as its tmux pane.
-        #[clap(long, requires = "agent")]
-        agent_session: Option<String>,
-        #[clap(long)]
-        head: Option<String>,
-        #[clap(long)]
-        base: Option<String>,
-    },
     /// Move a local comment to local-only, which sync never posts, or to your draft review, which
     /// sync posts to GitHub.
     Move {
-        /// The comment's id, as `delta tui review show --format json` prints it.
+        /// The comment's id, as `delta tui threads show --format json` prints it.
         comment: String,
         /// Move it to local-only.
         #[clap(long, conflicts_with = "draft", required_unless_present = "draft")]

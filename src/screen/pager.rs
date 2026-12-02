@@ -59,32 +59,36 @@ fn create_decorated(
     decorate: Option<Decorate>,
 ) -> Res<Screen> {
     let source = Source::of(paged, &config.general.hide);
-    of_source(config, repo, params, source, decorate)
+    of_source(config, Some(repo), params, source, decorate)
 }
 
-/// A screen showing the file at `path` whole, as in the commit `commit` gives, as a patch every
-/// line of which is context, so that its lines are numbered and take comments as a diff's do,
-/// with gitu's own rows added by `decorate`.
+/// A screen showing the file at `disk_path` whole (displayed as `display_path`), as a patch every
+/// line of which is context, so that its lines are numbered and take threads as a diff's do,
+/// with gitu's own rows added by `decorate`. Works with or without a git repository.
 pub(crate) fn whole(
     config: Arc<Config>,
-    repo: Rc<Repository>,
+    repo: Option<Rc<Repository>>,
     params: RenderParams,
-    path: String,
+    disk_path: std::path::PathBuf,
+    display_path: String,
     decorate: Decorate,
 ) -> Res<Screen> {
-    let source = Source::File { path };
+    let source = Source::File {
+        disk_path,
+        display_path,
+    };
     of_source(config, repo, params, source, Some(decorate))
 }
 
 fn of_source(
     config: Arc<Config>,
-    repo: Rc<Repository>,
+    repo: Option<Rc<Repository>>,
     params: RenderParams,
     source: Source,
     decorate: Option<Decorate>,
 ) -> Res<Screen> {
     let git_command = source.git_command();
-    let screen_repo = Rc::clone(&repo);
+    let screen_repo = repo.clone();
 
     let mut screen = Screen::streamed(
         Arc::clone(&config),
@@ -93,9 +97,11 @@ fn of_source(
             // The config in force when the rows are built, which follows the features in force.
             let config = Arc::clone(&params.config);
             if params.streaming {
-                source.first_items(&config, &repo, &params)
+                source.first_items(&config, repo.as_ref(), &params)
             } else {
-                source.items(&config, &repo, &params).map(Items::from)
+                source
+                    .items(&config, repo.as_deref(), &params)
+                    .map(Items::from)
             }
         }),
     )?;
@@ -108,10 +114,12 @@ fn of_source(
             .git_command
             .as_ref()
             .is_some_and(|git| git.borrow().stat() == Stat::Folded);
-    if lazy_difftastic {
-        screen.enable_lazy_difftastic(screen_repo);
-    } else {
-        screen.repo = Some(screen_repo);
+    if let Some(screen_repo) = screen_repo {
+        if lazy_difftastic {
+            screen.enable_lazy_difftastic(screen_repo);
+        } else {
+            screen.repo = Some(screen_repo);
+        }
     }
     // With its files folded there is no hunk to start on; the first file is
     // where the one wanted is chosen from.
@@ -184,7 +192,7 @@ pub(crate) fn pr_decorated(
     config: Arc<Config>,
     repo: Rc<Repository>,
     params: RenderParams,
-    pr: Rc<crate::review::OpenPr>,
+    pr: Rc<crate::pr::OpenThreads>,
     git_argv: Vec<String>,
     decorate: Decorate,
 ) -> Res<Screen> {
@@ -196,7 +204,7 @@ pub(crate) fn pr_decorated(
         pr,
         git: Rc::new(RefCell::new(git.asking_for(&patterns))),
     };
-    of_source(config, repo, params, source, Some(decorate))
+    of_source(config, Some(repo), params, source, Some(decorate))
 }
 
 /// [`live`], for a command run in `prefix` (see [`GitCommand::prefix`]).
@@ -220,30 +228,28 @@ pub(crate) fn live_in(
     )
 }
 
-/// Read the UTF-8 contents of `path` from the repository's working tree. A missing, binary, or
-/// non-UTF-8 file is an error, as it has no lines to show.
-fn whole_file_content(repo: &Repository, path: &str) -> Res<String> {
-    let workdir = repo.workdir().ok_or_else(|| {
-        Error::LocalPr(format!(
-            "Couldn't read {path}: repository has no working tree"
-        ))
-    })?;
-    let bytes = match std::fs::read(workdir.join(path)) {
+/// Read the UTF-8 contents of `disk_path`. A missing, binary, or non-UTF-8 file is an error, as it
+/// has no lines to show.
+fn whole_file_content(disk_path: &std::path::Path, display_path: &str) -> Res<String> {
+    let bytes = match std::fs::read(disk_path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Err(Error::LocalPr(format!(
-                "{path} does not exist in the working tree"
+                "{display_path} does not exist on disk"
             )));
         }
-        Err(e) => return Err(Error::LocalPr(format!("Couldn't read {path}: {e}"))),
+        Err(e) => return Err(Error::LocalPr(format!("Couldn't read {display_path}: {e}"))),
     };
     if bytes.iter().take(8000).any(|&b| b == 0) {
         return Err(Error::LocalPr(format!(
-            "{path} is binary, which can't be opened"
+            "{display_path} is binary, which can't be opened"
         )));
     }
-    String::from_utf8(bytes)
-        .map_err(|_| Error::LocalPr(format!("{path} is not UTF-8, which can't be opened")))
+    String::from_utf8(bytes).map_err(|_| {
+        Error::LocalPr(format!(
+            "{display_path} is not UTF-8, which can't be opened"
+        ))
+    })
 }
 
 /// Format `text` at `path` as a unified diff every line of which is context.
@@ -289,12 +295,15 @@ enum Source {
     /// no structure of its own to impose, so the renderer draws it and what it
     /// says about the rows it drew decides what they are.
     Unstructured { text: String, truncated: bool },
-    /// The file at `path` whole, as in the working tree, read again on each refresh.
-    File { path: String },
+    /// The file at `disk_path` whole, displayed as `display_path`, read again on each refresh.
+    File {
+        disk_path: std::path::PathBuf,
+        display_path: String,
+    },
     /// A PR screen that renders either its full diff, its since-last-reviewed diff, or its
     /// guided walkthrough chapters depending on `pr.view`.
     Pr {
-        pr: Rc<crate::review::OpenPr>,
+        pr: Rc<crate::pr::OpenThreads>,
         git: Rc<RefCell<GitCommand>>,
     },
 }
@@ -345,7 +354,12 @@ impl Source {
     }
 
     /// All of the rows, once the renderer has drawn all of them.
-    fn items(&self, config: &Config, repo: &Repository, params: &RenderParams) -> Res<Vec<Item>> {
+    fn items(
+        &self,
+        config: &Config,
+        repo: Option<&Repository>,
+        params: &RenderParams,
+    ) -> Res<Vec<Item>> {
         let (stream, shape) = self.start(config, repo, params)?;
         stream.wait_for(usize::MAX);
         built(config, repo, params, &shape, stream.snapshot())
@@ -357,13 +371,19 @@ impl Source {
     fn first_items(
         &self,
         config: &Arc<Config>,
-        repo: &Rc<Repository>,
+        repo: Option<&Rc<Repository>>,
         params: &RenderParams,
     ) -> Res<Items> {
-        let (stream, shape) = self.start(config, repo, params)?;
-        let (config, repo, built_params) = (Arc::clone(config), Rc::clone(repo), params.clone());
+        let (stream, shape) = self.start(config, repo.map(Rc::as_ref), params)?;
+        let (config, repo, built_params) = (Arc::clone(config), repo.cloned(), params.clone());
         streamed_items(Streams(vec![stream]), params, move |mut snapshots| {
-            built(&config, &repo, &built_params, &shape, snapshots.remove(0))
+            built(
+                &config,
+                repo.as_deref(),
+                &built_params,
+                &shape,
+                snapshots.remove(0),
+            )
         })
     }
 
@@ -372,11 +392,12 @@ impl Source {
     fn start(
         &self,
         config: &Config,
-        repo: &Repository,
+        repo: Option<&Repository>,
         params: &RenderParams,
     ) -> Res<(Stream, Shape)> {
         let (input, shape, difftastic) = match self {
             Source::Live { git } => {
+                let repo = repo.ok_or(Error::NoRepoWorkdir)?;
                 let git = git.borrow();
                 let stat = git.stat();
                 // A diffstat gitu counts is shown as the files of the patch
@@ -422,7 +443,10 @@ impl Source {
                 };
                 (Input::Text(text.clone()), shape, None)
             }
-            Source::File { path } => {
+            Source::File {
+                disk_path,
+                display_path,
+            } => {
                 let shape = Shape::Diff {
                     diff_type: DiffType::TreeToTree,
                     named_commit: false,
@@ -430,13 +454,15 @@ impl Source {
                     truncated: false,
                     whole_file: true,
                 };
-                let raw = whole_file_content(repo, path)?;
-                let patch = whole_file_patch(path, &raw);
-                if is_markdown_path(path) && !config.general.markdown_renderer.command.is_empty() {
+                let raw = whole_file_content(disk_path, display_path)?;
+                let patch = whole_file_patch(display_path, &raw);
+                if is_markdown_path(display_path)
+                    && !config.general.markdown_renderer.command.is_empty()
+                {
                     let renderer = crate::diff_renderer::markdown_renderer_command(
                         &config.general.markdown_renderer.command,
                         params,
-                        path,
+                        display_path,
                     );
                     let stream = Stream::start_with_difftastic(
                         Input::Split {
@@ -459,37 +485,41 @@ impl Source {
                 },
                 None,
             ),
-            Source::Pr { pr, git } => match pr.view.get() {
-                crate::review::PrView::Full => {
-                    return Source::Live {
-                        git: Rc::clone(git),
+            Source::Pr { pr, git } => {
+                let pr_state = pr.pr().expect("Source::Pr has PrState");
+                match pr_state.view.get() {
+                    crate::pr::PrView::Full => {
+                        return Source::Live {
+                            git: Rc::clone(git),
+                        }
+                        .start(config, repo, params);
                     }
-                    .start(config, repo, params);
-                }
-                crate::review::PrView::SinceReviewed => {
-                    let mut since_git = git.borrow().clone();
-                    if let (Ok(full_range), Some(since_range)) =
-                        (pr.diff_range(), pr.since_reviewed_range())
-                    {
-                        since_git.replace_arg(&full_range, &since_range);
+                    crate::pr::PrView::SinceReviewed => {
+                        let mut since_git = git.borrow().clone();
+                        if let (Ok(full_range), Some(since_range)) =
+                            (pr_state.diff_range(), pr_state.since_reviewed_range())
+                        {
+                            since_git.replace_arg(&full_range, &since_range);
+                        }
+                        return Source::Live {
+                            git: Rc::new(RefCell::new(since_git)),
+                        }
+                        .start(config, repo, params);
                     }
-                    return Source::Live {
-                        git: Rc::new(RefCell::new(since_git)),
+                    crate::pr::PrView::Walkthrough => {
+                        let repo = repo.ok_or(Error::NoRepoWorkdir)?;
+                        let chapters = pr_state.walkthroughs.borrow().clone();
+                        let (patch, emitted) =
+                            crate::pr::walkthrough::build_combined_diff(repo, &chapters);
+                        let shape = Shape::Walkthrough {
+                            pr: Rc::clone(pr),
+                            chapters,
+                            emitted,
+                        };
+                        (Input::Text(patch), shape, None)
                     }
-                    .start(config, repo, params);
                 }
-                crate::review::PrView::Walkthrough => {
-                    let chapters = pr.walkthroughs.borrow().clone();
-                    let (patch, emitted) =
-                        crate::review::walkthrough::build_combined_diff(repo, &chapters);
-                    let shape = Shape::Walkthrough {
-                        pr: Rc::clone(pr),
-                        chapters,
-                        emitted,
-                    };
-                    (Input::Text(patch), shape, None)
-                }
-            },
+            }
         };
 
         let renderer = (!config.general.diff_renderer.command.is_empty())
@@ -533,16 +563,16 @@ enum Shape {
     Rows { truncated: bool },
     /// Synthesized walkthrough diff rendered through delta and wrapped with chapter/step headers.
     Walkthrough {
-        pr: Rc<crate::review::OpenPr>,
-        chapters: Vec<crate::review::walkthrough::Walkthrough>,
-        emitted: Vec<crate::review::walkthrough::EmittedSpan>,
+        pr: Rc<crate::pr::OpenThreads>,
+        chapters: Vec<crate::pr::walkthrough::Walkthrough>,
+        emitted: Vec<crate::pr::walkthrough::EmittedSpan>,
     },
 }
 
 /// The rows for what the output and the renderer have produced so far.
 fn built(
     config: &Config,
-    repo: &Repository,
+    repo: Option<&Repository>,
     params: &RenderParams,
     shape: &Shape,
     snapshot: Snapshot,
@@ -553,6 +583,7 @@ fn built(
         emitted,
     } = shape
     {
+        let repo = repo.ok_or(Error::NoRepoWorkdir)?;
         let diff_shape = Shape::Diff {
             diff_type: DiffType::TreeToTree,
             named_commit: false,
@@ -560,10 +591,10 @@ fn built(
             truncated: false,
             whole_file: false,
         };
-        let diff_items = built(config, repo, params, &diff_shape, snapshot)?;
+        let diff_items = built(config, Some(repo), params, &diff_shape, snapshot)?;
         let dir = repo.workdir().unwrap_or(repo.path());
         let options = crate::ops::pr::comment_options(pr, config, dir, &params.features);
-        return Ok(super::review::build_walkthrough_items(
+        return Ok(super::threads::build_walkthrough_items(
             diff_items, emitted, chapters, pr, repo, params, &options,
         ));
     }
@@ -623,7 +654,8 @@ fn built(
                     snapshot
                         .rendered
                         .as_deref()
-                        .and_then(|rendered| {
+                        .zip(repo)
+                        .and_then(|(rendered, repo)| {
                             items::log_of_patches_items(
                                 config,
                                 params,
@@ -736,8 +768,9 @@ fn dim_row(text: String) -> Item {
 /// Text the renderer drew, which gitu does not structure. A renderer that says
 /// which commit a row belongs to has turned it into a log; one that says
 /// nothing has just drawn it.
-fn rows(repo: &Repository, drawn: &str) -> Vec<Item> {
-    items::rendered_log_items(repo, drawn).unwrap_or_else(|| items::plain_rows(drawn))
+fn rows(repo: Option<&Repository>, drawn: &str) -> Vec<Item> {
+    repo.and_then(|repo| items::rendered_log_items(repo, drawn))
+        .unwrap_or_else(|| items::plain_rows(drawn))
 }
 
 /// The commit a patch from `git show` is of, named in its first line.
@@ -820,7 +853,7 @@ mod tests {
     fn items_of(repo: &Repository, patch: &str) -> Vec<ItemData> {
         let config = config::init_test_config().unwrap();
         Source::of(paged(patch, None), &[])
-            .items(&config, repo, &Default::default())
+            .items(&config, Some(repo), &Default::default())
             .unwrap()
             .into_iter()
             .map(|item| item.data)
@@ -1036,7 +1069,7 @@ mod tests {
         );
         let items = |source: &Source| {
             source
-                .items(&config, &repo, &Default::default())
+                .items(&config, Some(&repo), &Default::default())
                 .unwrap()
                 .into_iter()
                 .map(|item| item.data)
@@ -1082,7 +1115,7 @@ mod tests {
             &["*.pb.rs".to_owned()],
         );
         let files = source
-            .items(&config, &repo, &Default::default())
+            .items(&config, Some(&repo), &Default::default())
             .unwrap()
             .iter()
             .filter_map(|item| match &item.data {
@@ -1256,7 +1289,7 @@ mod tests {
         Source::of(paged(patch, Some(argv.to_vec())), &[])
             .items(
                 &config,
-                &repo,
+                Some(&repo),
                 &RenderParams {
                     context: context.map(Rc::from),
                     ..Default::default()
