@@ -379,10 +379,13 @@ pub enum ReviewCommand {
         #[clap(long)]
         base: Option<String>,
     },
-    /// Record the PR's current head commit as the last-reviewed checkpoint, or clear it.
+    /// Record a commit (by default the review's current head) as the last-reviewed checkpoint, or
+    /// clear it.
     Checkpoint {
+        /// Commit or revision to mark as reviewed (defaults to the review's head commit).
+        rev: Option<String>,
         /// Clear the checkpoint instead of setting it.
-        #[clap(long)]
+        #[clap(long, conflicts_with = "rev")]
         clear: bool,
         #[clap(long)]
         head: Option<String>,

@@ -694,14 +694,19 @@ pub(crate) mod cli {
                 let pr = pr_by(repo, Arc::clone(&github), head, base, &None, &None)?;
                 pr.fetch(&github_backend(&pr, github)?)
             }
-            ReviewCommand::Checkpoint { clear, head, base } => {
+            ReviewCommand::Checkpoint {
+                rev,
+                clear,
+                head,
+                base,
+            } => {
                 let pr = pr_by(repo, Arc::clone(&github), head, base, &None, &None)?;
                 if *clear {
                     pr.clear_checkpoint()?;
                     writeln!(out, "Checkpoint cleared")
                         .map_err(|e| Error::LocalPr(format!("Couldn't print the result: {e}")))
                 } else {
-                    let oid = pr.set_checkpoint()?;
+                    let oid = pr.set_checkpoint_at(rev.as_deref())?;
                     writeln!(
                         out,
                         "Checkpoint set at {}",

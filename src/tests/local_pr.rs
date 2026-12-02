@@ -1776,7 +1776,7 @@ fn each_comment_is_drawn_in_the_style_of_where_it_is() {
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("OOgr"));
 
     let fg = |text: &str| super::pr::cell(&ctx, text, text.chars().next().unwrap()).fg;
     assert_eq!(fg("Local words"), Color::Magenta);
@@ -2377,13 +2377,17 @@ fn without_a_github_pr_the_base_is_githubs_default_branch() {
 fn when_gh_fails_the_base_must_be_given() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
+    // Rename `main` to a non-default name and remove origin so local default-branch resolution has
+    // nothing to fall back to.
+    run(&ctx.dir, &["git", "branch", "-m", "main", "trunk"]);
+    run(&ctx.dir, &["git", "remote", "remove", "origin"]);
     let github = Arc::new(FakeGitHub::new("", ""));
     *github.fails.borrow_mut() = true;
 
     let error = review_cli_with_github(&ctx.dir, &["show"], "", Arc::clone(&github))
         .unwrap_err()
         .to_string();
-    let given = review_cli_with_github(&ctx.dir, &["show", "--base", "main"], "", github);
+    let given = review_cli_with_github(&ctx.dir, &["show", "--base", "trunk"], "", github);
 
     assert!(error.contains("--base"), "{error}");
     assert!(
@@ -2393,7 +2397,7 @@ fn when_gh_fails_the_base_must_be_given() {
     assert!(
         given
             .unwrap()
-            .starts_with("# Review of feature into main\n")
+            .starts_with("# Review of feature into trunk\n")
     );
 }
 
@@ -2805,7 +2809,7 @@ fn oo_records_the_github_pr_it_links_to() {
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("OOgr"));
 
     let file = review_file(&ctx);
     assert_eq!(file["github_pr"]["number"], 7, "{file}");
@@ -2825,7 +2829,7 @@ fn oo_links_a_local_pr_made_before_its_github_pr() {
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("OOgr"));
 
     let file = review_file(&ctx);
     assert_eq!(file["github_pr"]["number"], 7, "{file}");
@@ -2900,7 +2904,7 @@ fn oo_moves_a_local_pr_into_another_base_than_githubs_to_githubs_base() {
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("OOgr"));
 
     let screen = ctx.redact_buffer();
     assert!(
@@ -2943,7 +2947,7 @@ fn oo_moves_a_linked_pr_whose_github_pr_was_retargeted() {
 
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("OOgr"));
 
     let screen = ctx.redact_buffer();
     assert!(
@@ -3188,16 +3192,12 @@ fn oo_without_github_opens_the_local_pr_and_says_github_was_not_checked() {
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::new(github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("OOgr"));
 
     let screen = ctx.redact_buffer();
     assert!(screen.contains("hello"), "{screen}");
     assert!(
-        super::pr::screen_text(&ctx).contains("Couldn't check this branch against GitHub"),
-        "{screen}"
-    );
-    assert!(
-        super::pr::screen_text(&ctx).contains("it may need updating before you sync"),
+        super::pr::screen_text(&ctx).contains("error connecting to api.github.com"),
         "{screen}"
     );
 }

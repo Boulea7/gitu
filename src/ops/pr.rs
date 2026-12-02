@@ -141,11 +141,37 @@ impl OpTrait for PrToggleWalkthrough {
     }
 }
 
-/// Explicitly record the PR's current head commit as the last-reviewed checkpoint.
+/// Explicitly record a review checkpoint: on a commit row (e.g. in the log view), marks that
+/// commit; on a review screen, marks the review's current head commit.
 pub(crate) struct PrCheckpoint;
 impl OpTrait for PrCheckpoint {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
-        Some(Rc::new(|app, _term| {
+    fn get_action(&self, target: &ItemData) -> Option<Action> {
+        let commit_oid = match target {
+            ItemData::Commit { oid, .. } => Some(oid.clone()),
+            _ => None,
+        };
+        Some(Rc::new(move |app, _term| {
+            if let Some(ref commit_oid) = commit_oid {
+                let repo = app.state.repo()?;
+                let local =
+                    match LocalBackend::stored(Rc::clone(&repo), Arc::clone(&app.state.github))? {
+                        Some(local) => local,
+                        None => {
+                            LocalBackend::for_current_branch(repo, Arc::clone(&app.state.github))?
+                        }
+                    };
+                let oid = local.set_checkpoint_at(Some(commit_oid))?;
+                for screen in &app.state.screens {
+                    if let Some(pr) = screen.threads.as_ref().and_then(|t| t.pr()) {
+                        *pr.last_reviewed.borrow_mut() = Some(oid);
+                    }
+                }
+                app.display_info(format!(
+                    "Checkpoint set at {}",
+                    pr::walkthrough::short_oid(oid)
+                ));
+                return Ok(());
+            }
             let Some(threads) = app.screen().threads.clone() else {
                 app.display_error(NO_REVIEW);
                 return Ok(());
@@ -155,7 +181,7 @@ impl OpTrait for PrCheckpoint {
                 return Ok(());
             };
             let Some(local) = pr.backend.as_local() else {
-                app.display_error("Checkpoints are only supported on local PRs");
+                app.display_error("Checkpoints are only supported on local reviews");
                 return Ok(());
             };
             let oid = local.set_checkpoint()?;
@@ -170,6 +196,10 @@ impl OpTrait for PrCheckpoint {
             ));
             Ok(())
         }))
+    }
+
+    fn is_target_op(&self) -> bool {
+        true
     }
 
     fn display(&self, _state: &State) -> String {
@@ -293,20 +323,25 @@ pub(crate) fn open_current(app: &mut App, term: &mut Term, expected: Option<u64>
                 format!("{warning} Open your local branch anyway? [y/n]"),
             )?;
         }
+        let is_linked = local.linked_pr().is_some();
         confirm_authors(app, term, &local)?;
         let pr = show_pr(app, term, Rc::new(local))?;
         if let Some(note) = &checked.note {
             app.display_info(note.clone());
         }
-        return app.ask_github(ask_github(app, pr, Some(checked), None));
+        if is_linked {
+            return app.ask_github(ask_github(app, pr, Some(checked), None));
+        }
+        return Ok(());
     }
     let local = LocalBackend::for_current_branch(repo, Arc::clone(&app.state.github))?;
     // A PR not checked against GitHub, as gh couldn't say what it is, says so instead.
-    let checked = match local.unchecked() {
-        Some(_) => Default::default(),
-        None => local
+    let checked = if local.unchecked().is_some() || local.is_github_offline() {
+        Default::default()
+    } else {
+        local
             .compare_with_github(local.linked_pr().as_ref(), Purpose::Review)
-            .map_err(local::opening)?,
+            .map_err(local::opening)?
     };
     if let Some(warning) = checked.warning {
         app.confirm(

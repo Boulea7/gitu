@@ -67,6 +67,8 @@ pub(crate) struct LocalBackend {
     /// Why the PR was not checked against GitHub, when gh couldn't say what the branch's GitHub
     /// PR is.
     unchecked: Option<String>,
+    /// True when gh was unreachable and the base branch was resolved locally from git.
+    github_offline: bool,
 }
 
 impl LocalBackend {
@@ -113,8 +115,8 @@ impl LocalBackend {
             None => current_branch(&repo)?,
         };
         let reviewer = reviewer(&repo)?;
-        let (base, github_pr, unchecked) = match base {
-            Some(base) => (base, None, None),
+        let (base, github_pr, unchecked, github_offline) = match base {
+            Some(base) => (base, None, None, false),
             None => find_pr(&repo, github.as_ref(), &head, &reviewer)?,
         };
         let pr = Self::build(
@@ -125,6 +127,7 @@ impl LocalBackend {
             reviewer,
             github_pr.clone(),
             unchecked,
+            github_offline,
             require_commits,
         )?;
         if let Some(github_pr) = github_pr {
@@ -151,7 +154,10 @@ impl LocalBackend {
             Some(Some(pr)) if pr.base_ref == base && file.github_viewed.is_some() => Some(pr),
             Some(_) => return Ok(None),
         };
-        Self::build(repo, github, head, base, reviewer, github_pr, None, true).map(Some)
+        Self::build(
+            repo, github, head, base, reviewer, github_pr, None, false, true,
+        )
+        .map(Some)
     }
 
     /// The branch `head` as a local PR into `base`, linked to `github_pr` if given. With
@@ -165,6 +171,7 @@ impl LocalBackend {
         reviewer: String,
         github_pr: Option<GitHubPr>,
         unchecked: Option<String>,
+        github_offline: bool,
         require_commits: bool,
     ) -> Res<Self> {
         if head == base {
@@ -185,6 +192,7 @@ impl LocalBackend {
             github: Arc::clone(&github),
             linked: RefCell::new(None),
             unchecked,
+            github_offline,
         };
         if require_commits {
             pr.check_commits()?;
@@ -201,6 +209,11 @@ impl LocalBackend {
     /// Why the PR was not checked against GitHub, if it wasn't.
     pub fn unchecked(&self) -> Option<&str> {
         self.unchecked.as_deref()
+    }
+
+    /// True when gh was unreachable and the base branch was resolved locally from git.
+    pub fn is_github_offline(&self) -> bool {
+        self.github_offline
     }
 
     /// The range of the PR's commits, as `git log` takes it: from where it branched from its base
@@ -915,13 +928,39 @@ impl LocalBackend {
             .transpose()
     }
 
-    /// Record the PR's current head commit as the explicit review checkpoint.
+    /// Record the review's current head commit as the explicit review checkpoint.
     pub fn set_checkpoint(&self) -> Res<Oid> {
+        self.set_checkpoint_at(None)
+    }
+
+    /// Record `rev` (or the review's current head commit if `None`) as the explicit review
+    /// checkpoint. `rev` must be an ancestor of (or equal to) the branch's head.
+    pub fn set_checkpoint_at(&self, rev: Option<&str>) -> Res<Oid> {
         let head = self.head_commit()?;
+        let oid = match rev {
+            None => head,
+            Some(rev) => {
+                let commit = self
+                    .repo
+                    .revparse_single(rev)
+                    .and_then(|obj| obj.peel_to_commit())
+                    .map_err(|e| {
+                        Error::LocalPr(format!("Couldn't resolve checkpoint {rev}: {e}"))
+                    })?;
+                let oid = commit.id();
+                if oid != head && !self.repo.graph_descendant_of(head, oid).unwrap_or(false) {
+                    return Err(Error::LocalPr(format!(
+                        "Couldn't set checkpoint: {rev} is not an ancestor of {}",
+                        self.head
+                    )));
+                }
+                oid
+            }
+        };
         self.store.update(|file| {
-            file.last_reviewed = Some(head.to_string());
+            file.last_reviewed = Some(oid.to_string());
         })?;
-        Ok(head)
+        Ok(oid)
     }
 
     /// Clear the explicit review checkpoint.
@@ -2283,7 +2322,7 @@ fn find_pr(
     github: &dyn GitHub,
     head: &str,
     reviewer: &str,
-) -> Res<(String, Option<GitHubPr>, Option<String>)> {
+) -> Res<(String, Option<GitHubPr>, Option<String>, bool)> {
     let bases = Store::bases(repo.commondir(), head)?;
     let local = match bases.as_slice() {
         [] => None,
@@ -2313,17 +2352,20 @@ fn find_pr(
                         "Couldn't check this branch against GitHub ({e}): it may need \
                              updating before you sync"
                     )),
+                    true,
                 )),
-                None => Err(Error::LocalPr(format!(
-                    "Couldn't find {head}'s PR: there is none in this repository, and gh couldn't \
-                     say what GitHub has: {e}. The review command line can be given the base \
-                     with --base"
-                ))),
+                None => match local_default_branch(repo, head) {
+                    Some(base) => Ok((base, None, None, true)),
+                    None => Err(Error::LocalPr(format!(
+                        "Couldn't find {head}'s review base: there is none in this repository, \
+                         and gh couldn't say what GitHub has: {e}. Pass --base to specify it"
+                    ))),
+                },
             };
         }
     };
     match (github_pr, local) {
-        (Some(pr), None) => Ok((pr.base_ref.clone(), Some(pr), None)),
+        (Some(pr), None) => Ok((pr.base_ref.clone(), Some(pr), None, false)),
         (Some(pr), Some((base, link))) => {
             if let Some(link) = link
                 && link.number != pr.number
@@ -2337,15 +2379,38 @@ fn find_pr(
                 Store::new(repo.commondir(), head, &base, reviewer)
                     .move_to(&pr.base_ref, Some(&pr))?;
             }
-            Ok((pr.base_ref.clone(), Some(pr), None))
+            Ok((pr.base_ref.clone(), Some(pr), None, false))
         }
         (None, Some((_, Some(link)))) => Err(not_handled(&format!(
             "{head}'s local PR is linked to #{}, which GitHub no longer has open{kept}",
             link.number
         ))),
-        (None, Some((base, None))) => Ok((base, None, None)),
-        (None, None) => Ok((github.default_branch()?, None, None)),
+        (None, Some((base, None))) => Ok((base, None, None, false)),
+        (None, None) => Ok((github.default_branch()?, None, None, false)),
     }
+}
+
+/// Resolve a default base branch purely from local git refs (`origin/HEAD`, then `main`, then
+/// `master`), excluding `head` itself.
+fn local_default_branch(repo: &Repository, head: &str) -> Option<String> {
+    if let Ok(r) = repo.find_reference("refs/remotes/origin/HEAD")
+        && let Some(target) = r.symbolic_target()
+        && let Some(branch) = target.strip_prefix("refs/remotes/origin/")
+        && branch != head
+    {
+        return Some(branch.to_owned());
+    }
+    for candidate in ["main", "master"] {
+        if candidate != head
+            && (repo.find_branch(candidate, git2::BranchType::Local).is_ok()
+                || repo
+                    .find_branch(&format!("origin/{candidate}"), git2::BranchType::Remote)
+                    .is_ok())
+        {
+            return Some(candidate.to_owned());
+        }
+    }
+    None
 }
 
 /// The user's pending review on GitHub, as the copy of it in `file` has it.
