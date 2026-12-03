@@ -13,9 +13,9 @@ expression: ctx.redact_buffer()
  :                Edit git command        shift+up         Select up          l Log                                                                   |
  ?                Key bindings            T                Themes             m Merge                                                                 |
  alt+h/alt+left   Parent section          U                Diff context       M Remote                                                                |
- alt+j/alt+down   Next section            W                walkthrough        O Review                                                                |
- alt+k/alt+up     Prev section            Y                Show Refs          P Push                                                                  |
- ctrl+d           Scroll half page down                                       r Rebase                                                                |
+ alt+j/alt+down   Next section            Y                Show Refs          P Push                                                                  |
+ alt+k/alt+up     Prev section                                                r Rebase                                                                |
+ ctrl+d           Scroll half page down                                       R Review                                                                |
  ctrl+e           Scroll view down                                            V Revert                                                                |
  ctrl+j/ctrl+down Down                                                        X Reset                                                                 |
  ctrl+k/ctrl+up   Up                                                          z Stash                                                                 |
@@ -32,4 +32,4 @@ expression: ctx.redact_buffer()
  left             Back                                                                                                                                |
  n                Next match                                                                                                                          |
  N                Previous match                                                                                                                      |
-styles_hash: 1922ef4f30a3ecc
+styles_hash: ad8597708d8d91c9
