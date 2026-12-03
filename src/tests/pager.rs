@@ -1516,7 +1516,8 @@ fn what_git_piped_is_not_read_when_its_command_was_found() {
         read: &read,
     };
 
-    crate::paged(input, Some(vec!["git".into(), "diff".into()]), None, 1_000).unwrap();
+    let git = crate::calling_process::GitCommand::of(vec!["git".into(), "diff".into()]);
+    crate::paged(input, git, None, 1_000).unwrap();
 
     assert!(!read.get());
 }

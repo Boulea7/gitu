@@ -174,8 +174,8 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
     // cannot be found once it has. Reading to EOF is always too late — EOF is
     // git closing the pipe.
     let paging = pages(args, io::stdin().is_terminal());
-    let git_argv = paging.then(calling_process::paging_for).flatten();
-    log::debug!("Paging the output of {git_argv:?}");
+    let git_command = paging.then(calling_process::paging_for).flatten();
+    log::debug!("Paging the output of {git_command:?}");
 
     log::debug!("Opening repo");
     let repo: Option<Repository> = match &args.file {
@@ -201,7 +201,7 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
     let piped = paging
         .then(|| {
             read_piped_input(
-                git_argv,
+                git_command,
                 repo.as_ref().and_then(Repository::workdir),
                 config.general.max_input_bytes,
             )
@@ -319,11 +319,11 @@ pub(crate) fn replay_keys(
 /// What git piped to us as its pager, alongside the command already found to
 /// have produced it.
 fn read_piped_input(
-    git_argv: Option<Vec<String>>,
+    git_command: Option<GitCommand>,
     workdir: Option<&Path>,
     limit: u64,
 ) -> Res<Paged> {
-    paged(io::stdin(), git_argv, workdir, limit)
+    paged(io::stdin(), git_command, workdir, limit)
 }
 
 /// What git piped, unless gitu found the command that produced it: then gitu
@@ -332,15 +332,15 @@ fn read_piped_input(
 /// pipe, ends with SIGPIPE when gitu exits, as it does when less quits early.
 fn paged(
     input: impl io::Read,
-    git_argv: Option<Vec<String>>,
+    git_command: Option<GitCommand>,
     workdir: Option<&Path>,
     limit: u64,
 ) -> Res<Paged> {
-    if git_argv.clone().and_then(GitCommand::of).is_some() {
+    if git_command.is_some() {
         return Ok(Paged {
             text: String::new(),
             truncated: false,
-            git_argv,
+            git_command,
             prefix: command_prefix(workdir),
         });
     }
@@ -349,7 +349,7 @@ fn paged(
     Ok(Paged {
         text: input.text,
         truncated: input.truncated,
-        git_argv,
+        git_command: None,
         prefix: String::new(),
     })
 }

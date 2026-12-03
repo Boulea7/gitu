@@ -24,11 +24,11 @@ use git2::Repository;
 use regex::Regex;
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-/// What git handed gitu as its pager: its output, and the argv of the command
+/// What git handed gitu as its pager: its output, and the command
 /// that produced it where gitu could find it.
 pub struct Paged {
     pub text: String,
-    pub git_argv: Option<Vec<String>>,
+    pub(crate) git_command: Option<GitCommand>,
     /// Where git ran the command, relative to the repository's root (see
     /// [`GitCommand::prefix`]).
     pub prefix: String,
@@ -221,7 +221,7 @@ pub(crate) fn live_in(
         params,
         Paged {
             text: String::new(),
-            git_argv: Some(git_argv),
+            git_command: GitCommand::of(git_argv),
             prefix,
             truncated: false,
         },
@@ -305,7 +305,7 @@ impl Source {
     /// before it is first asked, so the command holds them like any other
     /// pathspec: `:` shows them, and `&` takes them back.
     fn of(paged: Paged, hide: &[String]) -> Self {
-        if let Some(git) = paged.git_argv.and_then(GitCommand::of) {
+        if let Some(git) = paged.git_command {
             let git = git.run_in(paged.prefix);
             let mut patterns = git.file_patterns();
             patterns.extend(hide.iter().map(|glob| format!("!{glob}")));
@@ -821,7 +821,7 @@ mod tests {
     fn paged(text: &str, git_argv: Option<Vec<String>>) -> Paged {
         Paged {
             text: text.to_owned(),
-            git_argv,
+            git_command: git_argv.and_then(GitCommand::of),
             prefix: String::new(),
             truncated: false,
         }

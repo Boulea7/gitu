@@ -83,6 +83,7 @@ pub(crate) struct GitCommand {
     /// `GIT_PREFIX` says: empty at the root, else ending in `/`. Its paths are
     /// relative to there.
     prefix: String,
+    from_git_pager: bool,
 }
 
 impl GitCommand {
@@ -95,6 +96,7 @@ impl GitCommand {
                 argv,
                 subcommand,
                 prefix: String::new(),
+                from_git_pager: false,
             })
     }
 
@@ -186,6 +188,7 @@ impl GitCommand {
             argv,
             subcommand: self.subcommand,
             prefix: self.prefix.clone(),
+            from_git_pager: self.from_git_pager,
         }
     }
 
@@ -195,6 +198,11 @@ impl GitCommand {
     pub(crate) fn command(&self, context: Option<&str>) -> Command {
         let words = self.words(context);
         let mut command = Command::new(words[0]);
+        // The replay writes to a pipe even when git originally started us as
+        // its pager. Keep Git's terminal behavior for auto log decorations.
+        if self.from_git_pager && self.subcommand() == "log" {
+            command.env("GIT_PAGER_IN_USE", "true");
+        }
         // git colours what it writes to a pager, and colours a format asks for
         // (`%C(blue)`) are the user's: they reach the renderer as they would
         // in a terminal, and gitu strips them before parsing what comes back.
@@ -256,6 +264,7 @@ impl GitCommand {
                 .collect(),
             subcommand: self.subcommand,
             prefix: self.prefix.clone(),
+            from_git_pager: self.from_git_pager,
         })
     }
 
@@ -286,6 +295,7 @@ impl GitCommand {
             argv,
             subcommand: self.subcommand,
             prefix: self.prefix.clone(),
+            from_git_pager: self.from_git_pager,
         }
     }
 
@@ -469,7 +479,7 @@ fn without_format<'a>(args: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
     .collect()
 }
 
-/// The argv of the git command gitu is paging the output of, looked for in the
+/// The git command gitu is paging the output of, looked for in the
 /// two places it can be: above gitu, which is where git puts its pager, and
 /// beside it, which is where a shell pipeline puts it.
 ///
@@ -478,7 +488,7 @@ fn without_format<'a>(args: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
 /// shell starting a pipeline usually numbers its commands in order. Reading
 /// every process on the machine, which takes most of the time, is the last
 /// resort.
-pub(crate) fn paging_for() -> Option<Vec<String>> {
+pub(crate) fn paging_for() -> Option<GitCommand> {
     let mut system = System::new();
     let me = Pid::from_u32(std::process::id());
 
@@ -490,7 +500,10 @@ pub(crate) fn paging_for() -> Option<Vec<String>> {
         };
         refresh(&mut system, &[ancestor]);
         if let Some(argv) = git_argv(&system, ancestor) {
-            return Some(argv);
+            return GitCommand::of(argv).map(|mut command| {
+                command.from_git_pager = true;
+                command
+            });
         }
         descendant = ancestor;
     }
@@ -507,7 +520,7 @@ pub(crate) fn paging_for() -> Option<Vec<String>> {
     if is_sibling(&system, previous)
         && let Some(argv) = git_argv(&system, previous)
     {
-        return Some(argv);
+        return GitCommand::of(argv);
     }
 
     // Two of them and there is no telling which produced the input.
@@ -518,7 +531,10 @@ pub(crate) fn paging_for() -> Option<Vec<String>> {
         .filter(|&&pid| is_sibling(&system, pid))
         .filter_map(|&pid| git_argv(&system, pid));
 
-    siblings.next().filter(|_| siblings.next().is_none())
+    siblings
+        .next()
+        .filter(|_| siblings.next().is_none())
+        .and_then(GitCommand::of)
 }
 
 fn refresh(system: &mut System, pids: &[Pid]) {
@@ -925,6 +941,60 @@ mod tests {
                 "-U3"
             ]
         );
+    }
+
+    #[test]
+    fn git_log_replay_keeps_automatic_decoration_only_for_git_pagers() {
+        let repo = repo_with_aliases(&[]);
+        let setup = Command::new("git")
+            .current_dir(repo.path())
+            .args([
+                "-c",
+                "user.name=Test User",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "First commit",
+            ])
+            .status()
+            .unwrap();
+        assert!(setup.success());
+        let setup = Command::new("git")
+            .current_dir(repo.path())
+            .args(["branch", "pager-decoration-test"])
+            .status()
+            .unwrap();
+        assert!(setup.success());
+
+        for (from_git_pager, flag, expected) in [
+            (false, "--decorate=auto", None),
+            (true, "--decorate=auto", Some("pager-decoration-test")),
+            (true, "--no-decorate", None),
+            (
+                true,
+                "--decorate=full",
+                Some("refs/heads/pager-decoration-test"),
+            ),
+        ] {
+            let mut git = git(&["git", "log", "--oneline", flag]);
+            git.from_git_pager = from_git_pager;
+            let mut command = git.asking_for(&[]).command(None);
+            if !from_git_pager {
+                command.env_remove("GIT_PAGER_IN_USE");
+            }
+            let log = command.current_dir(repo.path()).output().unwrap();
+            assert!(log.status.success());
+            let log = std::str::from_utf8(&log.stdout).unwrap();
+            assert!(log.contains("First commit"));
+            match expected {
+                Some(reference) => assert!(log.contains(reference), "{log}"),
+                None => assert!(!log.contains("pager-decoration-test"), "{log}"),
+            }
+        }
     }
 
     fn repo_with_aliases(aliases: &[(&str, &str)]) -> temp_dir::TempDir {

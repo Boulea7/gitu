@@ -171,7 +171,7 @@ impl TestContext {
         Paged {
             text: input.text,
             truncated: input.truncated,
-            git_argv,
+            git_command: git_argv.and_then(crate::calling_process::GitCommand::of),
             prefix: String::new(),
         }
     }
