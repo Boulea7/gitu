@@ -48,10 +48,49 @@ impl OpTrait for Checkout {
 }
 
 fn checkout(app: &mut App, term: &mut Term, rev: &str) -> Res<()> {
+    if let Some(selector) = pr_selector(rev) {
+        return checkout_github_pr(app, term, selector);
+    }
     let mut cmd = Command::new("git");
     cmd.args(["checkout", rev]);
 
     app.run_cmd(term, &[], cmd)?;
+    Ok(())
+}
+
+/// If `rev` is a `#<number>` PR reference or a GitHub PR URL (`https://.../pull/<number>`),
+/// return the selector to pass to `GitHub::pr`. Bare numbers are NOT treated as PRs because they
+/// can collide with short commit hashes or branch names.
+fn pr_selector(rev: &str) -> Option<&str> {
+    let trimmed = rev.trim();
+    if let Some(num) = trimmed.strip_prefix('#')
+        && !num.is_empty()
+        && num.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Some(num);
+    }
+    if (trimmed.starts_with("https://") || trimmed.starts_with("http://"))
+        && trimmed.contains("/pull/")
+    {
+        return Some(trimmed);
+    }
+    None
+}
+
+fn checkout_github_pr(app: &mut App, term: &mut Term, selector: &str) -> Res<()> {
+    let repo = app.state.repo()?;
+    let workdir = repo.workdir().ok_or(Error::NoRepoWorkdir)?;
+    let uncommitted = git::status(workdir)?
+        .files
+        .iter()
+        .any(|file| file.status_code != ['?', '?']);
+    if uncommitted {
+        return Err(Error::PrCheckoutDirty);
+    }
+    let github = std::sync::Arc::clone(&app.state.github);
+    let pr = github.pr(Some(selector))?;
+    app.run_cmd(term, &[], github.checkout(&pr))?;
+    app.display_info(format!("Checked out PR #{}", pr.number));
     Ok(())
 }
 

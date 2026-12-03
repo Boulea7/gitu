@@ -477,7 +477,7 @@ fn a_thread_on_a_file_not_pushed_is_shown_and_not_said_not_to_be() {
     }];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
     let top = ctx.redact_buffer();
     ctx.update(&mut app, keys("/local.txt<enter>"));
 
@@ -602,9 +602,7 @@ fn opening_a_pr_by_number_checks_it_out_and_shows_its_diff() {
     run(&ctx.dir, &["git", "checkout", "main"]);
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("Oc7<enter>"));
-
-    assert_eq!(github.asked_for.borrow()[0], Some("7".to_owned()));
+    ctx.update(&mut app, keys("bb#7<enter>RR"));
     assert_eq!(head_branch(&ctx), "feature");
     let screen = ctx.redact_buffer();
     assert!(screen.contains("lines.txt"), "{screen}");
@@ -619,7 +617,7 @@ fn opening_the_current_branch_pr_asks_gh_for_the_branchs() {
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     assert_eq!(*github.asked_for.borrow(), vec![Some("feature".to_owned())]);
     assert_eq!(head_branch(&ctx), "feature");
@@ -635,7 +633,7 @@ fn opening_the_pr_of_the_base_branch_says_there_is_none() {
     run(&ctx.dir, &["git", "checkout", "main"]);
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(
@@ -652,7 +650,7 @@ fn uncommitted_changes_stop_the_checkout() {
     fs::write(ctx.dir.join("lines.txt"), "changed\n").unwrap();
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("Oc7<enter>"));
+    ctx.update(&mut app, keys("bb#7<enter>"));
 
     assert_eq!(head_branch(&ctx), "main");
     let screen = ctx.redact_buffer();
@@ -670,7 +668,7 @@ fn untracked_files_do_not_stop_the_checkout() {
     fs::write(ctx.dir.join("untracked.txt"), "new\n").unwrap();
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("Oc7<enter>"));
+    ctx.update(&mut app, keys("bb#7<enter>"));
 
     assert_eq!(head_branch(&ctx), "feature");
 }
@@ -693,7 +691,7 @@ fn a_base_commit_not_in_the_repository_is_an_error() {
     });
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = screen_text(&ctx);
     assert!(
@@ -708,7 +706,7 @@ fn each_file_shows_its_viewed_checkbox() {
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     assert!(line_with(&ctx, "lines.txt").contains("[x]"));
     assert!(line_with(&ctx, "added.txt").contains("[ ]"));
@@ -719,7 +717,7 @@ fn x_ticks_and_unticks_the_file_on_github() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/added.txt<enter>"));
+    ctx.update(&mut app, keys("RR/added.txt<enter>"));
 
     ctx.update(&mut app, keys("x"));
     assert_eq!(github.viewed.borrow()["added.txt"], ViewedState::Viewed);
@@ -736,7 +734,7 @@ fn x_folds_the_file_it_ticks_and_leaves_the_file_it_unticks_folded() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/added.txt<enter>"));
+    ctx.update(&mut app, keys("RR/added.txt<enter>"));
     let shows_content = |ctx: &TestContext| {
         ctx.redact_buffer()
             .lines()
@@ -762,7 +760,7 @@ fn x_on_a_line_folds_its_file_and_moves_the_cursor_onto_the_file() {
         .borrow_mut()
         .insert("lines.txt".to_owned(), ViewedState::Unviewed);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/new<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>"));
 
     ctx.update(&mut app, keys("x"));
 
@@ -784,7 +782,7 @@ fn refresh_reads_the_checkboxes_again() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     // Ticked in the browser.
     github
@@ -802,7 +800,7 @@ fn o_on_the_summary_opens_the_pr_on_github() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OOgg"));
+    ctx.update(&mut app, keys("RRgg"));
 
     ctx.update(&mut app, keys("o"));
 
@@ -815,9 +813,9 @@ fn o_o_from_a_diff_line_opens_the_pr_on_github() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/new<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>"));
 
-    ctx.update(&mut app, keys("Oo"));
+    ctx.update(&mut app, keys("Ro"));
 
     assert_eq!(*github.opened.borrow(), vec![PR_URL.to_owned()]);
 }
@@ -829,7 +827,7 @@ fn o_o_outside_a_pr_screen_opens_the_current_branch_pr_on_github() {
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("Oo"));
+    ctx.update(&mut app, keys("Ro"));
 
     assert_eq!(*github.opened.borrow(), vec![PR_URL.to_owned()]);
 }
@@ -839,7 +837,7 @@ fn o_opens_an_added_line_on_github() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/new<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>"));
 
     ctx.update(&mut app, keys("o"));
 
@@ -854,7 +852,7 @@ fn o_opens_a_removed_line_on_github() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/old<enter>"));
+    ctx.update(&mut app, keys("RR/old<enter>"));
 
     ctx.update(&mut app, keys("o"));
 
@@ -869,7 +867,7 @@ fn o_on_a_file_opens_the_file_on_github() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/added.txt<enter>"));
+    ctx.update(&mut app, keys("RR/added.txt<enter>"));
 
     ctx.update(&mut app, keys("o"));
 
@@ -890,7 +888,7 @@ fn x_outside_a_pr_says_how_to_open_one() {
     ctx.update(&mut app, keys("x"));
 
     let screen = ctx.redact_buffer();
-    assert!(screen.contains("No review here: O O opens one"), "{screen}");
+    assert!(screen.contains("No review here: R R opens one"), "{screen}");
 }
 
 #[test]
@@ -905,7 +903,7 @@ fn a_thread_is_shown_under_its_added_line() {
     )];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let after = lines_after(&ctx, "+new", 2);
     assert!(after[1].contains("Why new?"), "{}", ctx.redact_buffer());
@@ -929,7 +927,7 @@ fn a_thread_on_the_old_side_is_shown_under_its_removed_line() {
     )];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let after = lines_after(&ctx, "-old", 2);
     assert!(after[1].contains("Why not old?"), "{}", ctx.redact_buffer());
@@ -948,7 +946,7 @@ fn replies_are_shown_under_the_first_comment_after_a_blank_row() {
     )];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let after = lines_after(&ctx, "+new", 6);
     let screen = ctx.redact_buffer();
@@ -974,7 +972,7 @@ fn a_resolved_thread_starts_folded() {
     )];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let header = line_with(&ctx, ALICE);
     assert!(header.contains("resolved"), "{header}");
@@ -999,7 +997,7 @@ fn an_outdated_thread_is_shown_under_its_file() {
     *github.threads.borrow_mut() = vec![thread("t1", None, false, &[("alice", "Why new?")])];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let after = lines_after(&ctx, "lines.txt", 1);
     assert!(after[0].contains(ALICE), "{}", ctx.redact_buffer());
@@ -1017,7 +1015,7 @@ fn o_on_a_comment_opens_it_on_github() {
         &[("alice", "Why new?"), ("bob", "Because")],
     )];
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     ctx.update(&mut app, keys("/alice<enter>o/bob<enter>o"));
 
@@ -1035,7 +1033,7 @@ fn refresh_reads_the_threads_again() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     *github.threads.borrow_mut() = vec![thread(
         "t1",
@@ -1064,7 +1062,7 @@ fn a_head_that_is_not_the_prs_on_github_is_warned_of() {
     });
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = screen_text(&ctx);
     assert!(
@@ -1104,7 +1102,7 @@ fn side_by_side_draws_a_new_side_thread_in_the_right_panel() {
     )];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     assert_eq!(bar_column(&ctx, ALICE), RIGHT_PANEL + 2);
 }
@@ -1122,7 +1120,7 @@ fn side_by_side_draws_an_old_side_thread_in_the_left_panel() {
     )];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     assert_eq!(bar_column(&ctx, ALICE), 1 + 2);
 }
@@ -1135,7 +1133,7 @@ fn i_on_a_side_by_side_row_with_an_added_line_comments_on_the_added_line() {
     side_by_side(&mut ctx);
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/new<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>"));
 
     ctx.update(&mut app, keys("i"));
 
@@ -1161,7 +1159,7 @@ fn a_thread_goes_where_the_renderer_draws_its_line() {
     ];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     assert_eq!(bar_column(&ctx, ALICE), RIGHT_PANEL + 2);
     assert_eq!(bar_column(&ctx, "bob ["), 1 + 2);
@@ -1181,7 +1179,7 @@ fn a_thread_goes_after_every_row_of_a_wrapped_line() {
     )];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     let row = |text: &str| {
@@ -1212,7 +1210,7 @@ fn a_long_comment_wraps_within_its_panel() {
     )];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let first = line_with(&ctx, "one two");
     let last = line_with(&ctx, "twelve");
@@ -1238,7 +1236,7 @@ fn a_long_comment_wraps_under_the_bar() {
     )];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     assert_ne!(line_with(&ctx, "w1 w2"), line_with(&ctx, "w30"));
     assert_eq!(bar_column(&ctx, "w30"), 1 + 2);
@@ -1304,7 +1302,7 @@ fn comments_are_drawn_in_the_comment_styles() {
     )];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     use crate::style::{Color, Modifier};
     assert_eq!(cell(&ctx, ALICE, '│').fg, Color::Blue);
@@ -1338,7 +1336,7 @@ fn comments_in_a_submitted_review_are_drawn_in_the_submitted_style() {
     ];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     use crate::style::Color;
     assert_eq!(cell(&ctx, "Submitted words", 'S').fg, Color::Green);
@@ -1364,7 +1362,7 @@ fn comment_styles_follow_the_features_in_force() {
     let github = setup(&ctx);
     *github.threads.borrow_mut() = vec![thread("t1", None, false, &[("alice", "Why new?")])];
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
     assert_ne!(cell(&ctx, "Why new?", 'W').fg, crate::style::Color::Red);
 
     ctx.update(&mut app, keys("w"));
@@ -1380,7 +1378,7 @@ fn a_comment_style_that_is_not_a_style_is_reported() {
     *github.threads.borrow_mut() = vec![thread("t1", None, false, &[("alice", "Why new?")])];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(
@@ -1413,7 +1411,7 @@ fn with_decoration_app(
         &[("alice", "Why new?"), ("bob", "Because")],
     )];
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
     (ctx, app)
 }
 
@@ -1499,7 +1497,7 @@ fn a_comments_time_is_shown_as_how_long_ago() {
     *github.threads.borrow_mut() = vec![thread("t1", None, false, &[("alice", "Why new?")])];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     assert!(
         line_with(&ctx, ALICE).contains("2 hours ago"),
@@ -1516,7 +1514,7 @@ fn a_comments_time_is_shown_in_the_timestamp_format() {
     *github.threads.borrow_mut() = vec![thread("t1", None, false, &[("alice", "Why new?")])];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let date = two_hours_ago()
         .with_timezone(&chrono::Local)
@@ -1560,7 +1558,7 @@ fn a_files_line_of_the_diffstat_fits_beside_its_checkbox() {
     let github = setup_folded_to_stat(&mut ctx);
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let after = &lines_after(&ctx, "big.txt", 1)[0];
     assert!(
@@ -1586,7 +1584,7 @@ fn a_file_with_unresolved_threads_shows_how_many_comments_they_have() {
     ];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let row = line_with(&ctx, "lines.txt");
     let name = row.find("lines.txt").unwrap();
@@ -1606,7 +1604,7 @@ fn one_comment_is_counted_as_one_comment() {
     *github.threads.borrow_mut() = vec![thread("t1", None, false, &[("bob", "Hm")])];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     assert!(
         line_with(&ctx, "lines.txt").contains("[1 comment]"),
@@ -1625,7 +1623,7 @@ fn a_files_comment_count_fits_on_its_row() {
     }];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     assert!(
         line_with(&ctx, "big.txt").contains("[1 comment]"),
@@ -1646,7 +1644,7 @@ fn a_file_whose_threads_are_all_resolved_shows_no_count() {
     *github.threads.borrow_mut() = vec![thread("t1", None, true, &[("carol", "Done")])];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     assert!(
         !line_with(&ctx, "lines.txt").contains("comment"),
@@ -1663,7 +1661,7 @@ fn a_files_comment_count_is_drawn_in_the_comment_count_style() {
     *github.threads.borrow_mut() = vec![thread("t1", None, false, &[("bob", "Hm")])];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     // The checkbox's [ comes first in the row; the c of "comment" is the first c.
     assert_eq!(
@@ -1681,7 +1679,7 @@ fn a_files_comment_count_goes_after_its_name_in_the_diffstat() {
     *github.threads.borrow_mut() = vec![thread("t1", None, false, &[("bob", "Hm")])];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let row = line_with(&ctx, "lines.txt");
     assert!(row.contains("lines.txt [1 comment]"), "{row}");
@@ -1707,7 +1705,7 @@ fn a_comments_author_and_time_head_its_text() {
     )];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let header = line_with(&ctx, ALICE);
     assert!(!header.contains("Why"), "{}", ctx.redact_buffer());
@@ -1751,7 +1749,7 @@ fn a_comments_background_fills_its_rows() {
     )];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     use crate::style::Color;
     assert_eq!(cell_at(&ctx, "Why new?", 70).bg, Color::Blue);
@@ -1769,7 +1767,7 @@ fn comments_have_a_background_by_default() {
     *github.threads.borrow_mut() = vec![thread("t1", None, false, &[("alice", "Why new?")])];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     assert_eq!(
         cell(&ctx, "Why new?", 'W').bg,
@@ -1790,7 +1788,7 @@ fn a_comments_time_links_to_it_on_github() {
     )];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     // The g of "ago".
     assert_eq!(
@@ -1818,7 +1816,7 @@ fn a_markdown_link_in_a_comment_shows_its_text_linked_to_its_url() {
     )];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(screen.contains("See the check here."), "{screen}");
@@ -1859,7 +1857,7 @@ fn each_reaction_links_to_the_page_of_who_reacted() {
     *github.threads.borrow_mut() = vec![t];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(screen.contains("👍👍  🎉 +11"), "{screen}");
@@ -1903,7 +1901,7 @@ fn a_long_markdown_link_wraps_by_its_text() {
     )];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(!screen.contains("aaaaaaaa"), "{screen}");
@@ -1924,7 +1922,7 @@ fn a_markdown_link_in_code_is_shown_as_written() {
     )];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(
@@ -1948,7 +1946,7 @@ fn comment_counts_are_aligned_against_the_diffstats_bar() {
     ];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     assert!(line_with(&ctx, "lines.txt").contains("lines.txt [2 comments] |"));
     let big = line_with(&ctx, "big.txt");
@@ -1988,7 +1986,7 @@ fn delta_is_not_asked_which_features_are_enabled_on_every_rebuild() {
         ctx.update(app, keys("++"));
         asked.load(Ordering::SeqCst) - before
     };
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
     let on_the_pr = asked_while_widening(&mut ctx, &mut app);
     ctx.update(&mut app, keys("q"));
     let on_the_status = asked_while_widening(&mut ctx, &mut app);
@@ -2001,7 +1999,7 @@ fn i_on_a_diff_line_opens_a_comment_box_under_it() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/new<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>"));
 
     ctx.update(&mut app, keys("ihello"));
 
@@ -2022,7 +2020,7 @@ fn i_on_a_thread_opens_a_reply_box_after_it() {
         &[("alice", "Why new?")],
     )];
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/alice<enter>"));
+    ctx.update(&mut app, keys("RR/alice<enter>"));
 
     ctx.update(&mut app, keys("isure"));
 
@@ -2069,7 +2067,7 @@ fn e_on_my_comment_edits_it_in_its_place_in_the_threads_box() {
     mine.comments[1].editable = true;
     *github.threads.borrow_mut() = vec![mine];
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/Because<enter>"));
+    ctx.update(&mut app, keys("RR/Because<enter>"));
 
     ctx.update(&mut app, keys("e"));
 
@@ -2102,7 +2100,7 @@ fn keys_are_text_while_the_box_has_focus() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/new<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>"));
 
     ctx.update(&mut app, keys("ijq"));
 
@@ -2119,7 +2117,7 @@ fn shift_enter_in_the_box_starts_a_new_line() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/new<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>"));
 
     ctx.update(&mut app, keys("ione<shift+enter>two"));
 
@@ -2134,7 +2132,7 @@ fn esc_confirms_before_discarding_a_non_empty_box() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/new<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>"));
     // `n` stays in the box and keeps editing.
     ctx.update(&mut app, keys("ihi<esc>n!"));
     assert!(
@@ -2158,7 +2156,7 @@ fn esc_removes_an_empty_box() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/new<enter>i"));
+    ctx.update(&mut app, keys("RR/new<enter>i"));
     assert!(
         ctx.redact_buffer().contains("New comment"),
         "{}",
@@ -2182,7 +2180,7 @@ fn a_paste_goes_into_the_box() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/new<enter>i"));
+    ctx.update(&mut app, keys("RR/new<enter>i"));
 
     ctx.update(
         &mut app,
@@ -2203,7 +2201,7 @@ fn the_box_is_drawn_in_the_comment_styles_unless_editor_styles_are_set() {
     with_options(&mut ctx, &[("comment-style", "normal blue")]);
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/new<enter>ihello"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello"));
     assert_eq!(cell(&ctx, "hello", 'h').bg, crate::style::Color::Blue);
 }
 
@@ -2219,7 +2217,7 @@ fn the_box_is_drawn_in_the_editor_styles() {
     );
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/new<enter>ihello"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello"));
     assert_eq!(cell(&ctx, "hello", 'h').bg, crate::style::Color::Red);
 }
 
@@ -2234,7 +2232,7 @@ fn ctrl_s_adds_a_reply_to_your_draft_review_not_to_github() {
         &[("alice", "Why new?")],
     )];
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/alice<enter>isure<enter>thing"));
+    ctx.update(&mut app, keys("RR/alice<enter>isure<enter>thing"));
 
     ctx.update(&mut app, keys("<ctrl+s>"));
 
@@ -2253,7 +2251,7 @@ fn ctrl_s_adds_a_new_comment_on_the_line_to_your_draft_review() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/new<enter>ihello"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello"));
 
     ctx.update(&mut app, keys("<ctrl+s>"));
 
@@ -2279,7 +2277,7 @@ fn a_new_comment_can_be_added_while_head_is_ahead_of_githubs_pr() {
         ..Arc::into_inner(github).unwrap()
     });
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/new<enter>ihello"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello"));
 
     ctx.update(&mut app, keys("<ctrl+s>"));
 
@@ -2299,7 +2297,7 @@ fn an_empty_comment_is_not_posted() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/new<enter>i"));
+    ctx.update(&mut app, keys("RR/new<enter>i"));
 
     ctx.update(&mut app, keys("<ctrl+s>"));
 
@@ -2322,7 +2320,7 @@ fn i_on_someone_elses_comment_replies_to_it() {
         &[("alice", "Why new?")],
     )];
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/Why new<enter>"));
+    ctx.update(&mut app, keys("RR/Why new<enter>"));
 
     ctx.update(&mut app, keys("i"));
 
@@ -2342,7 +2340,7 @@ fn k_on_a_comment_not_in_a_draft_review_says_it_cannot_be_changed() {
         &[("alice", "Why new?")],
     )];
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/Why new<enter>"));
+    ctx.update(&mut app, keys("RR/Why new<enter>"));
 
     ctx.update(&mut app, keys("K"));
 
@@ -2361,10 +2359,10 @@ fn os_posts_the_draft_review_into_one_pending_review() {
     let mut app = init_app(&mut ctx, &github);
     ctx.update(
         &mut app,
-        keys("OO/new<enter>ione<ctrl+s>/old<enter>itwo<ctrl+s>"),
+        keys("RR/new<enter>ione<ctrl+s>/old<enter>itwo<ctrl+s>"),
     );
 
-    ctx.update(&mut app, keys("Os"));
+    ctx.update(&mut app, keys("Rs"));
 
     assert_eq!(*github.reviews_started.borrow(), 1);
     assert_eq!(
@@ -2384,9 +2382,9 @@ fn os_adds_to_a_pending_review_it_did_not_start() {
     let github = setup(&ctx);
     *github.pending.borrow_mut() = Some("R0".into());
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
 
-    ctx.update(&mut app, keys("Os"));
+    ctx.update(&mut app, keys("Rs"));
 
     assert_eq!(*github.reviews_started.borrow(), 0);
     assert_eq!(
@@ -2410,7 +2408,7 @@ fn e_on_my_comment_on_github_edits_it_there() {
     let github = setup(&ctx);
     *github.threads.borrow_mut() = vec![pending_thread()];
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/Why new<enter>"));
+    ctx.update(&mut app, keys("RR/Why new<enter>"));
 
     ctx.update(&mut app, keys("e<space>really<ctrl+s>"));
 
@@ -2437,16 +2435,16 @@ fn editing_my_comment_in_a_submitted_review_asks_first() {
     )];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO/Why new<enter>e<space>really<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/Why new<enter>e<space>really<ctrl+s>"));
     let screen = ctx.redact_buffer();
     assert!(screen.contains("public on GitHub"), "{screen}");
 
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/Why new<enter>e<space>really<ctrl+s>n"));
+    ctx.update(&mut app, keys("RR/Why new<enter>e<space>really<ctrl+s>n"));
     assert!(github.edited.borrow().is_empty());
 
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/Why new<enter>e<space>really<ctrl+s>y"));
+    ctx.update(&mut app, keys("RR/Why new<enter>e<space>really<ctrl+s>y"));
     assert_eq!(
         *github.edited.borrow(),
         vec![("t1_0".to_owned(), "Why new? really".to_owned())]
@@ -2468,12 +2466,12 @@ fn deleting_my_comment_in_a_submitted_review_asks_first() {
     )];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO/Because<enter>K"));
+    ctx.update(&mut app, keys("RR/Because<enter>K"));
     let screen = ctx.redact_buffer();
     assert!(screen.contains("public on GitHub"), "{screen}");
 
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/Because<enter>Ky"));
+    ctx.update(&mut app, keys("RR/Because<enter>Ky"));
     assert_eq!(*github.deleted.borrow(), vec!["t1_1".to_owned()]);
 }
 
@@ -2491,7 +2489,7 @@ fn k_deletes_your_reply_on_github() {
     *github.threads.borrow_mut() = vec![pending];
     *github.pending.borrow_mut() = Some("R0".into());
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/Because<enter>"));
+    ctx.update(&mut app, keys("RR/Because<enter>"));
 
     ctx.update(&mut app, keys("Ky"));
 
@@ -2508,7 +2506,7 @@ fn k_does_not_delete_a_threads_first_comment_on_github() {
     *github.threads.borrow_mut() = vec![pending_thread()];
     *github.pending.borrow_mut() = Some("R0".into());
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/Why new<enter>"));
+    ctx.update(&mut app, keys("RR/Why new<enter>"));
 
     ctx.update(&mut app, keys("Ky"));
 
@@ -2543,7 +2541,7 @@ fn the_help_lists_the_pr_keys_under_pr_on_a_prs_screen() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/new<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>"));
     ctx.resize(&mut app, &[HELP_FITS]);
 
     ctx.update(&mut app, keys(HELP));
@@ -2566,7 +2564,7 @@ fn the_help_lists_deleting_a_comment_under_pr_on_a_comment() {
     let github = setup(&ctx);
     *github.threads.borrow_mut() = vec![pending_thread()];
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/Why new<enter>"));
+    ctx.update(&mut app, keys("RR/Why new<enter>"));
     ctx.resize(&mut app, &[HELP_FITS]);
 
     ctx.update(&mut app, keys(HELP));
@@ -2592,7 +2590,7 @@ fn the_help_on_my_comment_says_i_replies_and_e_edits() {
     let github = setup(&ctx);
     *github.threads.borrow_mut() = vec![pending_thread()];
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/Why new<enter>"));
+    ctx.update(&mut app, keys("RR/Why new<enter>"));
     ctx.resize(&mut app, &[HELP_FITS]);
 
     ctx.update(&mut app, keys(HELP));
@@ -2653,7 +2651,7 @@ fn the_help_says_i_replies_on_someone_elses_comment() {
         &[("alice", "Why new?")],
     )];
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/Why new<enter>"));
+    ctx.update(&mut app, keys("RR/Why new<enter>"));
     ctx.resize(&mut app, &[HELP_FITS]);
 
     ctx.update(&mut app, keys(HELP));
@@ -2699,7 +2697,7 @@ fn a_comment_on_a_line_outside_githubs_diff_is_local_only() {
     let mut ctx = setup_clone!();
     let github = setup_wide_context(&ctx);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/line-15<enter>"));
+    ctx.update(&mut app, keys("RR/line-15<enter>"));
 
     ctx.update(&mut app, keys("ihello<ctrl+s>"));
 
@@ -2724,7 +2722,7 @@ fn a_comment_on_a_context_line_in_githubs_diff_is_a_draft() {
     let mut ctx = setup_clone!();
     let github = setup_wide_context(&ctx);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/line-13<enter>"));
+    ctx.update(&mut app, keys("RR/line-13<enter>"));
 
     ctx.update(&mut app, keys("ihello<ctrl+s>"));
 
@@ -2745,7 +2743,7 @@ fn p_does_not_put_a_comment_github_cant_place_in_the_draft_review() {
     let mut app = init_app(&mut ctx, &github);
     ctx.update(
         &mut app,
-        keys("OO/line-15<enter>ihello<ctrl+s>/hello<enter>"),
+        keys("RR/line-15<enter>ihello<ctrl+s>/hello<enter>"),
     );
 
     ctx.update(&mut app, keys("p"));
@@ -2772,7 +2770,7 @@ fn os_keeps_a_draft_thread_github_cant_take_local_only_and_posts_the_rest() {
     let mut app = init_app(&mut ctx, &github);
     ctx.update(
         &mut app,
-        keys("OO/line-13<enter>ione<ctrl+s>/line-11<enter>itwo<ctrl+s>"),
+        keys("RR/line-13<enter>ione<ctrl+s>/line-11<enter>itwo<ctrl+s>"),
     );
     // The first thread on line 15, where it would be had the code moved.
     let path = feature_review_file(&ctx);
@@ -2783,7 +2781,7 @@ fn os_keeps_a_draft_thread_github_cant_take_local_only_and_posts_the_rest() {
     fs::write(&path, serde_json::to_string_pretty(&file).unwrap()).unwrap();
     ctx.update(&mut app, keys("gr"));
 
-    ctx.update(&mut app, keys("Os"));
+    ctx.update(&mut app, keys("Rs"));
 
     assert_eq!(
         *github.posted.borrow(),
@@ -2817,7 +2815,7 @@ fn with_two_threads(ctx: &mut TestContext) -> App {
     let mut app = init_app(ctx, &github);
     ctx.update(
         &mut app,
-        keys("OO/new<enter>ion new<ctrl+s>/old<enter>ion old<ctrl+s>"),
+        keys("RR/new<enter>ion new<ctrl+s>/old<enter>ion old<ctrl+s>"),
     );
     // `i` on my own comment edits it, so the reply is an agent's.
     let file: serde_json::Value = serde_json::from_str(
@@ -2854,7 +2852,7 @@ fn o_t_shows_the_prs_threads() {
     let mut ctx = setup_clone!();
     let mut app = with_two_threads(&mut ctx);
 
-    ctx.update(&mut app, keys("Ot"));
+    ctx.update(&mut app, keys("Rt"));
 
     let screen = ctx.redact_buffer();
     assert!(screen.contains("lines.txt:2"), "{screen}");
@@ -2871,7 +2869,7 @@ fn typing_in_the_thread_view_narrows_it() {
     let mut ctx = setup_clone!();
     let mut app = with_two_threads(&mut ctx);
 
-    ctx.update(&mut app, keys("Otdrafts"));
+    ctx.update(&mut app, keys("Rtdrafts"));
 
     let screen = ctx.redact_buffer();
     assert!(screen.contains("on new"), "{screen}");
@@ -2885,7 +2883,7 @@ fn enter_in_the_thread_view_goes_to_the_thread_in_the_diff() {
     let mut app = with_two_threads(&mut ctx);
     ctx.update(&mut app, keys("gg"));
 
-    ctx.update(&mut app, keys("Otold<enter>"));
+    ctx.update(&mut app, keys("Rtold<enter>"));
 
     let screen = ctx.redact_buffer();
     assert!(screen.contains("added: added.txt"), "{screen}");
@@ -2900,7 +2898,7 @@ fn right_in_the_thread_view_goes_to_the_thread_in_its_folded_file() {
     ctx.update(&mut app, keys("gg/lines.txt<enter><tab>gg"));
     assert!(!ctx.redact_buffer().contains("on new"));
 
-    ctx.update(&mut app, keys("Otdrafts<right>"));
+    ctx.update(&mut app, keys("Rtdrafts<right>"));
 
     let screen = ctx.redact_buffer();
     assert!(cursor_rows(&ctx).contains("on new"), "{screen}");
@@ -2912,7 +2910,7 @@ fn esc_in_the_thread_view_clears_the_filter_then_closes_it() {
     let mut ctx = setup_clone!();
     let mut app = with_two_threads(&mut ctx);
 
-    ctx.update(&mut app, keys("Otdrafts<esc>"));
+    ctx.update(&mut app, keys("Rtdrafts<esc>"));
     let screen = ctx.redact_buffer();
     assert!(screen.contains("on old"), "{screen}");
     assert!(!screen.contains("added: added.txt"), "{screen}");
@@ -2931,7 +2929,7 @@ fn a_branch_ahead_of_its_pr_says_so_and_how_to_push() {
     commit(&ctx.dir, "more.txt", "more\n");
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = screen_text(&ctx);
     assert!(
@@ -2954,7 +2952,7 @@ fn pr_warning_is_styled_yellow_with_a_blank_line_before_the_diff() {
     commit(&ctx.dir, "more.txt", "more\n");
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     assert_eq!(cell(&ctx, "Your local branch", 'Y').fg, Color::Yellow);
     let buffer = ctx.redact_buffer();
@@ -2976,7 +2974,7 @@ fn clicking_a_files_viewed_checkbox_toggles_it() {
     ctx.config().general.mouse_support = true;
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let buffer = ctx.redact_buffer();
     let file_row = buffer
@@ -3003,9 +3001,9 @@ fn clicking_a_files_viewed_checkbox_toggles_it() {
 fn alt_up_in_the_thread_view_gives_the_filter_typed_before() {
     let mut ctx = setup_clone!();
     let mut app = with_two_threads(&mut ctx);
-    ctx.update(&mut app, keys("Otold<enter>"));
+    ctx.update(&mut app, keys("Rtold<enter>"));
 
-    ctx.update(&mut app, keys("Ot<alt+up>"));
+    ctx.update(&mut app, keys("Rt<alt+up>"));
 
     assert_eq!(ctx.prompt_line(), "Threads: old|");
     let screen = ctx.redact_buffer();
@@ -3022,7 +3020,7 @@ fn changing_the_context_keeps_the_cursor_on_its_comment() {
     let mut app = init_app(&mut ctx, &github);
     ctx.update(
         &mut app,
-        keys("OO/changed<enter>ihello<ctrl+s>/hello<enter>"),
+        keys("RR/changed<enter>ihello<ctrl+s>/hello<enter>"),
     );
     assert!(
         cursor_rows(&ctx).contains("hello"),
@@ -3048,14 +3046,14 @@ fn o_t_with_no_pr_on_screen_opens_the_current_branchs() {
     ctx.update(&mut app, keys("q"));
     assert!(!ctx.redact_buffer().contains("added: added.txt"));
 
-    ctx.update(&mut app, keys("Ot"));
+    ctx.update(&mut app, keys("Rt"));
     let screen = ctx.redact_buffer();
     assert!(screen.contains("on old"), "{screen}");
     assert!(!screen.contains("added: added.txt"), "{screen}");
 
     // Keys run out at the end of each update, which closes the view: it is opened again, from the
     // status screen, and the thread chosen in one update.
-    ctx.update(&mut app, keys("qOtold<enter>"));
+    ctx.update(&mut app, keys("qRtold<enter>"));
     let screen = ctx.redact_buffer();
     assert!(screen.contains("added: added.txt"), "{screen}");
     assert!(cursor_rows(&ctx).contains("on old"), "{screen}");
@@ -3067,7 +3065,7 @@ fn down_in_the_thread_view_moves_to_the_next_thread() {
     let mut ctx = setup_clone!();
     let mut app = with_two_threads(&mut ctx);
 
-    ctx.update(&mut app, keys("Ot<down><enter>"));
+    ctx.update(&mut app, keys("Rt<down><enter>"));
 
     assert!(
         cursor_rows(&ctx).contains("on old"),
@@ -3083,7 +3081,7 @@ fn os_after_the_pr_changed_moves_drafts_with_their_lines_and_posts_them() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/new<enter>ion new<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>ion new<ctrl+s>"));
     drop(app);
     // The PR changes on GitHub, and the branch here has the change.
     commit(&ctx.dir, "more.txt", "more\n");
@@ -3095,9 +3093,9 @@ fn os_after_the_pr_changed_moves_drafts_with_their_lines_and_posts_them() {
         ..Arc::into_inner(github).unwrap()
     });
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
-    ctx.update(&mut app, keys("Os"));
+    ctx.update(&mut app, keys("Rs"));
 
     assert_eq!(
         *github.posted.borrow(),
@@ -3116,7 +3114,7 @@ fn setup_ahead_of_github(ctx: &mut TestContext) -> (Arc<FakeGitHub>, App) {
     *github.head_from.borrow_mut() = Some(ctx.remote_dir.clone());
     commit(&ctx.dir, "more.txt", "more\n");
     let mut app = init_app(ctx, &github);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
     let screen = screen_text(ctx);
     assert!(
         screen.contains("has 1 commit that GitHub's PR #7 doesn't"),
@@ -3163,7 +3161,7 @@ fn os_ahead_of_github_offers_to_push_and_syncs_when_confirmed() {
     let remote_before = run(&ctx.remote_dir, &["git", "rev-parse", "feature"]);
 
     // Declining does not push or post.
-    ctx.update(&mut app, keys("Osn"));
+    ctx.update(&mut app, keys("Rsn"));
     assert_eq!(
         run(&ctx.remote_dir, &["git", "rev-parse", "feature"]),
         remote_before
@@ -3171,7 +3169,7 @@ fn os_ahead_of_github_offers_to_push_and_syncs_when_confirmed() {
     assert!(github.posted.borrow().is_empty());
 
     // Confirming pushes the branch and posts the draft comment.
-    ctx.update(&mut app, keys("Osy"));
+    ctx.update(&mut app, keys("Rsy"));
     assert_eq!(
         run(&ctx.remote_dir, &["git", "rev-parse", "feature"]).trim(),
         run(&ctx.dir, &["git", "rev-parse", "feature"]).trim()
@@ -3198,13 +3196,13 @@ fn os_behind_github_offers_to_fast_forward_and_syncs_when_confirmed() {
     *github.commits.borrow_mut() = 3;
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("Osn"));
+    ctx.update(&mut app, keys("Rsn"));
     assert_ne!(
         run(&ctx.dir, &["git", "rev-parse", "feature"]).trim(),
         github_head
     );
 
-    ctx.update(&mut app, keys("Osy"));
+    ctx.update(&mut app, keys("Rsy"));
     assert_eq!(
         run(&ctx.dir, &["git", "rev-parse", "feature"]).trim(),
         github_head
@@ -3230,7 +3228,7 @@ fn os_diverged_from_github_refuses_without_prompting() {
     });
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("Os"));
+    ctx.update(&mut app, keys("Rs"));
 
     let screen = screen_text(&ctx);
     assert!(!screen.contains("(y or n)"), "{screen}");
@@ -3244,7 +3242,7 @@ fn os_keeps_local_an_unpushable_draft_a_sync_stopped_posting() {
     let mut ctx = setup_clone!();
     let github = setup_wide_context(&ctx);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/line-13<enter>ione<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/line-13<enter>ione<ctrl+s>"));
     // On line 15, and posted part way.
     let path = feature_review_file(&ctx);
     let mut file: serde_json::Value =
@@ -3255,7 +3253,7 @@ fn os_keeps_local_an_unpushable_draft_a_sync_stopped_posting() {
     fs::write(&path, serde_json::to_string_pretty(&file).unwrap()).unwrap();
     ctx.update(&mut app, keys("gr"));
 
-    ctx.update(&mut app, keys("Os"));
+    ctx.update(&mut app, keys("Rs"));
 
     assert_eq!(*github.posted.borrow(), vec![]);
     let screen = screen_text(&ctx);
@@ -3279,9 +3277,9 @@ fn os_posting_only_a_reply_says_so() {
         &[("alice", "Why new?")],
     )];
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/alice<enter>isure<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/alice<enter>isure<ctrl+s>"));
 
-    ctx.update(&mut app, keys("Os"));
+    ctx.update(&mut app, keys("Rs"));
 
     let screen = screen_text(&ctx);
     assert!(
@@ -3322,7 +3320,7 @@ fn e_on_someone_elses_comment_says_it_cant_be_edited() {
     )];
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO/Why new<enter>e"));
+    ctx.update(&mut app, keys("RR/Why new<enter>e"));
 
     let screen = ctx.redact_buffer();
     assert!(
@@ -3347,7 +3345,7 @@ fn o_on_the_summary_after_sync_created_the_pr_opens_it() {
     let mut app = init_app(&mut ctx, &github);
     ctx.update(
         &mut app,
-        keys("OO/new<enter>ihello<ctrl+s>Os<enter><enter>"),
+        keys("RR/new<enter>ihello<ctrl+s>Rs<enter><enter>"),
     );
     assert_eq!(github.created.borrow().len(), 1, "{}", ctx.redact_buffer());
 
@@ -3368,7 +3366,7 @@ fn the_prs_number_links_to_it() {
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
     assert_eq!(cell(&ctx, "#7", '#').link.as_deref(), Some(PR_URL));
 
     ctx.update(&mut app, keys("q"));
@@ -3383,7 +3381,7 @@ fn a_merged_pr_says_so() {
     *github.state.borrow_mut() = crate::pr::github::PrState::Merged;
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
     let screen = screen_text(&ctx);
     assert!(screen.contains("#7 (merged)"), "{screen}");
 
@@ -3400,7 +3398,7 @@ fn opening_a_merged_pr_says_it_is_merged() {
     *github.state.borrow_mut() = crate::pr::github::PrState::Merged;
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = screen_text(&ctx);
     assert!(screen.contains("#7 is merged."), "{screen}");
@@ -3413,9 +3411,9 @@ fn opening_a_merged_pr_again_doesnt_say_it_again() {
     let github = setup(&ctx);
     *github.state.borrow_mut() = crate::pr::github::PrState::Merged;
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OOq"));
+    ctx.update(&mut app, keys("RRq"));
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = screen_text(&ctx);
     assert!(!screen.contains("#7 is merged."), "{screen}");
@@ -3428,7 +3426,7 @@ fn opening_an_open_pr_doesnt_say_its_state() {
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = screen_text(&ctx);
     assert!(!screen.contains("#7 is"), "{screen}");
@@ -3441,7 +3439,7 @@ fn i_on_a_merged_pr_asks_before_the_box_opens() {
     let github = setup(&ctx);
     *github.state.borrow_mut() = crate::pr::github::PrState::Merged;
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/new<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>"));
 
     ctx.update(&mut app, keys("i"));
     let screen = screen_text(&ctx);
@@ -3462,7 +3460,7 @@ fn y_on_a_merged_pr_opens_the_box_and_it_asks_only_once() {
     let github = setup(&ctx);
     *github.state.borrow_mut() = crate::pr::github::PrState::Merged;
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/new<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>"));
 
     ctx.update(&mut app, keys("iy"));
     let screen = screen_text(&ctx);
@@ -3482,7 +3480,7 @@ fn e_on_a_closed_pr_asks_before_the_box_opens() {
     *github.state.borrow_mut() = crate::pr::github::PrState::Closed;
     *github.threads.borrow_mut() = vec![pending_thread()];
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/Why new<enter>"));
+    ctx.update(&mut app, keys("RR/Why new<enter>"));
 
     ctx.update(&mut app, keys("e"));
     let screen = screen_text(&ctx);
@@ -3502,7 +3500,7 @@ fn i_on_an_open_pr_opens_the_box_without_asking() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/new<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>"));
 
     ctx.update(&mut app, keys("i"));
 
@@ -3523,10 +3521,10 @@ fn syncing_a_merged_pr_says_it_is_merged() {
         &[("alice", "Why new?")],
     )];
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/alice<enter>isure<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/alice<enter>isure<ctrl+s>"));
     *github.state.borrow_mut() = crate::pr::github::PrState::Merged;
 
-    ctx.update(&mut app, keys("Os"));
+    ctx.update(&mut app, keys("Rs"));
 
     let screen = screen_text(&ctx);
     assert!(
@@ -3545,7 +3543,7 @@ fn a_force_push_waits_for_github_to_have_the_commit_pushed() {
     run(&ctx.dir, &["git", "push", "-q", "-u", "origin", "feature"]);
     *github.head_from.borrow_mut() = Some(ctx.remote_dir.clone());
     let mut app = init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
     let before = run(&ctx.dir, &["git", "rev-parse", "feature"])
         .trim()
         .to_owned();

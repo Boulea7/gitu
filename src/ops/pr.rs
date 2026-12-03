@@ -7,7 +7,7 @@ use crate::{
     Res,
     app::{App, KeyUse, PromptParams, State},
     error::Error,
-    git::{self, diff::Diff},
+    git::diff::Diff,
     item_data::ItemData,
     picker::{PickerData, PickerItem, PickerState},
     pr::{
@@ -29,40 +29,58 @@ use std::{
     sync::{Arc, mpsc},
 };
 
-const NO_REVIEW: &str = "No review here: O O opens one";
+const NO_REVIEW: &str = "No review here: R R opens one";
 const NOT_ON_GITHUB: &str = "This PR's comments are not on GitHub";
 const PR_NOT_ON_GITHUB: &str = "This PR is not on GitHub";
 
-/// Open the current branch's PR: its local PR, linked to its GitHub PR if it has one (see
-/// [`LocalBackend::new`]). Nothing is checked out.
+/// Open a review: DWIM on commit row(s) (`C~1..C` for one commit, `oldest~1..newest` for a visual
+/// selection of commits), or else the current branch's review (`<base>..HEAD`).
 pub(crate) struct PrCurrent;
 impl OpTrait for PrCurrent {
     fn get_action(&self, _target: &ItemData) -> Option<Action> {
-        Some(Rc::new(|app, term| open_current(app, term, None)))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "current".into()
-    }
-}
-
-pub(crate) struct PrOther;
-impl OpTrait for PrOther {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
         Some(Rc::new(|app, term| {
-            let selector = app.prompt(
-                term,
-                &PromptParams {
-                    prompt: "PR number or URL".into(),
-                    ..Default::default()
-                },
-            )?;
-            open_pr(app, term, Some(&selector))
+            let selected = app.screen().selected_items();
+            let commit_oids: Vec<&str> = selected
+                .iter()
+                .filter_map(|item| match &item.data {
+                    ItemData::Commit { oid, .. } => Some(oid.as_str()),
+                    _ => None,
+                })
+                .collect();
+            if !commit_oids.is_empty() && commit_oids.len() == selected.len() {
+                let repo = app.state.repo()?;
+                let head = git2::Oid::from_str(commit_oids[0])
+                    .map_err(|e| Error::LocalPr(format!("Invalid commit hash: {e}")))?;
+                let oldest_oid = git2::Oid::from_str(commit_oids[commit_oids.len() - 1])
+                    .map_err(|e| Error::LocalPr(format!("Invalid commit hash: {e}")))?;
+                let merge_base = repo
+                    .find_commit(oldest_oid)
+                    .map_err(|e| Error::LocalPr(format!("Couldn't find commit: {e}")))?
+                    .parent_id(0)
+                    .map_err(|_| {
+                        Error::LocalPr("Couldn't review root commit: it has no parent".to_owned())
+                    })?;
+                let local =
+                    match LocalBackend::stored(Rc::clone(&repo), Arc::clone(&app.state.github))? {
+                        Some(local) => local,
+                        None => {
+                            LocalBackend::for_current_branch(repo, Arc::clone(&app.state.github))?
+                        }
+                    };
+                show_pr_at(
+                    app,
+                    term,
+                    Rc::new(local),
+                    Some(local::Version { head, merge_base }),
+                )?;
+                return Ok(());
+            }
+            open_current(app, term, None)
         }))
     }
 
     fn display(&self, _state: &State) -> String {
-        "check out other".into()
+        "review".into()
     }
 }
 
@@ -141,169 +159,7 @@ impl OpTrait for PrToggleWalkthrough {
     }
 }
 
-/// Explicitly record a review checkpoint: on a commit row (e.g. in the log view), marks that
-/// commit; on a review screen, marks the review's current head commit.
-pub(crate) struct PrCheckpoint;
-impl OpTrait for PrCheckpoint {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
-        let commit_oid = match target {
-            ItemData::Commit { oid, .. } => Some(oid.clone()),
-            _ => None,
-        };
-        Some(Rc::new(move |app, _term| {
-            if let Some(ref commit_oid) = commit_oid {
-                let repo = app.state.repo()?;
-                let local =
-                    match LocalBackend::stored(Rc::clone(&repo), Arc::clone(&app.state.github))? {
-                        Some(local) => local,
-                        None => {
-                            LocalBackend::for_current_branch(repo, Arc::clone(&app.state.github))?
-                        }
-                    };
-                let oid = local.set_checkpoint_at(Some(commit_oid))?;
-                for screen in &app.state.screens {
-                    if let Some(pr) = screen.threads.as_ref().and_then(|t| t.pr()) {
-                        *pr.last_reviewed.borrow_mut() = Some(oid);
-                    }
-                }
-                app.display_info(format!(
-                    "Checkpoint set at {}",
-                    pr::walkthrough::short_oid(oid)
-                ));
-                return Ok(());
-            }
-            let Some(threads) = app.screen().threads.clone() else {
-                app.display_error(NO_REVIEW);
-                return Ok(());
-            };
-            let Some(pr) = threads.pr() else {
-                app.display_error(NO_REVIEW);
-                return Ok(());
-            };
-            let Some(local) = pr.backend.as_local() else {
-                app.display_error("Checkpoints are only supported on local reviews");
-                return Ok(());
-            };
-            let oid = local.set_checkpoint()?;
-            *pr.last_reviewed.borrow_mut() = Some(oid);
-            if pr.view.get() == pr::PrView::SinceReviewed {
-                pr.view.set(pr::PrView::Full);
-                app.screen_mut().refresh()?;
-            }
-            app.display_info(format!(
-                "Checkpoint set at {}",
-                pr::walkthrough::short_oid(oid)
-            ));
-            Ok(())
-        }))
-    }
-
-    fn is_target_op(&self) -> bool {
-        true
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "mark reviewed".into()
-    }
-}
-
-/// Toggle between the full PR diff and changes since the last review checkpoint
-/// (`last_reviewed..HEAD`).
-pub(crate) struct PrSinceReviewed;
-impl OpTrait for PrSinceReviewed {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
-        Some(Rc::new(|app, _term| {
-            let Some(threads) = app.screen().threads.clone() else {
-                app.display_error(NO_REVIEW);
-                return Ok(());
-            };
-            let Some(pr) = threads.pr() else {
-                app.display_error(NO_REVIEW);
-                return Ok(());
-            };
-            if pr.view.get() == pr::PrView::SinceReviewed {
-                pr.view.set(pr::PrView::Full);
-            } else {
-                threads.reread_threads()?;
-                let Some(last) = *pr.last_reviewed.borrow() else {
-                    app.display_error("No review checkpoint set: O m marks one");
-                    return Ok(());
-                };
-                if pr.since_reviewed_range().is_none() {
-                    app.display_info(format!(
-                        "No commits since last reviewed ({})",
-                        pr::walkthrough::short_oid(last)
-                    ));
-                    return Ok(());
-                }
-                pr.view.set(pr::PrView::SinceReviewed);
-            }
-            app.screen_mut().refresh()?;
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "since reviewed".into()
-    }
-}
-
-/// Clear all walkthrough chapters on the PR and return to the standard diff.
-pub(crate) struct PrClearWalkthrough;
-impl OpTrait for PrClearWalkthrough {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
-        Some(Rc::new(|app, _term| {
-            let Some(threads) = app.screen().threads.clone() else {
-                app.display_error(NO_REVIEW);
-                return Ok(());
-            };
-            let Some(pr) = threads.pr() else {
-                app.display_error(NO_REVIEW);
-                return Ok(());
-            };
-            let Some(local) = pr.backend.as_local() else {
-                app.display_error("Walkthroughs are only supported on local PRs");
-                return Ok(());
-            };
-            let removed = local.clear_walkthroughs(None)?;
-            pr.walkthroughs.borrow_mut().clear();
-            if pr.view.get() == pr::PrView::Walkthrough {
-                pr.view.set(pr::PrView::Full);
-                app.screen_mut().refresh()?;
-            }
-            app.display_info(format!("Cleared {removed} walkthrough chapter(s)"));
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "clear walkthrough".into()
-    }
-}
-
-/// Check out the GitHub PR `selector` refers to, and open it as `O O` opens the current branch's.
-/// Uncommitted changes stop it, rather than being carried onto the PR's branch.
-fn open_pr(app: &mut App, term: &mut Term, selector: Option<&str>) -> Res<()> {
-    let repo = app.state.repo()?;
-    let workdir = repo.workdir().ok_or(Error::NoRepoWorkdir)?;
-    let uncommitted = git::status(workdir)?
-        .files
-        .iter()
-        .any(|file| file.status_code != ['?', '?']);
-    if uncommitted {
-        return Err(Error::PrCheckoutDirty);
-    }
-
-    let github = Arc::clone(&app.state.github);
-    let pr = github.pr(selector)?;
-    app.run_cmd(term, &[], github.checkout(&pr))?;
-    open_current(app, term, Some(pr.number))
-}
-
-/// Open the current branch's PR, which must be linked to the GitHub PR `expected` if given: its
-/// reviews are fetched from GitHub if it is linked, and a PR not checked against GitHub says so.
-/// A PR opened before is drawn as last fetched while GitHub is asked for it, unless it is to be
-/// `expected`'s, as GitHub was just asked for that.
+/// Open the current branch's review, which must be linked to the GitHub PR `expected` if given.
 pub(crate) fn open_current(app: &mut App, term: &mut Term, expected: Option<u64>) -> Res<()> {
     let repo = app.state.repo()?;
     if expected.is_none()
@@ -666,9 +522,18 @@ fn show_threads(app: &mut App, term: &mut Term) -> Res<()> {
     Ok(())
 }
 
-/// Open a screen with the diff of the PR `backend` is for, with its checkboxes and threads.
+/// Open a screen with the diff of the review `backend` is for, with its checkboxes and threads.
 fn show_pr(app: &mut App, term: &mut Term, backend: Rc<dyn PrBackend>) -> Res<Rc<OpenThreads>> {
-    let pr = Rc::new(OpenThreads::for_pr(backend)?);
+    show_pr_at(app, term, backend, None)
+}
+
+fn show_pr_at(
+    app: &mut App,
+    term: &mut Term,
+    backend: Rc<dyn PrBackend>,
+    version_override: Option<local::Version>,
+) -> Res<Rc<OpenThreads>> {
+    let pr = Rc::new(OpenThreads::for_pr_at(backend, version_override)?);
     let pr_state = pr.pr().expect("for_pr sets PrState");
     let repo = app.state.repo()?;
 
@@ -1169,14 +1034,10 @@ impl OpTrait for ToggleLocalOnly {
 
 /// Built-in canned agent prompts offered by `@@` (and bindable via `feature-key`). Any
 /// user-defined `agent-prompt` with the same name overrides the built-in.
-const BUILTIN_PROMPTS: [(&str, &str); 3] = [
+const BUILTIN_PROMPTS: [(&str, &str); 2] = [
     (
         "walkthrough",
         "Write a guided walkthrough of {range} using `delta tui review walkthrough set`. Start with a gentle overview of why the change exists, order steps by narrative flow, keep each step's explanation short and lucid (1-2 plain sentences — explain the idea, don't list every symbol visible in the diff), orient the reader in the call graph, and cover every +/- line exactly once.",
-    ),
-    (
-        "walkthrough-since-reviewed",
-        "Write a short, lucid follow-up walkthrough chapter covering changes since my last review checkpoint ({range}) using `delta tui review walkthrough set --since-reviewed`.",
     ),
     (
         "review",
@@ -1269,15 +1130,8 @@ fn expand_prompt_placeholders(
     let mut out = if let (Some(local), Some(pr_state)) = (threads.backend.as_local(), threads.pr())
         && let Some(version) = pr_state.version.get()
     {
-        let (range, from_oid) = if pr_state.view.get() == pr::PrView::SinceReviewed
-            && let (Some(r), Some(last)) = (
-                pr_state.since_reviewed_range(),
-                *pr_state.last_reviewed.borrow(),
-            ) {
-            (r, last)
-        } else {
-            (version.range(), version.merge_base)
-        };
+        let range = version.range();
+        let from_oid = version.merge_base;
         template
             .replace("{range}", &range)
             .replace("{from}", &from_oid.to_string())

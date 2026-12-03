@@ -155,17 +155,17 @@ pub(crate) fn stash_apply_default() {
 
 #[test]
 pub(crate) fn stash_drop_prompt() {
-    snapshot!(setup_two_stashes(setup_clone!()), "zk");
+    snapshot!(setup_two_stashes(setup_clone!()), "zK");
 }
 
 #[test]
 pub(crate) fn stash_drop() {
-    snapshot!(setup_two_stashes(setup_clone!()), "zk1<enter>");
+    snapshot!(setup_two_stashes(setup_clone!()), "zK1<enter>");
 }
 
 #[test]
 pub(crate) fn stash_drop_default() {
-    snapshot!(setup_two_stashes(setup_clone!()), "zk<enter>");
+    snapshot!(setup_two_stashes(setup_clone!()), "zK<enter>");
 }
 
 fn setup_stash_for_patch_apply(ctx: TestContext) -> TestContext {

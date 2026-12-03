@@ -20,6 +20,6 @@ expression: ctx.redact_buffer()
  w          worktree                                                            |
  x          keeping index                                                       |
  p          pop                                                                 |
- k          drop                                                                |
+ K          drop                                                                |
  q/esc/left Quit/Close                                                          |
 styles_hash: 8d5f89eb203e6c0d

@@ -89,8 +89,6 @@ pub(crate) enum PrView {
     /// Standard full PR diff (`base...head`).
     #[default]
     Full,
-    /// Inter-iteration diff since the explicit review checkpoint (`last_reviewed..head`).
-    SinceReviewed,
     /// Guided walkthrough view (latest chapter open, past chapters folded above it).
     Walkthrough,
 }
@@ -115,11 +113,9 @@ pub(crate) struct PrState {
     /// The git command the PR's screen shows its diff with, whose range [`OpenThreads::repin`]
     /// keeps at `version`.
     pub git: RefCell<Option<Rc<RefCell<crate::calling_process::GitCommand>>>>,
-    /// Which view of the PR is currently active.
+    /// Which view of the review is currently active.
     pub view: std::cell::Cell<PrView>,
-    /// The explicit review checkpoint commit OID, if set on a local PR.
-    pub last_reviewed: RefCell<Option<git2::Oid>>,
-    /// Guided walkthrough chapters attached to this PR, oldest first.
+    /// Guided walkthrough chapters attached to this review, oldest first.
     pub walkthroughs: RefCell<Vec<walkthrough::Walkthrough>>,
 }
 
@@ -159,11 +155,6 @@ impl PrState {
         version: Option<local::Version>,
         threads: &[Thread],
     ) -> Res<Self> {
-        let last_reviewed = backend
-            .as_local()
-            .map(local::LocalBackend::last_reviewed)
-            .transpose()?
-            .flatten();
         let walkthroughs = backend
             .as_local()
             .map(local::LocalBackend::walkthroughs)
@@ -174,13 +165,8 @@ impl PrState {
                 .last()
                 .is_some_and(|w| w.to_oid == v.head.to_string())
         });
-        let has_unreviewed_since_checkpoint = last_reviewed
-            .zip(version)
-            .is_some_and(|(last, v)| last != v.head);
         let initial_view = if has_fresh_walkthrough {
             PrView::Walkthrough
-        } else if has_unreviewed_since_checkpoint {
-            PrView::SinceReviewed
         } else {
             PrView::Full
         };
@@ -194,7 +180,6 @@ impl PrState {
             summary: RefCell::new(backend.summary()?),
             asking: std::cell::Cell::new(false),
             view: std::cell::Cell::new(initial_view),
-            last_reviewed: RefCell::new(last_reviewed),
             walkthroughs: RefCell::new(walkthroughs),
             backend,
         })
@@ -206,20 +191,13 @@ impl PrState {
         *self.out_of_step.borrow_mut() = out_of_step(self.backend.as_ref())?;
         *self.summary.borrow_mut() = self.backend.summary()?;
         if let Some(local) = self.backend.as_local() {
-            *self.last_reviewed.borrow_mut() = local.last_reviewed()?;
             *self.walkthroughs.borrow_mut() = local.walkthroughs()?;
         }
         Ok(())
     }
 
-    /// The `last_reviewed..head` git diff range when a checkpoint is set and differs from HEAD.
-    pub fn since_reviewed_range(&self) -> Option<String> {
-        let last = (*self.last_reviewed.borrow())?;
-        let head = self.version.get()?.head;
-        (last != head).then(|| format!("{last}..{head}"))
-    }
-
-    /// What to give `git diff` for the PR's diff: a local PR's in the commits it was last read in.
+    /// What to give `git diff` for the review's diff: its pinned [`Version`] when local, otherwise
+    /// the backend's.
     pub fn diff_range(&self) -> Res<String> {
         match self.version.get() {
             Some(version) => Ok(version.range()),
@@ -699,30 +677,8 @@ pub(crate) mod cli {
                 let pr = pr_by(repo, Arc::clone(&github), head, base, &None, &None)?;
                 pr.fetch(&github_backend(&pr, github)?)
             }
-            ReviewCommand::Checkpoint {
-                rev,
-                clear,
-                head,
-                base,
-            } => {
-                let pr = pr_by(repo, Arc::clone(&github), head, base, &None, &None)?;
-                if *clear {
-                    pr.clear_checkpoint()?;
-                    writeln!(out, "Checkpoint cleared")
-                        .map_err(|e| Error::LocalPr(format!("Couldn't print the result: {e}")))
-                } else {
-                    let oid = pr.set_checkpoint_at(rev.as_deref())?;
-                    writeln!(
-                        out,
-                        "Checkpoint set at {}",
-                        super::walkthrough::short_oid(oid)
-                    )
-                    .map_err(|e| Error::LocalPr(format!("Couldn't print the result: {e}")))
-                }
-            }
             ReviewCommand::Walkthrough { command } => match command {
                 crate::cli::WalkthroughCommand::Set {
-                    since_reviewed,
                     from,
                     file,
                     agent,
@@ -746,12 +702,8 @@ pub(crate) mod cli {
                             Error::LocalPr(format!("Invalid walkthrough manifest JSON: {e}"))
                         })?;
                     let pr = pr_by(repo, Arc::clone(&github), head, base, &None, &None)?;
-                    let (chapter_num, chapter) = pr.set_walkthrough(
-                        from.as_deref(),
-                        *since_reviewed,
-                        manifest,
-                        agent.clone(),
-                    )?;
+                    let (chapter_num, chapter) =
+                        pr.set_walkthrough(from.as_deref(), manifest, agent.clone())?;
                     let from_short = &chapter.from_oid[..chapter.from_oid.len().min(7)];
                     let to_short = &chapter.to_oid[..chapter.to_oid.len().min(7)];
                     writeln!(

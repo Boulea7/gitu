@@ -482,18 +482,6 @@ impl Source {
                         }
                         .start(config, repo, params);
                     }
-                    crate::pr::PrView::SinceReviewed => {
-                        let mut since_git = git.borrow().clone();
-                        if let (Ok(full_range), Some(since_range)) =
-                            (pr_state.diff_range(), pr_state.since_reviewed_range())
-                        {
-                            since_git.replace_arg(&full_range, &since_range);
-                        }
-                        return Source::Live {
-                            git: Rc::new(RefCell::new(since_git)),
-                        }
-                        .start(config, repo, params);
-                    }
                     crate::pr::PrView::Walkthrough => {
                         let repo = repo.ok_or(Error::NoRepoWorkdir)?;
                         let chapters = pr_state.walkthroughs.borrow().clone();

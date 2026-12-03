@@ -26,7 +26,7 @@ fn there_are_no_pr_keys() {
 
     drop(app);
     let mut app = init_app_off(&mut ctx);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
     let screen = ctx.redact_buffer();
     assert!(!screen.contains("added: added.txt"), "{screen}");
 }

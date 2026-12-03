@@ -113,13 +113,9 @@ pub(crate) enum Op {
     PushToElsewhere,
     PrCurrent,
     PrOpenOnGithub,
-    PrOther,
     PrSync,
     PrThreads,
     PrToggleWalkthrough,
-    PrCheckpoint,
-    PrSinceReviewed,
-    PrClearWalkthrough,
     ToggleViewed,
     ToggleLocalOnly,
     ShowOnGithub,
@@ -269,15 +265,11 @@ impl Op {
             Op::PushToPushRemote => "Pushing to the push remote",
             Op::PushToUpstream => "Pushing to the upstream",
             Op::PushToElsewhere => "Pushing",
-            Op::PrCurrent => "Opening the current branch's PR",
+            Op::PrCurrent => "Opening the review",
             Op::PrOpenOnGithub => "Opening GitHub",
-            Op::PrOther => "Checking out and opening a GitHub PR",
             Op::PrSync => "Syncing with GitHub",
-            Op::PrThreads => "Showing the PR's threads",
+            Op::PrThreads => "Showing the review's threads",
             Op::PrToggleWalkthrough => "Switching walkthrough view",
-            Op::PrCheckpoint => "Setting review checkpoint",
-            Op::PrSinceReviewed => "Switching since-reviewed diff",
-            Op::PrClearWalkthrough => "Clearing walkthroughs",
             Op::ToggleViewed => "Setting the Viewed checkbox on GitHub",
             Op::ToggleLocalOnly => "Moving the comment",
             Op::ShowOnGithub => "Opening GitHub",
@@ -401,17 +393,13 @@ impl Op {
             Op::PushToPushRemote => "Push to the push remote",
             Op::PushToUpstream => "Push to the upstream",
             Op::PushToElsewhere => "Push to a branch you choose",
-            Op::PrCurrent => "Open the current branch's review",
+            Op::PrCurrent => "Open a review of the commit/range under the cursor, or the current branch",
             Op::PrOpenOnGithub => "Open the PR on GitHub",
-            Op::PrOther => "Check out a GitHub PR you choose by number or URL, and open it",
             Op::PrSync => {
                 "Sync this review with GitHub: offer to push or pull if needed, post your draft comments, and fetch its reviews"
             }
             Op::PrThreads => "Show the review's threads, narrowed as you type, and go to one",
             Op::PrToggleWalkthrough => "Toggle between the review's walkthrough and standard diff",
-            Op::PrCheckpoint => "Mark the review's current commit as reviewed (checkpoint)",
-            Op::PrSinceReviewed => "Toggle between the full review diff and changes since last reviewed",
-            Op::PrClearWalkthrough => "Clear walkthrough chapters on the review",
             Op::ToggleViewed => "Tick or untick the PR file's Viewed checkbox on GitHub",
             Op::ToggleLocalOnly => {
                 "Move the comment between your draft review, which sync posts, and local-only"
@@ -560,7 +548,6 @@ impl Op {
             | Op::PushToPushRemote
             | Op::PushToUpstream
             | Op::PushToElsewhere
-            | Op::PrOther
             | Op::PrSync
             | Op::RebaseAbort
             | Op::RebaseContinue
@@ -658,13 +645,9 @@ impl Op {
             Op::PushToElsewhere => Box::new(push::PushToElsewhere),
             Op::PrCurrent => Box::new(pr::PrCurrent),
             Op::PrOpenOnGithub => Box::new(pr::PrOpenOnGithub),
-            Op::PrOther => Box::new(pr::PrOther),
             Op::PrSync => Box::new(pr::PrSync),
             Op::PrThreads => Box::new(pr::PrThreads),
             Op::PrToggleWalkthrough => Box::new(pr::PrToggleWalkthrough),
-            Op::PrCheckpoint => Box::new(pr::PrCheckpoint),
-            Op::PrSinceReviewed => Box::new(pr::PrSinceReviewed),
-            Op::PrClearWalkthrough => Box::new(pr::PrClearWalkthrough),
             Op::ToggleViewed => Box::new(pr::ToggleViewed),
             Op::ToggleLocalOnly => Box::new(pr::ToggleLocalOnly),
             Op::ShowOnGithub => Box::new(pr::ShowOnGithub),

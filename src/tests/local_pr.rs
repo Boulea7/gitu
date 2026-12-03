@@ -51,7 +51,7 @@ fn oo_opens_the_branch_against_main() {
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(screen.contains("lines.txt"), "{screen}");
@@ -68,7 +68,7 @@ fn oo_on_main_says_there_is_nothing_to_review() {
     run(&ctx.dir, &["git", "checkout", "main"]);
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(
@@ -82,11 +82,11 @@ fn a_ticked_file_stays_ticked_when_the_pr_is_opened_again() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/added.txt<enter>x"));
+    ctx.update(&mut app, keys("RR/added.txt<enter>x"));
     assert!(line_with(&ctx, "added.txt").contains("[x]"));
 
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     assert!(line_with(&ctx, "added.txt").contains("[x]"));
     assert!(line_with(&ctx, "lines.txt").contains("[ ]"));
@@ -97,7 +97,7 @@ fn x_unticks_a_ticked_file() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/added.txt<enter>x"));
+    ctx.update(&mut app, keys("RR/added.txt<enter>x"));
 
     ctx.update(&mut app, keys("x"));
 
@@ -109,7 +109,7 @@ fn a_ticked_file_changed_since_shows_as_changed() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/added.txt<enter>x"));
+    ctx.update(&mut app, keys("RR/added.txt<enter>x"));
 
     commit(&ctx.dir, "added.txt", "added\nmore\n");
     ctx.update(&mut app, keys("gr"));
@@ -122,7 +122,7 @@ fn ticks_are_shared_by_the_repositorys_worktrees() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/added.txt<enter>x"));
+    ctx.update(&mut app, keys("RR/added.txt<enter>x"));
     // `feature` can be checked out in only one worktree at a time.
     run(&ctx.dir, &["git", "checkout", "main"]);
     let worktree = ctx.dir.parent().unwrap().join("feature-worktree");
@@ -139,7 +139,7 @@ fn ticks_are_shared_by_the_repositorys_worktrees() {
     );
 
     let mut app = init_app_at(&mut ctx, worktree);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     assert!(line_with(&ctx, "added.txt").contains("[x]"));
 }
@@ -159,7 +159,7 @@ fn ctrl_s_adds_a_comment_on_the_line_to_a_draft_review() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello"));
 
     ctx.update(&mut app, keys("<ctrl+s>"));
 
@@ -182,10 +182,10 @@ fn a_comment_is_there_when_the_pr_is_opened_again() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
 
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     let lines: Vec<&str> = screen.lines().collect();
@@ -213,7 +213,7 @@ fn i_on_my_agents_comment_replies_to_it_in_the_same_draft_review() {
     )
     .unwrap();
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     ctx.update(&mut app, keys("/agent \\[<enter>iand more<ctrl+s>"));
 
@@ -238,7 +238,7 @@ fn the_review_file_records_the_comment_and_the_lines_it_is_on() {
         .to_owned();
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
 
     let file = review_file(&ctx);
     let review = &file["reviews"][0];
@@ -265,10 +265,10 @@ fn a_comment_on_a_removed_line_is_shown_under_it() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/old<enter>igone<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/old<enter>igone<ctrl+s>"));
 
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     let lines: Vec<&str> = screen.lines().collect();
@@ -283,7 +283,7 @@ fn comments_are_shared_by_the_repositorys_worktrees() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
     run(&ctx.dir, &["git", "checkout", "main"]);
     let worktree = ctx.dir.parent().unwrap().join("feature-worktree");
     run(
@@ -299,7 +299,7 @@ fn comments_are_shared_by_the_repositorys_worktrees() {
     );
 
     let mut app = init_app_at(&mut ctx, worktree);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     assert!(
         ctx.redact_buffer().contains("hello"),
@@ -313,7 +313,7 @@ fn e_on_my_draft_comment_edits_it_in_the_box() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>/hello<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>/hello<enter>"));
 
     ctx.update(&mut app, keys("e"));
     let screen = ctx.redact_buffer();
@@ -339,7 +339,7 @@ fn k_deletes_a_draft_comment() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>/hello<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>/hello<enter>"));
 
     ctx.update(&mut app, keys("Ky"));
 
@@ -370,7 +370,7 @@ fn deleting_a_reply_keeps_the_rest_of_the_thread() {
     let mut app = init_app(&mut ctx);
     ctx.update(
         &mut app,
-        keys("OO/agent \\[<enter>iand more<ctrl+s>/and more<enter>"),
+        keys("RR/agent \\[<enter>iand more<ctrl+s>/and more<enter>"),
     );
 
     ctx.update(&mut app, keys("Ky"));
@@ -403,7 +403,7 @@ fn a_thread_follows_its_line_when_lines_are_added_above_it() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
 
     commit(&ctx.dir, "lines.txt", "top\nkeep\nnew\nkeep\n");
     ctx.update(&mut app, keys("gr"));
@@ -425,7 +425,7 @@ fn a_thread_whose_line_has_gone_is_outdated() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
 
     commit(&ctx.dir, "lines.txt", "keep\nnewer\nkeep\n");
     ctx.update(&mut app, keys("gr"));
@@ -441,7 +441,7 @@ fn a_thread_on_a_repeated_line_follows_the_one_with_its_surrounding_lines() {
     setup(&mut ctx);
     commit(&ctx.dir, "lines.txt", "keep\nnew\nkeep\nother\nnew\nend\n");
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>nihello<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>nihello<ctrl+s>"));
     assert!(
         line_after(&ctx, "+new", 1).contains("CI ["),
         "{}",
@@ -541,7 +541,7 @@ fn review_show_prints_each_thread_with_its_lines_and_comments() {
     let mut app = init_app(&mut ctx);
     ctx.update(
         &mut app,
-        keys("OO/agent \\[<enter>iand more<ctrl+s>/old<enter>igone<ctrl+s>"),
+        keys("RR/agent \\[<enter>iand more<ctrl+s>/old<enter>igone<ctrl+s>"),
     );
 
     let markdown = review_cli(&ctx.dir, &["show"]);
@@ -581,7 +581,7 @@ fn review_show_says_where_an_outdated_thread_was() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
     commit(&ctx.dir, "lines.txt", "keep\nnewer\nkeep\n");
 
     let markdown = review_cli(&ctx.dir, &["show"]);
@@ -597,7 +597,7 @@ fn review_show_reads_the_pr_given_by_head_and_base() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
     run(&ctx.dir, &["git", "checkout", "main"]);
 
     let markdown = review_cli(&ctx.dir, &["show", "--head", "feature", "--base", "main"]);
@@ -610,7 +610,7 @@ fn review_reply_with_an_agent_adds_the_reply_to_my_draft_review_with_its_name() 
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
     let thread = review_file(&ctx)["threads"][0]["id"]
         .as_str()
         .unwrap()
@@ -644,7 +644,7 @@ fn review_reply_prints_the_id_of_the_comment_it_adds() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
     let thread = review_file(&ctx)["threads"][0]["id"]
         .as_str()
         .unwrap()
@@ -665,7 +665,7 @@ fn review_reply_prints_the_id_of_the_comment_it_adds() {
 /// A thread with my comment in the draft review, and its id.
 fn thread_with_my_comment(ctx: &mut TestContext) -> String {
     let mut app = init_app(ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
     review_file(ctx)["threads"][0]["id"]
         .as_str()
         .unwrap()
@@ -846,7 +846,7 @@ fn review_reply_by_default_is_by_gits_user() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
     let thread = review_file(&ctx)["threads"][0]["id"]
         .as_str()
         .unwrap()
@@ -881,7 +881,7 @@ fn review_reply_that_is_empty_is_an_error() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
     let thread = review_file(&ctx)["threads"][0]["id"]
         .as_str()
         .unwrap()
@@ -936,7 +936,7 @@ fn review_comment_with_an_agent_starts_a_thread_in_my_draft_review() {
     assert_eq!(file["reviews"][0]["author"], "CI", "{file}");
     assert_eq!(file["reviews"][0]["state"], "draft", "{file}");
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
     assert!(
         line_after(&ctx, "+new", 0).contains("claude ["),
         "{}",
@@ -1056,7 +1056,7 @@ fn review_sync_creates_a_draft_pr_of_a_branch_on_github_when_there_is_none() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
     let github = github_at_head(&ctx);
     *github.has_pr.borrow_mut() = false;
 
@@ -1135,7 +1135,7 @@ fn os_on_a_branch_not_on_github_says_to_push_it_without_asking() {
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
 
-    ctx.update(&mut app, keys("Os"));
+    ctx.update(&mut app, keys("Rs"));
 
     let screen = super::pr::screen_text(&ctx);
     assert!(screen.contains("feature is not on GitHub"), "{screen}");
@@ -1188,7 +1188,7 @@ fn oo_on_a_branch_behind_its_pr_asks_before_opening() {
     let mut app = init_app(&mut ctx);
     app.state.github = github();
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
     let screen = super::pr::screen_text(&ctx);
     assert!(
         screen.contains(
@@ -1200,12 +1200,12 @@ fn oo_on_a_branch_behind_its_pr_asks_before_opening() {
 
     let mut app = init_app(&mut ctx);
     app.state.github = github();
-    ctx.update(&mut app, keys("OOn"));
+    ctx.update(&mut app, keys("RRn"));
     assert!(!ctx.redact_buffer().contains("added: added.txt"));
 
     let mut app = init_app(&mut ctx);
     app.state.github = github();
-    ctx.update(&mut app, keys("OOy"));
+    ctx.update(&mut app, keys("RRy"));
     let screen = ctx.redact_buffer();
     assert!(screen.contains("added: added.txt"), "{screen}");
 }
@@ -1224,7 +1224,7 @@ fn oo_on_a_branch_rebased_since_its_pr_says_so() {
         githubs.trim(),
     ));
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = super::pr::screen_text(&ctx);
     assert!(
@@ -1267,7 +1267,7 @@ fn oo_on_a_stale_branch_whose_github_pr_was_rebased_and_merged_says_so() {
     let github = Arc::new(FakeGitHub::new(new_main.trim(), rebased_github.trim()));
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = super::pr::screen_text(&ctx);
     assert!(
@@ -1285,7 +1285,7 @@ fn oo_on_a_stale_branch_whose_github_pr_was_rebased_and_merged_says_so() {
     *github.state.borrow_mut() = crate::pr::github::PrState::Merged;
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = super::pr::screen_text(&ctx);
     assert!(
@@ -1323,7 +1323,7 @@ fn oo_on_a_branch_rebased_onto_a_newer_base_has_only_the_branchs_commits() {
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::new(FakeGitHub::new(githubs_base.trim(), githubs_head.trim()));
 
-    ctx.update(&mut app, keys("OOy"));
+    ctx.update(&mut app, keys("RRy"));
 
     let screen = ctx.redact_buffer();
     assert!(!screen.contains("Other Person"), "{screen}");
@@ -1372,7 +1372,7 @@ fn oo_on_a_pr_at_a_commit_not_here_says_to_fetch() {
         &"1".repeat(40),
     ));
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = super::pr::screen_text(&ctx);
     assert!(
@@ -1393,7 +1393,7 @@ fn oo_on_a_pr_whose_base_is_not_here_says_to_fetch() {
         run(&ctx.dir, &["git", "rev-parse", "feature"]).trim(),
     ));
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = super::pr::screen_text(&ctx);
     assert!(
@@ -1411,9 +1411,9 @@ fn os_says_so_when_github_does_not_add_a_thread_and_keeps_it_a_draft() {
     *github.refuses_threads.borrow_mut() = true;
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
 
-    ctx.update(&mut app, keys("Os"));
+    ctx.update(&mut app, keys("Rs"));
 
     let screen = ctx.redact_buffer();
     assert!(screen.contains("Couldn't add the thread"), "{screen}");
@@ -1454,7 +1454,7 @@ fn os_on_a_branch_with_no_github_pr_asks_before_creating_one() {
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
 
-    ctx.update(&mut app, keys("Os"));
+    ctx.update(&mut app, keys("Rs"));
     let screen = ctx.redact_buffer();
     assert!(
         screen.contains("No PR on GitHub — draft PR title:"),
@@ -1463,7 +1463,7 @@ fn os_on_a_branch_with_no_github_pr_asks_before_creating_one() {
 
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
-    ctx.update(&mut app, keys("Os<esc>"));
+    ctx.update(&mut app, keys("Rs<esc>"));
     assert!(github.created.borrow().is_empty());
     assert!(github.posted.borrow().is_empty());
 }
@@ -1479,7 +1479,7 @@ fn os_with_no_draft_comments_prompts_for_title_and_body_and_creates_a_draft_pr()
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
 
-    ctx.update(&mut app, keys("Os"));
+    ctx.update(&mut app, keys("Rs"));
     let screen = ctx.redact_buffer();
     assert!(
         screen.contains("No PR on GitHub — draft PR title:") && screen.contains("Feature"),
@@ -1488,13 +1488,13 @@ fn os_with_no_draft_comments_prompts_for_title_and_body_and_creates_a_draft_pr()
 
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
-    ctx.update(&mut app, keys("Os<enter>"));
+    ctx.update(&mut app, keys("Rs<enter>"));
     let screen = ctx.redact_buffer();
     assert!(screen.contains("Draft PR body:"), "{screen}");
 
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
-    ctx.update(&mut app, keys("Os<enter><enter>"));
+    ctx.update(&mut app, keys("Rs<enter><enter>"));
     let screen = ctx.redact_buffer();
     assert!(screen.contains("Created draft PR"), "{screen}");
     assert_eq!(
@@ -1520,7 +1520,7 @@ fn os_on_a_prs_screen_with_no_draft_comments_creates_the_pr_and_shows_it() {
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
 
-    ctx.update(&mut app, keys("OOOs<enter><enter>"));
+    ctx.update(&mut app, keys("RRRs<enter><enter>"));
 
     let screen = ctx.redact_buffer();
     assert!(screen.contains("Created draft PR"), "{screen}");
@@ -1540,7 +1540,7 @@ fn os_uses_edited_title_and_body_when_creating_a_draft_pr() {
 
     ctx.update(
         &mut app,
-        keys("Os<ctrl+u>My custom title<enter>Some details<enter>"),
+        keys("Rs<ctrl+u>My custom title<enter>Some details<enter>"),
     );
 
     assert_eq!(
@@ -1564,7 +1564,7 @@ fn os_rejects_empty_pr_title() {
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
 
-    ctx.update(&mut app, keys("Os<ctrl+u><enter>"));
+    ctx.update(&mut app, keys("Rs<ctrl+u><enter>"));
 
     let screen = ctx.redact_buffer();
     assert!(screen.contains("title can't be empty"), "{screen}");
@@ -1595,7 +1595,7 @@ fn os_prefills_single_commit_subject_as_default_pr_title() {
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
 
-    ctx.update(&mut app, keys("Os"));
+    ctx.update(&mut app, keys("Rs"));
     let screen = ctx.redact_buffer();
     assert!(
         screen.contains("No PR on GitHub — draft PR title:") && screen.contains("Fix blank lines"),
@@ -1655,7 +1655,7 @@ fn os_formats_branch_name_as_default_pr_title() {
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
 
-    ctx.update(&mut app, keys("Os"));
+    ctx.update(&mut app, keys("Rs"));
     let screen = ctx.redact_buffer();
     assert!(
         screen.contains("No PR on GitHub — draft PR title:") && screen.contains("Fix blank lines"),
@@ -1673,7 +1673,7 @@ fn os_cancelling_at_body_prompt_creates_no_pr() {
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
 
-    ctx.update(&mut app, keys("Os<enter><esc>"));
+    ctx.update(&mut app, keys("Rs<enter><esc>"));
 
     assert!(github.created.borrow().is_empty());
 }
@@ -1714,7 +1714,7 @@ fn o_on_the_summary_of_a_pr_not_on_github_says_so() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OOgg"));
+    ctx.update(&mut app, keys("RRgg"));
 
     ctx.update(&mut app, keys("o"));
 
@@ -1731,9 +1731,9 @@ fn o_o_on_a_pr_not_on_github_says_so() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>"));
 
-    ctx.update(&mut app, keys("Oo"));
+    ctx.update(&mut app, keys("Ro"));
 
     assert!(
         ctx.redact_buffer().contains("This PR is not on GitHub"),
@@ -1776,7 +1776,7 @@ fn each_comment_is_drawn_in_the_style_of_where_it_is() {
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
 
-    ctx.update(&mut app, keys("OOgr"));
+    ctx.update(&mut app, keys("RRgr"));
 
     let fg = |text: &str| super::pr::cell(&ctx, text, text.chars().next().unwrap()).fg;
     assert_eq!(fg("Local words"), Color::Magenta);
@@ -1919,7 +1919,7 @@ fn p_moves_a_comment_to_local_only_and_back() {
     setup(&mut ctx);
     comment_with_base(&ctx, None);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/hello<enter>"));
+    ctx.update(&mut app, keys("RR/hello<enter>"));
 
     ctx.update(&mut app, keys("p"));
     assert!(
@@ -2285,7 +2285,7 @@ fn review_sync_refuses_when_githubs_head_is_not_the_branchs() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
     let main = run(&ctx.dir, &["git", "rev-parse", "main"]);
     let github = Arc::new(FakeGitHub::new(main.trim(), &"0".repeat(40)));
 
@@ -2307,9 +2307,9 @@ fn os_posts_the_review() {
     let github = github_at_head(&ctx);
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
 
-    ctx.update(&mut app, keys("Os"));
+    ctx.update(&mut app, keys("Rs"));
 
     assert_eq!(github.posted.borrow().len(), 1);
     let screen = ctx.redact_buffer();
@@ -2324,7 +2324,7 @@ fn review_sync_refuses_when_the_github_prs_base_is_not_the_local_prs() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
     let github = github_at_head(&ctx);
     *github.base_ref.borrow_mut() = "release".to_owned();
 
@@ -2463,7 +2463,7 @@ fn a_thread_on_a_file_not_in_the_diff_is_said_not_to_be_shown() {
     .unwrap();
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(
@@ -2484,7 +2484,7 @@ fn the_summary_shows_a_pending_review_on_github_with_no_comments() {
     let mut app = init_app(&mut ctx);
     app.state.github = github;
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     // The summary, which wraps onto the rows under it before the blank row after it.
@@ -2563,7 +2563,7 @@ fn oo_with_main_behind_origin_main_diffs_against_origin_main() {
     setup_stale_main(&mut ctx);
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(screen.contains("feature.txt"), "{screen}");
@@ -2581,7 +2581,7 @@ fn oo_with_main_and_origin_main_diverged_is_an_error() {
     run(&ctx.dir, &["git", "checkout", "feature"]);
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(screen.contains("have diverged"), "{screen}");
@@ -2599,7 +2599,7 @@ fn oo_branched_from_elsewhere_than_on_github_shows_githubs_diff_saying_so() {
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::new(FakeGitHub::new(stale.trim(), feature.trim()));
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(screen.contains("GitHub's PR #7 includes"), "{screen}");
@@ -2624,7 +2624,7 @@ fn oo_when_main_has_moved_on_since_the_pr_was_updated_opens_it() {
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::new(github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(screen.contains("added: feature.txt"), "{screen}");
@@ -2645,7 +2645,7 @@ fn oo_with_a_base_behind_githubs_opens_the_pr_as_github_has_it() {
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::new(FakeGitHub::new(githubs_base.trim(), feature.trim()));
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(screen.contains("added: added.txt"), "{screen}");
@@ -2664,7 +2664,7 @@ fn oo_with_a_commit_count_not_githubs_is_an_error() {
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::new(github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(screen.contains("GitHub's PR has 26 commits"), "{screen}");
@@ -2697,14 +2697,14 @@ fn oo_with_commits_by_several_authors_asks_before_opening() {
     setup_two_authors(&mut ctx);
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let prompt = ctx.prompt_line();
     assert!(prompt.contains("Author Name"), "{prompt}");
     assert!(prompt.contains("Other Person"), "{prompt}");
 
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OOn"));
+    ctx.update(&mut app, keys("RRn"));
     assert!(
         !ctx.redact_buffer().contains("added: other.txt"),
         "{}",
@@ -2712,7 +2712,7 @@ fn oo_with_commits_by_several_authors_asks_before_opening() {
     );
 
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OOy"));
+    ctx.update(&mut app, keys("RRy"));
     assert!(
         ctx.redact_buffer().contains("added: other.txt"),
         "{}",
@@ -2738,7 +2738,7 @@ fn oo_on_a_branch_behind_its_branch_on_github_asks_before_opening() {
         .insert("feature".to_owned(), githubs.trim().to_owned());
     app.state.github = Arc::new(github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = super::pr::screen_text(&ctx);
     assert!(
@@ -2762,7 +2762,7 @@ fn oo_on_a_branch_whose_remote_branch_is_gone_opens_its_pr() {
     run(&ctx.dir, &["git", "push", "origin", "--delete", "feature"]);
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(screen.contains("added: added.txt"), "{screen}");
@@ -2776,7 +2776,7 @@ fn oo_on_a_branch_with_no_commits_since_its_base_is_an_error() {
     run(&ctx.dir, &["git", "checkout", "-b", "empty", "main"]);
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(
@@ -2809,7 +2809,7 @@ fn oo_records_the_github_pr_it_links_to() {
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
 
-    ctx.update(&mut app, keys("OOgr"));
+    ctx.update(&mut app, keys("RRgr"));
 
     let file = review_file(&ctx);
     assert_eq!(file["github_pr"]["number"], 7, "{file}");
@@ -2829,7 +2829,7 @@ fn oo_links_a_local_pr_made_before_its_github_pr() {
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
 
-    ctx.update(&mut app, keys("OOgr"));
+    ctx.update(&mut app, keys("RRgr"));
 
     let file = review_file(&ctx);
     assert_eq!(file["github_pr"]["number"], 7, "{file}");
@@ -2848,12 +2848,12 @@ fn oo_on_a_branch_whose_github_pr_is_no_longer_open_is_an_error() {
     let github = github_at_head(&ctx);
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
     *github.has_pr.borrow_mut() = false;
 
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(
@@ -2871,7 +2871,7 @@ fn oo_on_a_branch_linked_to_another_github_pr_is_an_error() {
     let github = github_at_head(&ctx);
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
     let mut file = review_file(&ctx);
     file["github_pr"]["number"] = 8.into();
     fs::write(
@@ -2882,7 +2882,7 @@ fn oo_on_a_branch_linked_to_another_github_pr_is_an_error() {
 
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(
@@ -2904,7 +2904,7 @@ fn oo_moves_a_local_pr_into_another_base_than_githubs_to_githubs_base() {
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
 
-    ctx.update(&mut app, keys("OOgr"));
+    ctx.update(&mut app, keys("RRgr"));
 
     let screen = ctx.redact_buffer();
     assert!(
@@ -2917,7 +2917,7 @@ fn oo_moves_a_local_pr_into_another_base_than_githubs_to_githubs_base() {
 
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(!screen.contains("moved from"), "{screen}");
@@ -2938,7 +2938,7 @@ fn oo_moves_a_linked_pr_whose_github_pr_was_retargeted() {
     // Open and link the PR against `release`, and record a local thread.
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
     comment_with_base(&ctx, Some("release"));
     assert!(release_file_path(&ctx).exists());
 
@@ -2947,7 +2947,7 @@ fn oo_moves_a_linked_pr_whose_github_pr_was_retargeted() {
 
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(
@@ -2962,7 +2962,7 @@ fn oo_moves_a_linked_pr_whose_github_pr_was_retargeted() {
     // Opening again succeeds into `main`, rather than rejecting the stale stored link.
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(!screen.contains("moved from"), "{screen}");
@@ -2980,7 +2980,7 @@ fn oo_recovers_from_a_stored_pr_whose_link_has_a_stale_base() {
 
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     // Simulate a stored file whose recorded GitHub link still points to the old base.
     let mut file = review_file(&ctx);
@@ -2993,7 +2993,7 @@ fn oo_recovers_from_a_stored_pr_whose_link_has_a_stale_base() {
 
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(!screen.contains("Couldn't open the PR"), "{screen}");
@@ -3017,7 +3017,7 @@ fn pr_summary_shows_draft_ci_conflicts_and_review_decision() {
 
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = super::pr::screen_text(&ctx);
     assert!(
@@ -3070,7 +3070,7 @@ fn pr_summary_colors_each_status_and_uses_unicode() {
 
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let cell_of = |ctx: &TestContext, text: &str| {
         let crate::term::TermBackend::Test { buffer, .. } = &ctx.term else {
@@ -3137,7 +3137,7 @@ fn pr_summary_colors_each_status_and_uses_unicode() {
 
     // Closed PR is red.
     *github.state.borrow_mut() = PrState::Closed;
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
     assert_eq!(cell_of(&ctx, "#7 (closed)").fg, Color::Red);
 }
 
@@ -3172,7 +3172,7 @@ fn oo_on_a_branch_with_two_local_prs_is_an_error() {
     assert!(release_file_path(&ctx).exists());
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(
@@ -3192,7 +3192,7 @@ fn oo_without_github_opens_the_local_pr_and_says_github_was_not_checked() {
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::new(github);
 
-    ctx.update(&mut app, keys("OOgr"));
+    ctx.update(&mut app, keys("RRgr"));
 
     let screen = ctx.redact_buffer();
     assert!(screen.contains("hello"), "{screen}");
@@ -3213,7 +3213,7 @@ fn oo_without_github_resolves_local_default_branch() {
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::new(github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(
@@ -3238,7 +3238,7 @@ fn oo_on_unlinked_stored_review_does_not_call_github() {
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::new(github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(screen.contains("Review into main"), "{screen}");
@@ -3289,7 +3289,7 @@ fn the_pr_screen_starts_with_a_summary_of_the_pr() {
     comment_with_base(&ctx, None);
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     let first = screen.lines().next().unwrap();
@@ -3324,7 +3324,7 @@ fn the_pr_summary_in_a_linked_worktree_names_the_repository() {
     );
     let mut app = init_app_at(&mut ctx, worktree);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let first = ctx.redact_buffer().lines().next().unwrap().to_owned();
     assert!(
@@ -3343,7 +3343,7 @@ fn the_pr_summary_is_drawn_in_its_style_and_followed_by_a_blank_line() {
     comment_with_base(&ctx, None);
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     let lines: Vec<&str> = screen.lines().collect();
@@ -3366,7 +3366,7 @@ fn pr_summary_top_margin_leaves_blank_lines_above_the_pr_summary() {
     comment_with_base(&ctx, None);
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     let lines: Vec<&str> = screen.lines().collect();
@@ -3391,7 +3391,7 @@ fn left_stops_at_the_pr_screen() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
     let screens = app.state.screens.len();
 
     ctx.update(&mut app, keys("<left><left><left><left>"));
@@ -3417,7 +3417,7 @@ fn ll_on_the_pr_screen_shows_the_prs_log() {
     setup(&mut ctx);
     ctx.config().general.log_args = vec!["--format=logged %s".to_owned()];
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     ctx.update(&mut app, keys("ll"));
 
@@ -3445,7 +3445,7 @@ fn the_status_view_shows_the_github_pr_a_pr_is_linked_to() {
     let github = github_at_head(&ctx);
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let mut app = init_app(&mut ctx);
     ctx.update(&mut app, keys(""));
@@ -3511,7 +3511,7 @@ fn oo_without_gits_user_name_says_to_set_it() {
     run(&ctx.dir, &["git", "config", "--unset", "user.name"]);
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(screen.contains("user.name"), "{screen}");
@@ -3536,7 +3536,7 @@ fn k_deletes_an_agents_draft_comment() {
     )
     .unwrap();
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/agent \\[<enter>"));
+    ctx.update(&mut app, keys("RR/agent \\[<enter>"));
 
     ctx.update(&mut app, keys("Ky"));
 
@@ -3600,7 +3600,7 @@ fn an_agents_reply_shows_without_refreshing() {
     setup(&mut ctx);
     ctx.config().general.refresh_on_file_change.enabled = true;
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
     let thread = review_file(&ctx)["threads"][0]["id"]
         .as_str()
         .unwrap()
@@ -3661,7 +3661,7 @@ fn at_sends_a_message_about_the_pr_that_review_listen_prints() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OOgg"));
+    ctx.update(&mut app, keys("RRgg"));
 
     ctx.update(&mut app, keys("@please respond to the comments<enter>"));
 
@@ -3680,7 +3680,7 @@ fn at_on_a_thread_sends_a_message_about_the_thread() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>/hello<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>/hello<enter>"));
     let thread = review_file(&ctx)["threads"][0]["id"]
         .as_str()
         .unwrap()
@@ -3741,7 +3741,7 @@ fn a_message_about_a_thread_says_how_to_answer_it() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>/hello<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>/hello<enter>"));
     ctx.update(&mut app, keys("@fix this<enter>"));
     let printed = review_cli(&ctx.dir, &["listen"]);
     assert!(!printed.contains("<thread-id>"), "{printed}");
@@ -3762,7 +3762,7 @@ fn a_message_about_a_thread_says_how_to_show_progress_in_it() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>/hello<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>/hello<enter>"));
     ctx.update(&mut app, keys("@fix this<enter>"));
     let printed = review_cli(&ctx.dir, &["listen"]);
 
@@ -3785,7 +3785,7 @@ fn a_message_about_the_pr_says_how_to_answer_its_threads() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>gg"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>gg"));
     ctx.update(&mut app, keys("@please respond<enter>"));
     let thread = review_file(&ctx)["threads"][0]["id"]
         .as_str()
@@ -3808,7 +3808,7 @@ fn review_listen_waits_for_a_message() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OOgg"));
+    ctx.update(&mut app, keys("RRgg"));
     let listen = listen_in_background(&ctx.dir);
     assert!(still_listening(&listen));
 
@@ -3829,7 +3829,7 @@ fn review_listen_started_before_the_branch_has_commits_prints_its_messages() {
     assert!(still_listening(&listen));
     commit(&ctx.dir, "new.txt", "new\n");
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OOgg"));
+    ctx.update(&mut app, keys("RRgg"));
 
     ctx.update(&mut app, keys("@please respond<enter>"));
 
@@ -3850,7 +3850,7 @@ fn review_listen_with_base_started_before_the_branch_has_commits_prints_its_mess
     assert!(still_listening(&listen));
     commit(&ctx.dir, "new.txt", "new\n");
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OOgg"));
+    ctx.update(&mut app, keys("RRgg"));
 
     ctx.update(&mut app, keys("@please respond<enter>"));
 
@@ -3865,7 +3865,7 @@ fn review_listen_prints_each_message_once() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OOgg"));
+    ctx.update(&mut app, keys("RRgg"));
     ctx.update(&mut app, keys("@first<enter>@second<enter>"));
     let printed = review_cli(&ctx.dir, &["listen"]);
     assert!(printed.contains("first"), "{printed}");
@@ -3887,7 +3887,7 @@ fn at_with_nothing_typed_asks_to_respond_to_the_comments() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OOgg"));
+    ctx.update(&mut app, keys("RRgg"));
 
     ctx.update(&mut app, keys("@"));
     assert_eq!(
@@ -3909,7 +3909,7 @@ fn at_on_a_thread_with_nothing_typed_asks_to_respond_to_the_thread() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>/hello<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>/hello<enter>"));
 
     ctx.update(&mut app, keys("@"));
     assert_eq!(
@@ -3931,7 +3931,7 @@ fn esc_at_the_message_prompt_sends_nothing() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OOgg"));
+    ctx.update(&mut app, keys("RRgg"));
     let listen = listen_in_background(&ctx.dir);
 
     ctx.update(&mut app, keys("@hello<esc>"));
@@ -3984,7 +3984,7 @@ fn a_thread_pulses_while_an_agent_works_on_a_message_about_it() {
     let mut app = init_app(&mut ctx);
     ctx.update(
         &mut app,
-        keys("OO/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
+        keys("RR/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
     );
     review_cli(&ctx.dir, &["listen"]);
     ctx.update(&mut app, keys("gr"));
@@ -4013,7 +4013,7 @@ fn a_keypress_does_not_redecorate_a_pulsing_pr() {
     let mut app = init_app(&mut ctx);
     ctx.update(
         &mut app,
-        keys("OO/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
+        keys("RR/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
     );
     ctx.update(&mut app, keys("gr"));
     let since = delivered_at(&ctx, 0);
@@ -4046,7 +4046,7 @@ fn a_thread_does_not_pulse_before_an_agent_listens() {
     let mut app = init_app(&mut ctx);
     ctx.update(
         &mut app,
-        keys("OO/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
+        keys("RR/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
     );
 
     draw_at(&mut ctx, &mut app, chrono::Local::now().fixed_offset());
@@ -4064,7 +4064,7 @@ fn a_thread_stops_pulsing_when_an_agent_replies_in_it() {
     let mut app = init_app(&mut ctx);
     ctx.update(
         &mut app,
-        keys("OO/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
+        keys("RR/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
     );
     review_cli(&ctx.dir, &["listen"]);
     let since = delivered_at(&ctx, 0);
@@ -4096,7 +4096,7 @@ fn a_thread_keeps_pulsing_while_an_agent_writes_its_progress_in_it() {
     let mut app = init_app(&mut ctx);
     ctx.update(
         &mut app,
-        keys("OO/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
+        keys("RR/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
     );
     review_cli(&ctx.dir, &["listen"]);
     let since = delivered_at(&ctx, 0);
@@ -4133,7 +4133,7 @@ fn a_thread_stops_pulsing_when_the_agent_listens_again() {
     let mut app = init_app(&mut ctx);
     ctx.update(
         &mut app,
-        keys("OO/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
+        keys("RR/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
     );
     review_cli(&ctx.dir, &["listen"]);
     let since = delivered_at(&ctx, 0);
@@ -4165,7 +4165,7 @@ fn a_message_about_the_pr_pulses_the_threads_whose_last_comment_is_mine() {
     setup(&mut ctx);
     super::pr::with_options(&mut ctx, PULSE_OPTIONS);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
     review_cli_with_input(
         &ctx.dir,
         &[
@@ -4203,7 +4203,7 @@ fn a_message_about_the_pr_keeps_pulsing_a_thread_with_the_agents_progress_in_it(
     let mut app = init_app(&mut ctx);
     ctx.update(
         &mut app,
-        keys("OO/new<enter>ihello<ctrl+s>gg@please respond<enter>"),
+        keys("RR/new<enter>ihello<ctrl+s>gg@please respond<enter>"),
     );
     review_cli(&ctx.dir, &["listen"]);
     let thread = review_file(&ctx)["threads"][0]["id"]
@@ -4244,7 +4244,7 @@ fn an_agent_in_another_worktree_listens_with_head() {
         ],
     );
     let mut app = init_app_at(&mut ctx, worktree);
-    ctx.update(&mut app, keys("OOgg@please respond<enter>"));
+    ctx.update(&mut app, keys("RRgg@please respond<enter>"));
 
     let printed = review_cli(&ctx.dir, &["listen", "--head", "feature"]);
 
@@ -4261,7 +4261,7 @@ fn i_on_a_side_by_side_row_with_only_a_removed_line_comments_on_it() {
     commit(&ctx.dir, "lines.txt", "keep\nkeep\n");
     ctx.config().general.diff_renderer.command = super::pager::layout_renderer("always", 0);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/old<enter>"));
+    ctx.update(&mut app, keys("RR/old<enter>"));
 
     ctx.update(&mut app, keys("i"));
 
@@ -4291,7 +4291,7 @@ fn a_message_says_which_commit_the_diff_shows() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OOgg"));
+    ctx.update(&mut app, keys("RRgg"));
     let shown = feature_commit(&ctx);
     commit(&ctx.dir, "more.txt", "more\n");
 
@@ -4314,7 +4314,7 @@ fn review_listen_prints_the_thread_as_at_the_messages_commit() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>/hello<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>/hello<enter>"));
     let thread = review_file(&ctx)["threads"][0]["id"]
         .as_str()
         .unwrap()
@@ -4344,7 +4344,7 @@ fn review_listen_prints_every_thread_for_a_message_about_the_pr() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
     review_cli_with_input(
         &ctx.dir,
         &["comment", "--local", "--path", "added.txt", "--line", "1"],
@@ -4368,7 +4368,7 @@ fn review_show_quotes_the_lines_as_they_are() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
     commit(&ctx.dir, "lines.txt", "keep\nnew\nchanged\n");
 
     let printed = review_cli(&ctx.dir, &["show"]);
@@ -4393,7 +4393,7 @@ fn review_sync_refuses_to_create_a_pr_whose_diff_on_github_would_not_be_the_one_
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
     let github = github_behind_main(&ctx);
     *github.has_pr.borrow_mut() = false;
 
@@ -4423,7 +4423,7 @@ fn opening_a_pr_whose_diff_on_github_has_commits_of_its_base_shows_it_as_github_
     let mut app = init_app(&mut ctx);
     app.state.github = github;
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     let note = format!(
@@ -4488,7 +4488,7 @@ fn send_message_command_is_given_the_message() {
     setup(&mut ctx);
     with_send_message_command(&mut ctx, "cat > .git/sent-to-{branch}");
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>/hello<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>/hello<enter>"));
     let thread = review_file(&ctx)["threads"][0]["id"]
         .as_str()
         .unwrap()
@@ -4518,7 +4518,7 @@ fn a_thread_pulses_from_when_send_message_command_sends_a_message_about_it() {
     let mut app = init_app(&mut ctx);
     ctx.update(
         &mut app,
-        keys("OO/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
+        keys("RR/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
     );
     ctx.update(&mut app, keys("gr"));
 
@@ -4535,7 +4535,7 @@ fn a_failing_send_message_command_says_why_and_records_no_message() {
     setup(&mut ctx);
     with_send_message_command(&mut ctx, "cat > /dev/null; echo no server >&2; exit 1");
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>/hello<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>/hello<enter>"));
 
     ctx.update(&mut app, keys("@fix this<enter>"));
 
@@ -4556,7 +4556,7 @@ fn the_file_picker_limits_a_prs_files() {
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys("OO&added<enter>"));
+    ctx.update(&mut app, keys("RR&added<enter>"));
 
     let screen = ctx.redact_buffer();
     assert!(screen.contains("added.txt"), "{screen}");
@@ -4569,7 +4569,7 @@ fn i_on_my_own_comment_replies_to_it() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>/hello<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>/hello<enter>"));
 
     ctx.update(&mut app, keys("ia reply<ctrl+s>"));
 
@@ -4601,7 +4601,7 @@ fn a_command_is_given_the_session_an_agent_left_in_the_thread_under_the_cursor()
     setup(&mut ctx);
     with_session_command(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
     let thread = review_file(&ctx)["threads"][0]["id"]
         .as_str()
         .unwrap()
@@ -4653,7 +4653,7 @@ fn a_command_is_given_the_session_an_agent_left_with_the_comment_starting_the_th
     )
     .unwrap();
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/Why<enter>"));
+    ctx.update(&mut app, keys("RR/Why<enter>"));
 
     ctx.update(&mut app, keys("t"));
 
@@ -4669,7 +4669,7 @@ fn a_command_needing_a_session_is_not_run_on_a_thread_without_one() {
     setup(&mut ctx);
     with_session_command(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>/hello<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>/hello<enter>"));
 
     ctx.update(&mut app, keys("t"));
 
@@ -4684,7 +4684,7 @@ fn replying_to_a_local_only_thread_says_local_only_not_draft_review() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>/hello<enter>p"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>/hello<enter>p"));
 
     ctx.update(&mut app, keys("ithanks<ctrl+s>"));
 
@@ -4743,7 +4743,7 @@ fn pr_summary_shows_listening_agent_and_clears_when_it_exits() {
     wait_for_listeners(&ctx.dir, 1);
 
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>ihello<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
     let screen = super::pr::screen_text(&ctx);
     assert!(screen.contains("· listening: claude"), "{screen}");
 
@@ -4753,7 +4753,7 @@ fn pr_summary_shows_listening_agent_and_clears_when_it_exits() {
     assert!(status.contains("· listening: claude"), "{status}");
 
     // Sending a message wakes the listener and it exits, clearing the indicator.
-    ctx.update(&mut app, keys("OOgg@hi<enter>"));
+    ctx.update(&mut app, keys("RRgg@hi<enter>"));
     let printed = listened(listen);
     assert!(printed.contains("hi"), "{printed}");
 
@@ -4773,7 +4773,7 @@ fn pr_summary_shows_unnamed_and_multiple_listening_agents() {
     let unnamed = listen_args_in_background(&ctx.dir, &[]);
     wait_for_listeners(&ctx.dir, 1);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
     let screen = super::pr::screen_text(&ctx);
     assert!(screen.contains("· listening"), "{screen}");
     assert!(!screen.contains("listening:"), "{screen}");
@@ -4817,7 +4817,7 @@ fn stale_listener_file_without_lock_is_ignored_and_cleaned_up() {
     fs::write(&lock_path, "").unwrap();
 
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = super::pr::screen_text(&ctx);
     assert!(!screen.contains("crashed"), "{screen}");
@@ -4847,7 +4847,7 @@ fn listener_on_another_branch_or_base_is_not_shown_on_this_pr() {
     wait_for_listeners(&ctx.dir, 2);
 
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
     let screen = super::pr::screen_text(&ctx);
     assert!(!screen.contains("other-branch"), "{screen}");
     assert!(!screen.contains("files-only"), "{screen}");
@@ -4860,7 +4860,7 @@ fn listener_on_another_branch_or_base_is_not_shown_on_this_pr() {
     listened(files_only);
     run(&ctx.dir, &["git", "checkout", "other"]);
     let mut other_app = init_app(&mut ctx);
-    ctx.update(&mut other_app, keys("OOgg@wake-other<enter>"));
+    ctx.update(&mut other_app, keys("RRgg@wake-other<enter>"));
     let other_screen = super::pr::screen_text(&ctx);
     assert!(other_screen.contains("Message sent"), "{other_screen}");
     listened(other_branch);
@@ -4919,7 +4919,7 @@ fn i_on_a_pr_file_header_creates_a_file_scoped_thread() {
 
     ctx.update(
         &mut app,
-        keys("OO/added.txt<enter>ifile-level pr note<ctrl+s>"),
+        keys("RR/added.txt<enter>ifile-level pr note<ctrl+s>"),
     );
 
     let screen = super::pr::screen_text(&ctx);
@@ -4941,7 +4941,7 @@ fn at_mention_routes_message_to_named_listener_only() {
     wait_for_listeners(&ctx.dir, 2);
 
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OOgg@@neon1 check this<enter>"));
+    ctx.update(&mut app, keys("RRgg@@neon1 check this<enter>"));
     let neon_msg = listened(neon);
     assert!(neon_msg.contains("@neon1 check this"), "{neon_msg}");
     assert!(neon_msg.contains("--agent neon1"), "{neon_msg}");
@@ -4967,7 +4967,7 @@ fn at_mention_of_multiple_agents_delivers_to_each() {
     wait_for_listeners(&ctx.dir, 2);
 
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OOgg@@neon1 @claude2 both look<enter>"));
+    ctx.update(&mut app, keys("RRgg@@neon1 @claude2 both look<enter>"));
 
     let neon_msg = listened(neon);
     let claude_msg = listened(claude);
@@ -4987,7 +4987,7 @@ fn at_prompt_tab_completes_listening_agent_names() {
     wait_for_listeners(&ctx.dir, 2);
 
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OOgg@@n"));
+    ctx.update(&mut app, keys("RRgg@@n"));
     let prompt_screen = ctx.redact_buffer();
     assert!(
         prompt_screen.contains("@neon1"),
@@ -5025,7 +5025,7 @@ fn multiple_non_leading_at_mentions_are_refused() {
     let mut app = init_app(&mut ctx);
     ctx.update(
         &mut app,
-        keys("OOgg@@neon1 review this, and @claude2 draw a diagram<enter>"),
+        keys("RRgg@@neon1 review this, and @claude2 draw a diagram<enter>"),
     );
     let screen = super::pr::screen_text(&ctx);
     assert!(
@@ -5057,7 +5057,7 @@ fn i_on_review_summary_creates_whole_review_local_only_thread() {
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys("OOggioverall architecture note<ctrl+s>"));
+    ctx.update(&mut app, keys("RRggioverall architecture note<ctrl+s>"));
 
     let screen = super::pr::screen_text(&ctx);
     assert!(screen.contains("overall architecture note"), "{screen}");
@@ -5102,7 +5102,7 @@ fn local_review_summary_uses_review_terminology_without_pr() {
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
     let header = line_with(&ctx, "Review into main");
     assert_eq!(
         header.trim_end_matches('|').trim(),

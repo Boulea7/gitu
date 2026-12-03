@@ -234,27 +234,6 @@ pub(crate) fn with_threads(
         if let Some(out_of_step) = &*pr_state.out_of_step.borrow() {
             out.push(warning_row(out_of_step));
         }
-        if pr_state.view.get() == pr::PrView::SinceReviewed
-            && let (Some(last), Some(version)) =
-                (*pr_state.last_reviewed.borrow(), pr_state.version.get())
-        {
-            let banner = format!(
-                "Since last reviewed ({}..{}) — O d for full PR diff",
-                pr::walkthrough::short_oid(last),
-                pr::walkthrough::short_oid(version.head),
-            );
-            out.push(Item {
-                unselectable: true,
-                rendered: Some(Rc::new(vec![(
-                    banner,
-                    summary_style.patch(Style {
-                        add_modifier: Modifier::BOLD,
-                        ..Default::default()
-                    }),
-                )])),
-                ..Default::default()
-            });
-        }
         for error in not_in_diff(&threads, &pr_state.viewed.borrow(), &files) {
             out.push(Item {
                 unselectable: true,

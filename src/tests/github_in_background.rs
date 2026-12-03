@@ -62,7 +62,7 @@ fn opened_before(ctx: &mut TestContext) -> Arc<FakeGitHub> {
         &[("alice", "First")],
     )];
     let mut app = init_app(ctx, &github);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
     github.threads.borrow_mut().push(thread(
         "t2",
         Some((Side::New, 2)),
@@ -82,7 +82,7 @@ fn a_pr_opened_before_is_drawn_before_github_answers() {
     let mut app = init_async_app(&mut ctx, &github, &runs);
     *github.held.borrow_mut() = true;
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
     let screen = wait_for(&mut ctx, &mut app, |screen| screen.contains("First"));
     assert!(screen.contains("[x] "), "{screen}");
     assert!(screen.contains("asking GitHub"), "{screen}");
@@ -104,7 +104,7 @@ fn a_prs_diff_is_rendered_once() {
     let runs = ctx.dir.parent().unwrap().join("renderer-runs");
     let mut app = init_async_app(&mut ctx, &github, &runs);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
     wait_for(&mut ctx, &mut app, |screen| screen.contains("Second"));
     let deadline = Instant::now() + Duration::from_millis(300);
     while Instant::now() < deadline {
@@ -122,7 +122,7 @@ fn refreshing_a_pr_does_not_wait_for_github() {
     let github = opened_before(&mut ctx);
     let runs = ctx.dir.parent().unwrap().join("renderer-runs");
     let mut app = init_async_app(&mut ctx, &github, &runs);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
     wait_for(&mut ctx, &mut app, |screen| screen.contains("Second"));
     github.threads.borrow_mut().push(thread(
         "t3",

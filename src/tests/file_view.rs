@@ -32,7 +32,7 @@ fn dot_on_a_diff_line_opens_the_file_whole_at_the_line() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>"));
 
     ctx.update(&mut app, keys("."));
 
@@ -241,7 +241,7 @@ fn the_files_review_is_not_a_pr() {
     );
 
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(screen.contains("added: added.txt"), "{screen}");

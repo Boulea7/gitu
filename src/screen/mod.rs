@@ -610,6 +610,17 @@ impl Screen {
         anchor.min(self.cursor)..=anchor.max(self.cursor)
     }
 
+    /// The items currently selected (or just the cursor's item when no visual selection is active).
+    pub(crate) fn selected_items(&self) -> &[Item] {
+        if self.items.is_empty() {
+            return &[];
+        }
+        let range = self.selection();
+        let start = (*range.start()).min(self.items.len() - 1);
+        let end = (*range.end()).min(self.items.len() - 1);
+        &self.items[start..=end]
+    }
+
     /// What an op acts on. A multi-line selection reads as the line under the
     /// cursor widened to cover every line selected, so that ops staging a
     /// `HunkLine` take them all in a single patch without knowing about

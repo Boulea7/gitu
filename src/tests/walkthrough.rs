@@ -14,7 +14,7 @@ fn review_cli(
     use clap::Parser;
     let is_pr_sub = matches!(
         args.first().copied(),
-        Some("sync" | "fetch" | "move" | "checkpoint" | "walkthrough")
+        Some("sync" | "fetch" | "move" | "walkthrough")
     );
     let sub = if is_pr_sub { "review" } else { "threads" };
     let parsed = crate::cli::Args::try_parse_from(["gitu", sub].iter().chain(args))
@@ -40,18 +40,6 @@ fn review_cli(
         _ => unreachable!(),
     }
     Ok(String::from_utf8(out).unwrap())
-}
-
-#[test]
-fn checkpoint_sets_and_clears_last_reviewed_commit() {
-    let mut ctx = setup_clone!();
-    local_pr::setup(&mut ctx);
-
-    let out = review_cli(&ctx.dir, &["checkpoint"], "").unwrap();
-    assert!(out.contains("Checkpoint set at"), "{out}");
-
-    let cleared = review_cli(&ctx.dir, &["checkpoint", "--clear"], "").unwrap();
-    assert!(cleared.contains("Checkpoint cleared"), "{cleared}");
 }
 
 #[test]
@@ -160,7 +148,7 @@ fn walkthrough_set_rejects_overlapping_lines() {
 }
 
 #[test]
-fn walkthrough_set_since_reviewed_chains_a_second_chapter() {
+fn walkthrough_set_from_chains_a_second_chapter() {
     let mut ctx = setup_clone!();
     local_pr::setup(&mut ctx);
 
@@ -173,9 +161,6 @@ fn walkthrough_set_since_reviewed_chains_a_second_chapter() {
         ]
     }"#;
     review_cli(&ctx.dir, &["walkthrough", "set"], chapter1).unwrap();
-
-    // Mark checkpoint at C1.
-    review_cli(&ctx.dir, &["checkpoint"], "").unwrap();
 
     // Round 2: agent commits C2 touching only added.txt.
     commit(&ctx.dir, "added.txt", "added\nsecond line\n");
@@ -193,7 +178,7 @@ fn walkthrough_set_since_reviewed_chains_a_second_chapter() {
     }"#;
     let out = review_cli(
         &ctx.dir,
-        &["walkthrough", "set", "--since-reviewed"],
+        &["walkthrough", "set", "--from", "HEAD~1"],
         chapter2,
     )
     .unwrap();
@@ -276,7 +261,7 @@ fn oo_opens_in_walkthrough_view_with_low_attention_folded_and_w_toggles() {
     review_cli(&ctx.dir, &["walkthrough", "set"], manifest).unwrap();
 
     let mut app = local_pr::init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(
@@ -302,7 +287,7 @@ fn oo_opens_in_walkthrough_view_with_low_attention_folded_and_w_toggles() {
     );
 
     // W toggles back to standard full PR diff.
-    ctx.update(&mut app, keys("W"));
+    ctx.update(&mut app, keys("Rw"));
     let standard = ctx.redact_buffer();
     assert!(
         !standard.contains("[1/2] Introduce added.txt"),
@@ -312,7 +297,7 @@ fn oo_opens_in_walkthrough_view_with_low_attention_folded_and_w_toggles() {
     assert!(standard.contains("added.txt"), "{standard}");
 
     // W again returns to Walkthrough view.
-    ctx.update(&mut app, keys("W"));
+    ctx.update(&mut app, keys("Rw"));
     let back = ctx.redact_buffer();
     assert!(back.contains("[1/2] Introduce added.txt"), "{back}");
 }
@@ -329,7 +314,6 @@ fn past_chapters_start_folded_above_the_latest_chapter() {
         ]
     }"#;
     review_cli(&ctx.dir, &["walkthrough", "set"], chapter1).unwrap();
-    review_cli(&ctx.dir, &["checkpoint"], "").unwrap();
 
     commit(&ctx.dir, "added.txt", "added\nround two line\n");
     let chapter2 = r#"{
@@ -344,13 +328,13 @@ fn past_chapters_start_folded_above_the_latest_chapter() {
     }"#;
     review_cli(
         &ctx.dir,
-        &["walkthrough", "set", "--since-reviewed"],
+        &["walkthrough", "set", "--from", "HEAD~1"],
         chapter2,
     )
     .unwrap();
 
     let mut app = local_pr::init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     let screen = ctx.redact_buffer();
     assert!(
@@ -372,67 +356,6 @@ fn past_chapters_start_folded_above_the_latest_chapter() {
 }
 
 #[test]
-fn om_sets_checkpoint_and_od_toggles_since_last_reviewed_diff() {
-    let mut ctx = setup_clone!();
-    local_pr::setup(&mut ctx);
-
-    let mut app = local_pr::init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO"));
-    // Explicitly mark checkpoint at C1.
-    ctx.update(&mut app, keys("Om"));
-    let after_mark = ctx.redact_buffer();
-    assert!(
-        after_mark.contains("Checkpoint set at"),
-        "expected checkpoint confirmation:\n{after_mark}"
-    );
-
-    // New commit C2 touching only round2.txt.
-    commit(&ctx.dir, "round2.txt", "from round 2\n");
-    ctx.update(&mut app, keys("gr"));
-
-    // Toggle "since last reviewed" diff with O d.
-    ctx.update(&mut app, keys("Od"));
-    let since = ctx.redact_buffer();
-    assert!(since.contains("round2.txt"), "{since}");
-    assert!(
-        !since.contains("lines.txt"),
-        "since-last-reviewed should exclude unchanged files from round 1:\n{since}"
-    );
-
-    // O d again returns to the full PR diff.
-    ctx.update(&mut app, keys("Od"));
-    let full = ctx.redact_buffer();
-    assert!(full.contains("round2.txt"), "{full}");
-    assert!(full.contains("lines.txt"), "{full}");
-}
-
-#[test]
-fn ox_clears_walkthroughs_and_returns_to_standard_diff() {
-    let mut ctx = setup_clone!();
-    local_pr::setup(&mut ctx);
-
-    let manifest = r#"{
-        "summary": "Initial walkthrough.",
-        "steps": [
-            { "title": "All changes", "comment": "Covers everything.", "spans": [{ "path": "added.txt" }, { "path": "lines.txt" }] }
-        ]
-    }"#;
-    review_cli(&ctx.dir, &["walkthrough", "set"], manifest).unwrap();
-
-    let mut app = local_pr::init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO"));
-    assert!(ctx.redact_buffer().contains("[1/1] All changes"));
-
-    ctx.update(&mut app, keys("Ox"));
-    let after = ctx.redact_buffer();
-    assert!(
-        !after.contains("[1/1] All changes"),
-        "walkthrough should be cleared:\n{after}"
-    );
-    assert!(after.contains("lines.txt"), "{after}");
-}
-
-#[test]
 fn review_comments_work_on_lines_inside_walkthrough_view() {
     let mut ctx = setup_clone!();
     local_pr::setup(&mut ctx);
@@ -447,14 +370,14 @@ fn review_comments_work_on_lines_inside_walkthrough_view() {
     review_cli(&ctx.dir, &["walkthrough", "set"], manifest).unwrap();
 
     let mut app = local_pr::init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/new<enter>inice edit<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>inice edit<ctrl+s>"));
     let in_walkthrough = ctx.redact_buffer();
     assert!(
         in_walkthrough.contains("nice edit"),
         "comment should render under line in walkthrough:\n{in_walkthrough}"
     );
 
-    ctx.update(&mut app, keys("W"));
+    ctx.update(&mut app, keys("Rw"));
     let in_standard = ctx.redact_buffer();
     assert!(
         in_standard.contains("nice edit"),
@@ -468,15 +391,11 @@ fn at_slash_opens_prompt_picker_with_builtins_and_sends_walkthrough_prompt() {
     local_pr::setup(&mut ctx);
     let mut app = local_pr::init_app(&mut ctx);
 
-    ctx.update(&mut app, keys("OOgg@/"));
+    ctx.update(&mut app, keys("RRgg@/"));
     let picker = ctx.redact_buffer();
     assert!(
         picker.contains("walkthrough"),
         "expected builtin walkthrough:\n{picker}"
-    );
-    assert!(
-        picker.contains("walkthrough-since-reviewed"),
-        "expected builtin walkthrough-since-reviewed:\n{picker}"
     );
     assert!(
         picker.contains("review"),
@@ -531,7 +450,7 @@ fn user_agent_prompts_inline_file_and_hotkey_work() {
     let mut app = local_pr::init_app(&mut ctx);
 
     // 1. Send inline prompt via @/ picker.
-    ctx.update(&mut app, keys("OOgg@/custom-inline<enter>"));
+    ctx.update(&mut app, keys("RRgg@/custom-inline<enter>"));
     let after1 = ctx.redact_buffer();
     assert!(after1.contains("Message sent"), "{after1}");
     let msg1 = review_cli(&ctx.dir, &["listen"], "").unwrap();
@@ -566,7 +485,7 @@ fn missing_agent_prompt_file_reports_error_and_sends_nothing() {
         .feature_keys
         .insert("broken".into(), ')');
     let mut app = local_pr::init_app(&mut ctx);
-    ctx.update(&mut app, keys("OOgg)"));
+    ctx.update(&mut app, keys("RRgg)"));
 
     let screen = ctx.redact_buffer();
     assert!(
@@ -597,7 +516,7 @@ fn walkthrough_does_not_duplicate_summary_and_wraps_prose_to_readable_width() {
     review_cli(&ctx.dir, &["walkthrough", "set"], &manifest).unwrap();
 
     let mut app = local_pr::init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
     let screen = ctx.redact_buffer();
 
     // Unfolded chapter header should NOT duplicate the full summary paragraph.
@@ -643,7 +562,7 @@ fn walkthrough_respects_start_folded_and_shift_tab_toggles_step_outline() {
     review_cli(&ctx.dir, &["walkthrough", "set"], manifest).unwrap();
 
     let mut app = local_pr::init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
     // With start_folded = true, overview + both step headers are visible, prose is folded.
     let outline = ctx.redact_buffer();
@@ -712,7 +631,7 @@ fn files_inside_walkthrough_steps_honor_start_folded_diffstat_and_left_right() {
     review_cli(&ctx.dir, &["walkthrough", "set"], manifest).unwrap();
 
     let mut app = local_pr::init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO/Add file<enter><right>"));
+    ctx.update(&mut app, keys("RR/Add file<enter><right>"));
     let step_open = ctx.redact_buffer();
     assert!(step_open.contains("Adds added.txt."), "{step_open}");
     // File starts folded as a diffstat row; its hunk content is hidden until unfolded.
@@ -750,88 +669,6 @@ fn files_inside_walkthrough_steps_honor_start_folded_diffstat_and_left_right() {
         !step_folded.contains("Adds added.txt."),
         "second left should fold the step:\n{step_folded}"
     );
-}
-
-/// `delta tui review checkpoint <rev>` sets the checkpoint to `<rev>` (e.g. `HEAD~1`), so `O d`
-/// shows only the commits since `<rev>`.
-#[test]
-fn checkpoint_accepts_a_rev_and_od_shows_only_commits_since_it() {
-    let mut ctx = setup_clone!();
-    local_pr::setup(&mut ctx);
-
-    let out = review_cli(&ctx.dir, &["checkpoint", "HEAD~1"], "").unwrap();
-    assert!(out.contains("Checkpoint set at"), "{out}");
-
-    let mut app = local_pr::init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO"));
-    let screen = ctx.redact_buffer();
-    assert!(screen.contains("Since last reviewed"), "{screen}");
-    assert!(
-        screen.contains("added.txt"),
-        "last commit's file should be shown:\n{screen}"
-    );
-    assert!(
-        !screen.contains("lines.txt"),
-        "earlier commit's file should be hidden:\n{screen}"
-    );
-}
-
-/// Pressing `O m` on a commit row in the log view sets the current branch review's checkpoint to
-/// that commit.
-#[test]
-fn om_on_a_commit_in_log_sets_the_review_checkpoint() {
-    let mut ctx = setup_clone!();
-    local_pr::setup(&mut ctx);
-    let mut app = local_pr::init_app(&mut ctx);
-
-    // Open log, move to the first commit on feature (`modify lines.txt`, i.e. HEAD~1), press O m.
-    ctx.update(&mut app, keys("ll/modify lines.txt<enter>Om"));
-    let after_mark = ctx.redact_buffer();
-    assert!(
-        after_mark.contains("Checkpoint set at"),
-        "expected checkpoint confirmation:\n{after_mark}"
-    );
-
-    ctx.update(&mut app, keys("qOO"));
-    let screen = ctx.redact_buffer();
-    assert!(screen.contains("Since last reviewed"), "{screen}");
-    assert!(screen.contains("added.txt"), "{screen}");
-    assert!(!screen.contains("lines.txt"), "{screen}");
-}
-
-/// When a checkpoint is set behind `HEAD`, `O O` opens directly in the since-reviewed view
-/// without prompting about authors from earlier commits before the checkpoint.
-#[test]
-fn oo_opens_in_since_reviewed_and_checks_only_unreviewed_authors_when_checkpoint_is_set() {
-    let mut ctx = setup_clone!();
-    local_pr::setup(&mut ctx);
-    // Add a commit by a second author on top of the existing commits.
-    fs::write(ctx.dir.join("mine.txt"), "my change\n").unwrap();
-    run(&ctx.dir, &["git", "add", "mine.txt"]);
-    let status = std::process::Command::new("git")
-        .current_dir(&ctx.dir)
-        .env("GIT_AUTHOR_NAME", "Dan Davison")
-        .env("GIT_COMMITTER_NAME", "Dan Davison")
-        .args(["commit", "-m", "my commit"])
-        .status()
-        .unwrap();
-    assert!(status.success());
-
-    review_cli(&ctx.dir, &["checkpoint", "HEAD~1"], "").unwrap();
-
-    let mut app = local_pr::init_app(&mut ctx);
-    ctx.update(&mut app, keys("OO"));
-    let screen = ctx.redact_buffer();
-    assert!(
-        !screen.contains("Open it?"),
-        "should not prompt about earlier authors before the checkpoint:\n{screen}"
-    );
-    assert!(
-        screen.contains("Since last reviewed"),
-        "expected O O to open directly in since-reviewed view:\n{screen}"
-    );
-    assert!(screen.contains("mine.txt"), "{screen}");
-    assert!(!screen.contains("added.txt"), "{screen}");
 }
 
 /// Pressing `R R` on a commit row in `l l` opens a review of just that commit (`C~1..C`), and

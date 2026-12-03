@@ -239,13 +239,20 @@ impl OpenThreads {
         })
     }
 
-    /// Open a PR, reading its checkboxes, threads, and PR metadata.
-    pub fn for_pr(backend: Rc<dyn PrBackend>) -> Res<Self> {
+    /// Open a review, reading its checkboxes, threads, and review metadata (optionally pinned to a
+    /// specific commit range `version_override`, e.g. when opening `R R` on a commit row).
+    pub fn for_pr_at(
+        backend: Rc<dyn PrBackend>,
+        version_override: Option<local::Version>,
+    ) -> Res<Self> {
         let threads_backend: Rc<dyn ThreadsBackend> = Rc::clone(&backend) as Rc<dyn ThreadsBackend>;
-        let version = backend
-            .as_local()
-            .map(local::LocalBackend::version)
-            .transpose()?;
+        let version = match version_override {
+            Some(v) => Some(v),
+            None => backend
+                .as_local()
+                .map(local::LocalBackend::version)
+                .transpose()?,
+        };
         let threads = threads_in(threads_backend.as_ref(), version)?;
         let pr = PrState::new(backend, version, &threads)?;
         Ok(Self {
@@ -274,9 +281,6 @@ impl OpenThreads {
         if let Some(pr) = &self.pr {
             pr.reread(&self.threads.borrow())?;
             if pr.view.get() == PrView::Walkthrough && pr.walkthroughs.borrow().is_empty() {
-                pr.view.set(PrView::Full);
-            }
-            if pr.view.get() == PrView::SinceReviewed && pr.since_reviewed_range().is_none() {
                 pr.view.set(PrView::Full);
             }
         }

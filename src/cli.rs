@@ -379,20 +379,7 @@ pub enum ReviewCommand {
         #[clap(long)]
         base: Option<String>,
     },
-    /// Record a commit (by default the review's current head) as the last-reviewed checkpoint, or
-    /// clear it.
-    Checkpoint {
-        /// Commit or revision to mark as reviewed (defaults to the review's head commit).
-        rev: Option<String>,
-        /// Clear the checkpoint instead of setting it.
-        #[clap(long, conflicts_with = "rev")]
-        clear: bool,
-        #[clap(long)]
-        head: Option<String>,
-        #[clap(long)]
-        base: Option<String>,
-    },
-    /// Manage guided walkthrough chapters on the PR.
+    /// Manage guided walkthrough chapters on the review.
     Walkthrough {
         #[clap(subcommand)]
         command: WalkthroughCommand,
@@ -404,9 +391,6 @@ pub enum WalkthroughCommand {
     /// Validate a walkthrough JSON manifest (from stdin or --file) and attach it as a chapter.
     /// Every +/- line in the commit range must be covered exactly once.
     Set {
-        /// Cover changes since the review checkpoint (`last_reviewed..HEAD`).
-        #[clap(long, conflicts_with = "from")]
-        since_reviewed: bool,
         /// Cover changes since this revision (`<rev>..HEAD`).
         #[clap(long)]
         from: Option<String>,

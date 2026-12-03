@@ -262,16 +262,12 @@ impl LocalBackend {
         Ok(())
     }
 
-    /// The distinct authors of the review's commits (since the checkpoint if one is set behind
-    /// head, otherwise since the merge base), by name, from newest to oldest.
+    /// The distinct authors of the review's commits, by name, from newest to oldest.
     pub fn commit_authors(&self) -> Res<Vec<String>> {
         let error =
             |e: git2::Error| Error::LocalPr(format!("Couldn't list the review's commits: {e}"));
         let head = self.head_commit()?;
-        let since = match self.last_reviewed()? {
-            Some(last) if last != head => last,
-            _ => self.merge_base()?,
-        };
+        let since = self.merge_base()?;
         let mut walk = self.repo.revwalk().map_err(error)?;
         walk.push(head).map_err(error)?;
         walk.hide(since).map_err(error)?;
@@ -922,61 +918,7 @@ impl LocalBackend {
         })
     }
 
-    /// The commit OID the reviewer last marked as reviewed up to, if any.
-    pub fn last_reviewed(&self) -> Res<Option<Oid>> {
-        let file = self.store.read()?;
-        file.last_reviewed
-            .as_deref()
-            .map(|id| {
-                Oid::from_str(id)
-                    .map_err(|e| Error::LocalPr(format!("Couldn't read checkpoint {id}: {e}")))
-            })
-            .transpose()
-    }
-
-    /// Record the review's current head commit as the explicit review checkpoint.
-    pub fn set_checkpoint(&self) -> Res<Oid> {
-        self.set_checkpoint_at(None)
-    }
-
-    /// Record `rev` (or the review's current head commit if `None`) as the explicit review
-    /// checkpoint. `rev` must be an ancestor of (or equal to) the branch's head.
-    pub fn set_checkpoint_at(&self, rev: Option<&str>) -> Res<Oid> {
-        let head = self.head_commit()?;
-        let oid = match rev {
-            None => head,
-            Some(rev) => {
-                let commit = self
-                    .repo
-                    .revparse_single(rev)
-                    .and_then(|obj| obj.peel_to_commit())
-                    .map_err(|e| {
-                        Error::LocalPr(format!("Couldn't resolve checkpoint {rev}: {e}"))
-                    })?;
-                let oid = commit.id();
-                if oid != head && !self.repo.graph_descendant_of(head, oid).unwrap_or(false) {
-                    return Err(Error::LocalPr(format!(
-                        "Couldn't set checkpoint: {rev} is not an ancestor of {}",
-                        self.head
-                    )));
-                }
-                oid
-            }
-        };
-        self.store.update(|file| {
-            file.last_reviewed = Some(oid.to_string());
-        })?;
-        Ok(oid)
-    }
-
-    /// Clear the explicit review checkpoint.
-    pub fn clear_checkpoint(&self) -> Res<()> {
-        self.store.update(|file| {
-            file.last_reviewed = None;
-        })
-    }
-
-    /// The walkthrough chapters attached to this PR, oldest first.
+    /// The walkthrough chapters attached to this review, oldest first.
     pub fn walkthroughs(&self) -> Res<Vec<Walkthrough>> {
         Ok(self.store.read()?.walkthroughs)
     }
@@ -988,7 +930,6 @@ impl LocalBackend {
     pub fn set_walkthrough(
         &self,
         from: Option<&str>,
-        since_reviewed: bool,
         manifest: Manifest,
         agent: Option<String>,
     ) -> Res<(usize, Walkthrough)> {
@@ -999,13 +940,6 @@ impl LocalBackend {
                 .and_then(|obj| obj.peel_to_commit())
                 .map(|c| c.id())
                 .map_err(|e| Error::LocalPr(format!("Couldn't resolve --from {rev}: {e}")))?
-        } else if since_reviewed {
-            self.last_reviewed()?.ok_or_else(|| {
-                Error::LocalPr(
-                    "No review checkpoint is set: run `delta tui pr checkpoint` first, or omit --since-reviewed"
-                        .into(),
-                )
-            })?
         } else {
             version.merge_base
         };
@@ -3435,10 +3369,7 @@ struct PrFile {
     github_viewed: Option<BTreeMap<String, ViewedState>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     messages: Vec<StoredMessage>,
-    /// The commit OID the reviewer explicitly marked as reviewed up to.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    last_reviewed: Option<String>,
-    /// Guided walkthrough chapters attached to this PR, oldest first.
+    /// Guided walkthrough chapters attached to this review, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     walkthroughs: Vec<Walkthrough>,
 }
@@ -3660,7 +3591,6 @@ impl Store {
                     github_pr: None,
                     github_viewed: None,
                     messages: vec![],
-                    last_reviewed: None,
                     walkthroughs: vec![],
                 });
             }

@@ -36,9 +36,9 @@ fn a_slow_action_says_what_it_is_busy_with() {
     *github.delay.borrow_mut() = Duration::from_millis(500);
     let mut app = super::pr::init_app(&mut ctx, &github);
 
-    ctx.update(&mut app, keys("OO"));
+    ctx.update(&mut app, keys("RR"));
 
-    assert_eq!(busy(&ctx), ["Opening the current branch's PR"]);
+    assert_eq!(busy(&ctx), ["Opening the review"]);
 }
 
 /// An action that asks something, as opening a PR whose commits are by several authors does, says
@@ -53,9 +53,9 @@ fn an_action_says_what_it_is_busy_with_once_its_question_is_answered() {
     let mut app = ctx.init_app();
     app.state.github = github;
 
-    ctx.update(&mut app, keys("OOy"));
+    ctx.update(&mut app, keys("RRy"));
 
-    assert_eq!(busy(&ctx), ["Opening the current branch's PR"]);
+    assert_eq!(busy(&ctx), ["Opening the review"]);
     assert!(
         ctx.redact_buffer().contains("added: other.txt"),
         "{}",
@@ -116,12 +116,12 @@ fn a_slow_sync_says_it_is_syncing() {
     let mut ctx = setup_clone!();
     let github = super::pr::setup(&ctx);
     let mut app = super::pr::init_app(&mut ctx, &github);
-    ctx.update(&mut app, keys("OO/new<enter>ion new<ctrl+s>"));
+    ctx.update(&mut app, keys("RR/new<enter>ion new<ctrl+s>"));
     *github.delay.borrow_mut() = Duration::from_millis(500);
     // Opening the PR may have been slow enough to say so, on a loaded machine.
     clear_busy(&ctx);
 
-    ctx.update(&mut app, keys("Os"));
+    ctx.update(&mut app, keys("Rs"));
 
     assert_eq!(busy(&ctx), ["Syncing with GitHub"]);
 }
