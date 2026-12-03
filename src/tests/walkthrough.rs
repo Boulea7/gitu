@@ -874,3 +874,167 @@ fn commenting_on_walkthrough_chapter_and_step_interacts_with_agent() {
         "agent reply should appear in walkthrough view:\n{with_reply}"
     );
 }
+
+/// When a walkthrough splits one file across two steps, `[N comments]` only appears on the step
+/// whose span actually contains the comment — not on other steps showing different lines of the
+/// same file. File-level comments attach to the first span of that file.
+#[test]
+fn split_file_in_walkthrough_shows_comment_count_only_on_span_holding_the_comment() {
+    let mut ctx = setup_clone!();
+    local_pr::setup(&mut ctx);
+    ctx.config().general.start_folded = true;
+    run(&ctx.dir, &["git", "checkout", "main"]);
+    commit(
+        &ctx.dir,
+        "split.txt",
+        "a1\na2\na3\na4\na5\na6\na7\na8\na9\na10\n",
+    );
+    run(&ctx.dir, &["git", "checkout", "feature"]);
+    run(&ctx.dir, &["git", "rebase", "main"]);
+    commit(
+        &ctx.dir,
+        "split.txt",
+        "A1\na2\na3\na4\na5\na6\na7\na8\na9\nA10\n",
+    );
+
+    let manifest = r#"{
+        "summary": "Splits split.txt across two steps.",
+        "steps": [
+            {
+                "title": "Top of split.txt",
+                "comment": "Changes line 1.",
+                "attention": "normal",
+                "spans": [
+                    { "path": "split.txt", "old_lines": [1, 1], "new_lines": [1, 1] },
+                    { "path": "added.txt" },
+                    { "path": "lines.txt" }
+                ]
+            },
+            {
+                "title": "Bottom of split.txt",
+                "comment": "Changes line 10.",
+                "attention": "normal",
+                "spans": [
+                    { "path": "split.txt", "old_lines": [10, 10], "new_lines": [10, 10] }
+                ]
+            }
+        ]
+    }"#;
+    review_cli(&ctx.dir, &["walkthrough", "set"], manifest).unwrap();
+
+    // Put 2 comments on line 10 (which belongs only to Step 2).
+    review_cli(
+        &ctx.dir,
+        &["comment", "--path", "split.txt", "--line", "10", "--local"],
+        "Comment on line 10\n",
+    )
+    .unwrap();
+    let json = review_cli(&ctx.dir, &["show", "--format", "json"], "").unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let tid = parsed["threads"][0]["id"].as_str().unwrap().to_owned();
+    review_cli(&ctx.dir, &["reply", &tid, "--local"], "Reply on line 10\n").unwrap();
+
+    let mut app = local_pr::init_app(&mut ctx);
+    // Open both steps (start_folded folds steps too).
+    ctx.update(
+        &mut app,
+        keys("RR/Top of split.txt<enter><right>/Bottom of split.txt<enter><right>"),
+    );
+    let screen = ctx.redact_buffer();
+
+    // Find the two `split.txt` file header rows (one in Step 1, one in Step 2).
+    let split_headers: Vec<&str> = screen
+        .lines()
+        .filter(|line| line.contains("split.txt") && !line.contains("Top of") && !line.contains("Bottom of") && !line.contains("Splits"))
+        .collect();
+    assert_eq!(
+        split_headers.len(),
+        2,
+        "expected 2 split.txt headers:\n{screen}"
+    );
+    assert!(
+        !split_headers[0].contains("comment"),
+        "step 1's split.txt has no comments on its lines, should not show count:\n{screen}"
+    );
+    assert!(
+        split_headers[1].contains("[2 comments]"),
+        "step 2's split.txt has 2 comments on line 10, should show [2 comments]:\n{screen}"
+    );
+}
+
+/// Replacing an existing walkthrough chapter for the same commit range via `walkthrough set`
+/// preserves its `chapter.id`, keeping walkthrough comments attached under the chapter/step
+/// instead of orphaning them.
+#[test]
+fn updating_walkthrough_preserves_chapter_id_and_walkthrough_comments() {
+    let mut ctx = setup_clone!();
+    local_pr::setup(&mut ctx);
+
+    let manifest_v1 = r#"{
+        "summary": "Version 1 overview.",
+        "steps": [
+            {
+                "title": "Add added.txt",
+                "comment": "V1 step 1.",
+                "attention": "normal",
+                "spans": [{ "path": "added.txt" }]
+            },
+            {
+                "title": "Update lines.txt",
+                "comment": "V1 step 2.",
+                "attention": "normal",
+                "spans": [{ "path": "lines.txt" }]
+            }
+        ]
+    }"#;
+    review_cli(&ctx.dir, &["walkthrough", "set"], manifest_v1).unwrap();
+    let v1_json: serde_json::Value = serde_json::from_str(
+        &review_cli(&ctx.dir, &["walkthrough", "show", "--format", "json"], "").unwrap(),
+    )
+    .unwrap();
+    let v1_id = v1_json[0]["id"].as_str().unwrap().to_owned();
+
+    let mut app = local_pr::init_app(&mut ctx);
+    ctx.update(
+        &mut app,
+        keys("RR/Add added.txt<enter>iClarify step 1<enter>"),
+    );
+
+    let manifest_v2 = r#"{
+        "summary": "Version 2 overview.",
+        "steps": [
+            {
+                "title": "Add added.txt (revised)",
+                "comment": "V2 step 1.",
+                "attention": "normal",
+                "spans": [{ "path": "added.txt" }]
+            },
+            {
+                "title": "Update lines.txt",
+                "comment": "V2 step 2.",
+                "attention": "normal",
+                "spans": [{ "path": "lines.txt" }]
+            }
+        ]
+    }"#;
+    review_cli(&ctx.dir, &["walkthrough", "set"], manifest_v2).unwrap();
+    let v2_json: serde_json::Value = serde_json::from_str(
+        &review_cli(&ctx.dir, &["walkthrough", "show", "--format", "json"], "").unwrap(),
+    )
+    .unwrap();
+    let v2_id = v2_json[0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(v1_id, v2_id, "replacing a chapter should preserve its id");
+
+    ctx.update(&mut app, keys("gr"));
+    let screen = ctx.redact_buffer();
+    let step1_pos = screen
+        .find("V2 step 1.")
+        .expect("V2 step 1 prose on screen");
+    let comment_pos = screen
+        .find("Clarify step 1")
+        .expect("comment still on screen");
+    assert!(
+        comment_pos > step1_pos,
+        "comment should remain anchored under step 1, not orphaned above Chapter 1:\n{screen}"
+    );
+}
