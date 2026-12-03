@@ -709,3 +709,158 @@ fn bb_with_pr_number_checks_out_github_pr() {
         ctx.redact_buffer()
     );
 }
+
+/// Requesting a walkthrough via `@@` shows a queued status bar at the bottom of the screen,
+/// switches to pulsing progress when the agent posts `review walkthrough progress`, and clears
+/// once `review walkthrough set` finishes.
+#[test]
+fn walkthrough_request_shows_bottom_agent_status_and_progress_until_set() {
+    let mut ctx = setup_clone!();
+    local_pr::setup(&mut ctx);
+    let mut app = local_pr::init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RRgg@/walkthrough<enter>"));
+    let queued = ctx.redact_buffer();
+    assert!(
+        queued.contains("walkthrough: waiting for agent"),
+        "expected queued bottom status bar:\n{queued}"
+    );
+    assert!(
+        !app.screen().threads.as_ref().unwrap().pulsing.get(),
+        "queued request should not pulse before an agent picks it up"
+    );
+
+    review_cli(
+        &ctx.dir,
+        &["walkthrough", "progress", "--agent", "claude"],
+        "Reading 2 changed files...\n",
+    )
+    .unwrap();
+    ctx.update(&mut app, keys("gr"));
+    let working = ctx.redact_buffer();
+    assert!(
+        working.contains("walkthrough: Reading 2 changed files..."),
+        "expected live progress in bottom status bar:\n{working}"
+    );
+    assert!(
+        app.screen().threads.as_ref().unwrap().pulsing.get(),
+        "active progress should pulse the bottom status bar"
+    );
+
+    let manifest = r#"{
+        "summary": "Replaces old line with new and adds added.txt.",
+        "steps": [
+            {
+                "title": "Add added.txt",
+                "comment": "Introduces the new file first.",
+                "attention": "normal",
+                "spans": [{ "path": "added.txt" }]
+            },
+            {
+                "title": "Update lines.txt",
+                "comment": "Replaces old with new.",
+                "attention": "normal",
+                "spans": [{ "path": "lines.txt" }]
+            }
+        ]
+    }"#;
+    review_cli(&ctx.dir, &["walkthrough", "set", "--agent", "claude"], manifest).unwrap();
+    ctx.update(&mut app, keys("gr"));
+    let done = ctx.redact_buffer();
+    assert!(
+        !done.contains("Reading 2 changed files..."),
+        "progress bar should clear once walkthrough is set:\n{done}"
+    );
+    assert!(
+        !done.contains("waiting for agent"),
+        "queued bar should clear once walkthrough is set:\n{done}"
+    );
+}
+
+/// Pressing `i` on a walkthrough chapter or step header opens the comment editor and creates a
+/// local-only thread anchored to that chapter/step, which supports `threads show`, `threads reply`,
+/// and `@` agent messaging just like diff and file threads.
+#[test]
+fn commenting_on_walkthrough_chapter_and_step_interacts_with_agent() {
+    let mut ctx = setup_clone!();
+    local_pr::setup(&mut ctx);
+
+    let manifest = r#"{
+        "summary": "Replaces old line with new and adds added.txt.",
+        "steps": [
+            {
+                "title": "Add added.txt",
+                "comment": "Introduces the new file first.",
+                "attention": "normal",
+                "spans": [{ "path": "added.txt" }]
+            },
+            {
+                "title": "Update lines.txt",
+                "comment": "Replaces old with new.",
+                "attention": "normal",
+                "spans": [{ "path": "lines.txt" }]
+            }
+        ]
+    }"#;
+    review_cli(&ctx.dir, &["walkthrough", "set", "--agent", "claude"], manifest).unwrap();
+
+    let mut app = local_pr::init_app(&mut ctx);
+    ctx.update(&mut app, keys("RR"));
+
+    // Comment on step 1 header.
+    ctx.update(
+        &mut app,
+        keys("/[1/2]<enter>iWhy add this file first?<enter>"),
+    );
+    let after_step_comment = ctx.redact_buffer();
+    assert!(
+        after_step_comment.contains("Why add this file first?"),
+        "step comment should appear in walkthrough view:\n{after_step_comment}"
+    );
+
+    // Comment on chapter 1 header.
+    ctx.update(&mut app, keys("/Chapter 1<enter>iNice overview!<enter>"));
+    let after_chapter_comment = ctx.redact_buffer();
+    assert!(
+        after_chapter_comment.contains("Nice overview!"),
+        "chapter comment should appear in walkthrough view:\n{after_chapter_comment}"
+    );
+
+    // `threads show` includes both comments with walkthrough context.
+    let shown = review_cli(&ctx.dir, &["show"], "").unwrap();
+    assert!(shown.contains("Why add this file first?"), "{shown}");
+    assert!(shown.contains("Add added.txt"), "{shown}");
+    assert!(shown.contains("Nice overview!"), "{shown}");
+
+    // Reply via `threads reply --local` and verify it renders in the walkthrough.
+    let json = review_cli(&ctx.dir, &["show", "--format", "json"], "").unwrap();
+    let threads: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let step_thread_id = threads
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| {
+            t["comments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["body"].as_str() == Some("Why add this file first?"))
+        })
+        .expect("step thread in json")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    review_cli(
+        &ctx.dir,
+        &["reply", &step_thread_id, "--local", "--agent", "claude"],
+        "Because later steps depend on it.\n",
+    )
+    .unwrap();
+    ctx.update(&mut app, keys("gr"));
+    let with_reply = ctx.redact_buffer();
+    assert!(
+        with_reply.contains("Because later steps depend on it."),
+        "agent reply should appear in walkthrough view:\n{with_reply}"
+    );
+}
