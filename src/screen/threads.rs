@@ -31,7 +31,6 @@ pub(crate) fn with_threads(
     summary_style: Style,
     error_style: Style,
 ) -> Vec<Item> {
-    let items = with_comment_counts(items, pr, layout.width, options.count);
     let threads = pr.threads.borrow();
     let now = pr
         .now
@@ -112,6 +111,17 @@ pub(crate) fn with_threads(
             continue;
         }
         last_line = None;
+        if let ItemData::Header(crate::item_data::SectionHeader::Walkthrough {
+            chapter_id,
+            step,
+            ..
+        }) = &item.data
+        {
+            let key = crate::threads::walkthrough_thread_path(chapter_id, *step);
+            walkthrough_anchors.insert(key.clone(), i);
+            last_walkthrough = Some((key, item.depth + 1));
+            continue;
+        }
         let (ItemData::Delta { diff, file_i, .. } | ItemData::HunkLine { diff, file_i, .. }) =
             &item.data
         else {
@@ -128,7 +138,9 @@ pub(crate) fn with_threads(
         };
         match &item.data {
             ItemData::Delta { .. } => {
-                files.insert(path, i);
+                // Keep the first occurrence when a walkthrough splits one file across steps so
+                // file-level and outdated threads attach to the first span.
+                files.entry(path).or_insert(i);
             }
             ItemData::HunkLine {
                 hunk_i,
@@ -159,15 +171,6 @@ pub(crate) fn with_threads(
                     keys,
                     hunk,
                 });
-            }
-            ItemData::Header(crate::item_data::SectionHeader::Walkthrough {
-                chapter_id,
-                step,
-                ..
-            }) => {
-                let key = crate::threads::walkthrough_thread_path(chapter_id, *step);
-                walkthrough_anchors.insert(key.clone(), i);
-                last_walkthrough = Some((key, item.depth + 1));
             }
             _ => {}
         }
@@ -210,6 +213,27 @@ pub(crate) fn with_threads(
             .map(|&i| (i, None)),
         _ => None,
     };
+
+    // Count unresolved comments per `Delta` `file_i` from what actually landed inside each span,
+    // so a file split across walkthrough steps only shows counts on the spans holding its comments.
+    let mut counts_by_file_i: HashMap<usize, usize> = HashMap::new();
+    for (&idx, placed) in &under {
+        let file_i = match &items[idx].data {
+            ItemData::Delta { file_i, .. } | ItemData::HunkLine { file_i, .. } => Some(*file_i),
+            _ => hunk_of.get(&idx).map(|(file_i, _)| *file_i),
+        };
+        if let Some(file_i) = file_i {
+            let n: usize = placed
+                .iter()
+                .filter(|t| !t.resolved)
+                .map(|t| t.comments.len())
+                .sum();
+            if n > 0 {
+                *counts_by_file_i.entry(file_i).or_default() += n;
+            }
+        }
+    }
+    let items = with_comment_counts(items, &counts_by_file_i, layout.width, options.count);
 
     let mut out = Vec::with_capacity(items.len());
     if let Some(pr_state) = pr.pr()
@@ -378,17 +402,22 @@ fn not_in_diff(
 /// row, which ends with the file's name. `width` is the width the diffstat was laid out in.
 fn with_comment_counts(
     mut items: Vec<Item>,
-    pr: &OpenThreads,
+    counts_by_file_i: &HashMap<usize, usize>,
     width: usize,
     style: Style,
 ) -> Vec<Item> {
     // Laying out the diffstat again counts every file's lines, which is not done for nothing.
-    if pr.threads.borrow().iter().all(|thread| thread.resolved) {
+    if counts_by_file_i.is_empty() {
         return items;
     }
-    let count = |diff: &crate::git::diff::Diff, file_i: usize| {
-        pr.comment_count(&pr::file_path(diff, file_i))
-            .map(|count| (count, style))
+    let count = |_diff: &crate::git::diff::Diff, file_i: usize| {
+        counts_by_file_i.get(&file_i).copied().map(|n| {
+            let label = match n {
+                1 => "[1 comment]".to_owned(),
+                n => format!("[{n} comments]"),
+            };
+            (label, style)
+        })
     };
     crate::items::label_stat_rows(&mut items, width, count);
     for item in &mut items {

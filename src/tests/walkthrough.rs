@@ -945,7 +945,12 @@ fn split_file_in_walkthrough_shows_comment_count_only_on_span_holding_the_commen
     // Find the two `split.txt` file header rows (one in Step 1, one in Step 2).
     let split_headers: Vec<&str> = screen
         .lines()
-        .filter(|line| line.contains("split.txt") && !line.contains("Top of") && !line.contains("Bottom of") && !line.contains("Splits"))
+        .filter(|line| {
+            line.contains("split.txt")
+                && !line.contains("Top of")
+                && !line.contains("Bottom of")
+                && !line.contains("Splits")
+        })
         .collect();
     assert_eq!(
         split_headers.len(),

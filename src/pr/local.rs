@@ -960,14 +960,17 @@ impl LocalBackend {
         };
 
         let mut chapter_num = 0;
-        let stored = chapter.clone();
+        let mut stored = chapter.clone();
         self.store.update(|file| {
             if let Some(pos) = file
                 .walkthroughs
                 .iter()
                 .position(|w| w.from_oid == from_str && w.to_oid == to_str)
             {
-                file.walkthroughs[pos] = chapter.clone();
+                let mut updated = chapter.clone();
+                updated.id = file.walkthroughs[pos].id.clone();
+                stored = updated.clone();
+                file.walkthroughs[pos] = updated;
                 chapter_num = pos + 1;
             } else {
                 file.walkthroughs.push(chapter.clone());

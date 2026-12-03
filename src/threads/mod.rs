@@ -372,23 +372,6 @@ impl OpenThreads {
             .rev()
             .find_map(|comment| comment.session.clone())
     }
-
-    /// What is drawn after the name of the file at `path`: how many comments its unresolved
-    /// threads have, as `[3 comments]`, or `None` when it has none.
-    pub fn comment_count(&self, path: &str) -> Option<String> {
-        let count: usize = self
-            .threads
-            .borrow()
-            .iter()
-            .filter(|thread| thread.path == path && !thread.resolved)
-            .map(|thread| thread.comments.len())
-            .sum();
-        match count {
-            0 => None,
-            1 => Some("[1 comment]".to_owned()),
-            n => Some(format!("[{n} comments]")),
-        }
-    }
 }
 
 /// The path a file of `diff` is known by: its new path, or for a deleted file its old one.
