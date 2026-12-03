@@ -833,3 +833,42 @@ fn oo_opens_in_since_reviewed_and_checks_only_unreviewed_authors_when_checkpoint
     assert!(screen.contains("mine.txt"), "{screen}");
     assert!(!screen.contains("added.txt"), "{screen}");
 }
+
+/// Pressing `R R` on a commit row in `l l` opens a review of just that commit (`C~1..C`), and
+/// comments written on it appear in the branch's review store.
+#[test]
+fn rr_on_a_commit_row_reviews_that_commit_only() {
+    let mut ctx = setup_clone!();
+    local_pr::setup(&mut ctx);
+    let mut app = local_pr::init_app(&mut ctx);
+
+    // Cursor on HEAD (`add added.txt`): R R reviews just HEAD.
+    ctx.update(&mut app, keys("ll/add added.txt<enter>RR"));
+    let head_screen = ctx.redact_buffer();
+    assert!(head_screen.contains("added.txt"), "{head_screen}");
+    assert!(!head_screen.contains("lines.txt"), "{head_screen}");
+
+    // Go back to log, cursor on HEAD~1 (`modify lines.txt`): R R reviews just HEAD~1.
+    ctx.update(&mut app, keys("q/modify lines.txt<enter>RR"));
+    let prev_screen = ctx.redact_buffer();
+    assert!(prev_screen.contains("lines.txt"), "{prev_screen}");
+    assert!(!prev_screen.contains("added.txt"), "{prev_screen}");
+}
+
+/// `b b` with `#<number>` checks out that GitHub PR's branch without auto-opening a review.
+#[test]
+fn bb_with_pr_number_checks_out_github_pr() {
+    let mut ctx = setup_clone!();
+    let github = super::pr::setup(&ctx);
+    run(&ctx.dir, &["git", "checkout", "main"]);
+    let mut app = super::pr::init_app(&mut ctx, &github);
+
+    ctx.update(&mut app, keys("bb#7<enter>"));
+    let branch = run(&ctx.dir, &["git", "branch", "--show-current"]);
+    assert_eq!(branch.trim(), "feature");
+    assert!(
+        ctx.redact_buffer().contains("Checked out PR #7"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
