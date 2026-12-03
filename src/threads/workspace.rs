@@ -383,8 +383,14 @@ impl WorkspaceThreads {
         Ok(count)
     }
 
-    /// Send `body` to an agent about `thread` (or the whole workspace).
-    pub fn send_message(&self, body: &str, thread: Option<&str>, command: Option<&str>) -> Res<()> {
+    /// Send `body` to an agent about `thread` (or the whole workspace), tagged with `label`.
+    pub fn send_message_with_label(
+        &self,
+        body: &str,
+        thread: Option<&str>,
+        command: Option<&str>,
+        label: Option<&str>,
+    ) -> Res<()> {
         if let Some(thread) = thread
             && !self.read_file()?.threads.iter().any(|t| t.id == thread)
         {
@@ -426,6 +432,8 @@ impl WorkspaceThreads {
                 created_at: now,
                 delivered_at,
                 done_at: None,
+                label: label.map(str::to_owned),
+                progress: None,
             });
         }
         self.update_file(|file| {
@@ -635,8 +643,10 @@ impl ThreadsBackend for WorkspaceThreads {
         let mut threads = Vec::with_capacity(file.threads.len());
         for thread in file.threads {
             let anchor = &thread.anchor;
-            let line = if matches!(thread.subject, Subject::File | Subject::Review)
-                || anchor.text.is_empty()
+            let line = if matches!(
+                thread.subject,
+                Subject::File | Subject::Review | Subject::Walkthrough
+            ) || anchor.text.is_empty()
             {
                 None
             } else {

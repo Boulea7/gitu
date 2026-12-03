@@ -735,6 +735,25 @@ pub(crate) mod cli {
                     writeln!(out, "Cleared {removed} walkthrough chapter(s)")
                         .map_err(|e| Error::LocalPr(format!("Couldn't print the result: {e}")))
                 }
+                crate::cli::WalkthroughCommand::Progress {
+                    message,
+                    agent,
+                    head,
+                    base,
+                } => {
+                    let body = match message {
+                        Some(msg) => msg.clone(),
+                        None => {
+                            let mut buf = String::new();
+                            input.read_to_string(&mut buf).map_err(|e| {
+                                Error::LocalPr(format!("Couldn't read progress message: {e}"))
+                            })?;
+                            buf
+                        }
+                    };
+                    let pr = pr_by(repo, Arc::clone(&github), head, base, &None, &None)?;
+                    pr.walkthrough_progress(&body, agent.as_deref())
+                }
             },
         }
     }

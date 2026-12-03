@@ -774,7 +774,7 @@ impl Screen {
                 item.depth == outermost + 1
                     && matches!(
                         item.data,
-                        ItemData::Header(crate::item_data::SectionHeader::Walkthrough(_))
+                        ItemData::Header(crate::item_data::SectionHeader::Walkthrough { .. })
                     )
             })
             .map(|item| item.id)

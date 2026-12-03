@@ -1037,7 +1037,7 @@ impl OpTrait for ToggleLocalOnly {
 const BUILTIN_PROMPTS: [(&str, &str); 2] = [
     (
         "walkthrough",
-        "Write a guided walkthrough of {range} using `delta tui review walkthrough set`. Start with a gentle overview of why the change exists, order steps by narrative flow, keep each step's explanation short and lucid (1-2 plain sentences — explain the idea, don't list every symbol visible in the diff), orient the reader in the call graph, and cover every +/- line exactly once.",
+        "Write a guided walkthrough of {range} using `delta tui review walkthrough set`. While you work, post brief status updates with `delta tui review walkthrough progress \"...\"`. Start with a gentle overview of why the change exists, order steps by narrative flow, keep each step's explanation short and lucid (1-2 plain sentences — explain the idea, don't list every symbol visible in the diff), orient the reader in the call graph, and cover every +/- line exactly once.",
     ),
     (
         "review",
@@ -1104,18 +1104,33 @@ fn send_message_for(
     thread: Option<&str>,
     command: Option<&str>,
 ) -> Res<()> {
-    if let Some(ws) = threads.backend.as_workspace() {
-        return ws.send_message(body, thread, command);
-    }
-    if let (Some(local), Some(version)) = (
+    send_message_with_label(threads, body, thread, command, None)
+}
+
+fn send_message_with_label(
+    threads: &OpenThreads,
+    body: &str,
+    thread: Option<&str>,
+    command: Option<&str>,
+    label: Option<&str>,
+) -> Res<()> {
+    let res = if let Some(ws) = threads.backend.as_workspace() {
+        ws.send_message_with_label(body, thread, command, label)
+    } else if let (Some(local), Some(version)) = (
         threads.backend.as_local(),
         threads.pr().and_then(|p| p.version.get()),
     ) {
-        return local.send_message(body, thread, &version, command);
+        local.send_message_with_label(body, thread, &version, command, label)
+    } else {
+        return Err(Error::LocalPr(
+            "Couldn't send: this view doesn't support messaging an agent".to_owned(),
+        ));
+    };
+    res?;
+    if let Ok(working) = threads.backend.working() {
+        *threads.working.borrow_mut() = working;
     }
-    Err(Error::LocalPr(
-        "Couldn't send: this view doesn't support messaging an agent".to_owned(),
-    ))
+    Ok(())
 }
 
 /// Expand `{range}`, `{from}`, `{to}`, `{head}`, `{base}`, `{file}`, and `{input}` in `template`.
@@ -1207,11 +1222,12 @@ pub(crate) fn send_named_prompt(app: &mut App, term: &mut Term, name: &str) -> R
     else {
         return Ok(());
     };
-    send_message_for(
+    send_message_with_label(
         &threads,
         &body,
         thread.as_deref(),
         app.state.config.general.send_message_command.as_deref(),
+        Some(name),
     )?;
     app.display_info("Message sent");
     Ok(())
@@ -1338,7 +1354,7 @@ impl OpTrait for MessageAgent {
         let thread = comment_of(target).map(|(thread_id, _)| thread_id);
         let on_walkthrough_header = matches!(
             target,
-            ItemData::Header(crate::item_data::SectionHeader::Walkthrough(_))
+            ItemData::Header(crate::item_data::SectionHeader::Walkthrough { .. })
         );
         // On the rows `i` comments from: a comment, the PR's summary, walkthrough headers, or a diff.
         if thread.is_none()
@@ -1666,6 +1682,15 @@ impl OpTrait for WriteComment {
             // The PR's summary has no line to comment on, but from it `i` goes back to a box
             // being written, as from a file's row.
             ItemData::PrSummary => Some(EditorTarget::Review),
+            ItemData::Header(crate::item_data::SectionHeader::Walkthrough {
+                chapter_id,
+                step,
+                label,
+            }) => Some(EditorTarget::Walkthrough {
+                chapter_id: chapter_id.clone(),
+                step: *step,
+                label: label.clone(),
+            }),
             ItemData::Delta { diff, file_i, .. } => Some(EditorTarget::File {
                 path: pr::file_path(diff, *file_i),
             }),
@@ -1975,6 +2000,9 @@ fn post_comment(app: &mut App, term: &mut Term, and_message: bool) -> Res<()> {
         EditorTarget::Line { path, line } => pr.backend.comment(path, *line, &body)?,
         EditorTarget::File { path } => pr.backend.comment_file(path, &body)?,
         EditorTarget::Review => pr.backend.comment_review(&body)?,
+        EditorTarget::Walkthrough {
+            chapter_id, step, ..
+        } => pr.backend.comment_walkthrough(chapter_id, *step, &body)?,
         EditorTarget::Edit {
             thread_id,
             comment_id,
@@ -2033,6 +2061,21 @@ fn post_comment(app: &mut App, term: &mut Term, and_message: bool) -> Res<()> {
                         && t.comments.last().is_some_and(|c| c.body == body)
                 })
                 .map(|t| t.id.clone()),
+            EditorTarget::Walkthrough {
+                chapter_id, step, ..
+            } => {
+                let path = crate::threads::walkthrough_thread_path(chapter_id, *step);
+                pr.threads
+                    .borrow()
+                    .iter()
+                    .rev()
+                    .find(|t| {
+                        t.subject == pr::Subject::Walkthrough
+                            && t.path == path
+                            && t.comments.last().is_some_and(|c| c.body == body)
+                    })
+                    .map(|t| t.id.clone())
+            }
         };
         if pr.backend.as_workspace().is_some()
             || (pr.backend.as_local().is_some() && pr.pr().and_then(|p| p.version.get()).is_some())

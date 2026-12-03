@@ -92,9 +92,10 @@ pub(crate) fn ui(term: &mut TermBackend, state: &mut State) -> Res<()> {
     Ok(())
 }
 
-/// The menu, command log, prompt and picker, which sit below the screen.
+/// The menu, agent status bar, command log, prompt and picker, which sit below the screen.
 fn layout_panels<'a>(layout: &mut UiTree<'a>, state: &'a State, size: (u16, u16)) {
     menu::layout_menu(layout, state, size);
+    layout_agent_status(layout, state, size.0 as usize);
     cmd_log::layout_cmd_log(
         layout,
         &state.current_cmd_log,
@@ -113,6 +114,51 @@ fn layout_panels<'a>(layout: &mut UiTree<'a>, state: &'a State, size: (u16, u16)
 
         layout_span(layout, (("    ".to_string() + keys).into(), Style::new()));
     }
+}
+
+/// 2-row bottom status bar for active PR-wide / workspace-wide agent requests (e.g. walkthrough
+/// generation): a full-width top rule that pulses in `comment-pulse-style` while active (or stays
+/// dim while queued waiting for an agent), and a steady status line below it.
+fn layout_agent_status<'a>(layout: &mut UiTree<'a>, state: &'a State, width: usize) {
+    let Some(screen) = state.screens.last() else {
+        return;
+    };
+    let Some(threads) = screen.threads.as_ref() else {
+        return;
+    };
+    let dir = state.config_dir();
+    let options = crate::ops::pr::comment_options(threads, &state.config, &dir, &screen.features);
+    let Some(status) = crate::screen::threads::active_agent_status(
+        threads,
+        options.decoration.style,
+        options.pulse,
+        options.pulse_timeout,
+    ) else {
+        return;
+    };
+    repeat_chars(layout, width, DASHES, status.pulse_style);
+    let text_style = if status.delivered {
+        Style::new()
+    } else {
+        Style {
+            add_modifier: crate::style::Modifier::DIM,
+            ..Default::default()
+        }
+    };
+    layout.row(opts(), |layout| {
+        if status.delivered {
+            layout_span(layout, (" ● ".into(), status.pulse_style));
+        } else {
+            layout_span(layout, (" ".into(), text_style));
+        }
+        layout_span(
+            layout,
+            (
+                format!("{}: {}", status.label, status.text).into(),
+                text_style,
+            ),
+        );
+    });
 }
 
 /// How many rows the panels take, by laying them out on their own.

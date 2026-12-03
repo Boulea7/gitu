@@ -26,6 +26,18 @@ pub(crate) trait ThreadsBackend {
     /// Add `body` as a new whole-review (or whole-workspace) local-only comment, returning what
     /// to tell the user.
     fn comment_review(&self, body: &str) -> Res<String>;
+    /// Add `body` as a new local-only comment anchored to a walkthrough chapter overview
+    /// (`step: None`) or step (`step: Some(step_i)`), returning what to tell the user.
+    fn comment_walkthrough(
+        &self,
+        _chapter_id: &str,
+        _step: Option<usize>,
+        _body: &str,
+    ) -> Res<String> {
+        Err(crate::error::Error::LocalPr(
+            "Walkthrough comments are only supported on local PRs".to_owned(),
+        ))
+    }
     /// Change what the comment `comment_id`, in the thread `thread_id`, says to `body`,
     /// returning what to tell the user.
     fn edit_comment(
@@ -66,7 +78,8 @@ pub(crate) enum Side {
     New,
 }
 
-/// What a thread is on: a line, a whole file, or the whole review/workspace.
+/// What a thread is on: a line, a whole file, the whole review/workspace, or a walkthrough
+/// chapter/step.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Subject {
@@ -74,6 +87,15 @@ pub(crate) enum Subject {
     Line,
     File,
     Review,
+    Walkthrough,
+}
+
+/// Canonical `Thread::path` key for a walkthrough chapter overview (`step: None`) or step.
+pub(crate) fn walkthrough_thread_path(chapter_id: &str, step: Option<usize>) -> String {
+    match step {
+        Some(i) => format!("{chapter_id}:step:{i}"),
+        None => chapter_id.to_owned(),
+    }
 }
 
 /// Where a new thread goes on GitHub: on a line of a side, or on its whole file.
@@ -149,13 +171,22 @@ pub(crate) struct Reactor {
     pub url: String,
 }
 
-/// A message an agent is working on.
+/// A message an agent is working on (or queued waiting for an agent to pick up).
 #[derive(Clone, Debug)]
 pub(crate) struct Working {
     /// The thread the message is about, or none for the whole workspace/PR.
     pub thread: Option<String>,
-    /// When the agent started: when `listen` printed the message or `send-message-command` ran.
+    /// When the agent started (`delivered_at`), or when it was queued (`created_at`) if not yet
+    /// delivered.
     pub since: chrono::DateTime<chrono::FixedOffset>,
+    /// Whether an agent has picked up the message (`listen` printed it or `send-message-command`
+    /// delivered it).
+    pub delivered: bool,
+    /// Short label for the task (e.g. `"walkthrough"`), if sent from a named prompt or progress
+    /// command.
+    pub label: Option<String>,
+    /// Latest progress line reported by the agent for this task.
+    pub progress: Option<String>,
 }
 
 /// A comment being written, in a box in the file or diff.
@@ -183,6 +214,11 @@ pub(crate) enum EditorTarget {
         path: String,
     },
     Review,
+    Walkthrough {
+        chapter_id: String,
+        step: Option<usize>,
+        label: String,
+    },
     Edit {
         thread_id: String,
         comment_id: String,

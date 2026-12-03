@@ -424,6 +424,19 @@ pub enum WalkthroughCommand {
         #[clap(long)]
         base: Option<String>,
     },
+    /// Report live progress while an agent is writing a walkthrough (reads stdin if no message is
+    /// given).
+    Progress {
+        /// Progress text; reads stdin when omitted.
+        message: Option<String>,
+        /// The name of the agent reporting progress.
+        #[clap(long)]
+        agent: Option<String>,
+        #[clap(long)]
+        head: Option<String>,
+        #[clap(long)]
+        base: Option<String>,
+    },
 }
 
 #[cfg(test)]

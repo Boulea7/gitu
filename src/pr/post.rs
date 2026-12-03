@@ -384,7 +384,7 @@ fn my_comments(github: &dyn GitHub, pr: &GitHubPr) -> Res<Vec<Added>> {
     for thread in github.threads(pr)? {
         let place = match (thread.subject, thread.line) {
             (Subject::File, _) => Some(Place::File),
-            (Subject::Review, _) => None,
+            (Subject::Review | Subject::Walkthrough, _) => None,
             (Subject::Line, Some((side, line))) => Some(Place::Line(side, line)),
             // Outdated: not one just added, which is on a line of the PR's head.
             (Subject::Line, None) => None,

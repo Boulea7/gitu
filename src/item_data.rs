@@ -255,7 +255,11 @@ pub(crate) enum SectionHeader {
     /// Active `delta tui review listen` agents on the current branch.
     ListeningAgents,
     /// A walkthrough chapter or step header.
-    Walkthrough(String),
+    Walkthrough {
+        chapter_id: String,
+        step: Option<usize>,
+        label: String,
+    },
     StashRef(String),
     StagedChanges(usize),
     UnstagedChanges(usize),

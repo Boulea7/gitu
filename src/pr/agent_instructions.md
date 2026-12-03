@@ -317,6 +317,7 @@ twice, the command refuses and prints the exact `path: old/new lines` to fix.
    ```sh
    delta tui review walkthrough show
    delta tui review walkthrough show --format json
+   delta tui review walkthrough progress --agent <your-name> "Reading changed files..."
    delta tui review walkthrough clear
    ```
 

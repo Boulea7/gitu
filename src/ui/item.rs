@@ -202,7 +202,7 @@ pub(crate) fn layout_item<'a>(
                 SectionHeader::RecentCommits => "Recent commits".into(),
                 SectionHeader::Pr(summary) => summary.clone().into(),
                 SectionHeader::ListeningAgents => "Listening agents".into(),
-                SectionHeader::Walkthrough(title) => title.clone().into(),
+                SectionHeader::Walkthrough { label, .. } => label.clone().into(),
                 SectionHeader::StashRef(stash_ref) => stash_ref.as_str().into(),
                 SectionHeader::StagedChanges(count) => format!("Staged changes ({count})").into(),
                 SectionHeader::UnstagedChanges(count) => {

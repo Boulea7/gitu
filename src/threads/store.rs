@@ -124,6 +124,12 @@ pub(crate) struct StoredMessage {
     /// When the agent listened for the next message, having done what this one asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub done_at: Option<chrono::DateTime<chrono::FixedOffset>>,
+    /// Short label for the task (e.g. `"walkthrough"`), when sent from a named prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Latest progress line posted by an agent working on this message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<String>,
 }
 
 /// JSON input for `delta tui threads import`.
@@ -467,6 +473,7 @@ pub(crate) fn threads_markdown(mut threads: Vec<MarkdownThread>) -> String {
         let old = if *old_side { " (old side)" } else { "" };
         let place = match (thread.line, recorded_line) {
             _ if thread.subject == Subject::Review => "Review".to_owned(),
+            _ if thread.subject == Subject::Walkthrough => "Walkthrough".to_owned(),
             _ if thread.subject == Subject::File => format!("{} (file)", thread.path),
             (Some((_, n)), _) => match thread.start_line {
                 Some(start) => format!("{}:{start}-{n}{old}", thread.path),
@@ -516,18 +523,65 @@ pub(crate) fn threads_markdown(mut threads: Vec<MarkdownThread>) -> String {
     out
 }
 
-/// Active messages agents are working on (delivered and not yet done).
+/// Active messages agents are working on or queued waiting for an agent.
 pub(crate) fn working_messages(messages: &[StoredMessage]) -> Vec<Working> {
     messages
         .iter()
         .filter(|message| message.done_at.is_none())
-        .filter_map(|message| {
-            Some(Working {
-                thread: message.thread.clone(),
-                since: message.delivered_at?,
-            })
+        .map(|message| Working {
+            thread: message.thread.clone(),
+            since: message.delivered_at.unwrap_or(message.created_at),
+            delivered: message.delivered_at.is_some(),
+            label: message.label.clone(),
+            progress: message.progress.clone(),
         })
         .collect()
+}
+
+/// Record a live progress line for the latest active PR-wide message, or insert one if the agent
+/// was invoked out-of-band (without `@`/`@@`).
+pub(crate) fn set_pr_progress(
+    messages: &mut Vec<StoredMessage>,
+    label: &str,
+    progress: &str,
+    agent: Option<&str>,
+) {
+    let now = chrono::Local::now().fixed_offset();
+    let trimmed = progress.trim();
+    if let Some(msg) = messages
+        .iter_mut()
+        .rev()
+        .find(|m| m.thread.is_none() && m.done_at.is_none())
+    {
+        msg.delivered_at.get_or_insert(now);
+        msg.label.get_or_insert_with(|| label.to_owned());
+        msg.progress = Some(trimmed.to_owned());
+        return;
+    }
+    messages.push(StoredMessage {
+        id: new_id(),
+        body: String::new(),
+        thread: None,
+        to: agent.map(str::to_owned),
+        commit: String::new(),
+        merge_base: String::new(),
+        created_at: now,
+        delivered_at: Some(now),
+        done_at: None,
+        label: Some(label.to_owned()),
+        progress: Some(trimmed.to_owned()),
+    });
+}
+
+/// Mark all active PR-wide messages done (e.g. when a walkthrough chapter is saved).
+pub(crate) fn finish_pr_messages(messages: &mut [StoredMessage]) {
+    let now = chrono::Local::now().fixed_offset();
+    for msg in messages
+        .iter_mut()
+        .filter(|m| m.thread.is_none() && m.done_at.is_none())
+    {
+        msg.done_at = Some(now);
+    }
 }
 
 /// Mark `message_ids` as undelivered again (used if printing failed).

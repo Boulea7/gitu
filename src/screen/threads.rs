@@ -38,7 +38,13 @@ pub(crate) fn with_threads(
         .get()
         .unwrap_or_else(|| chrono::Local::now().fixed_offset());
     let pulses = pulses(&threads, &pr.working.borrow(), now, options.pulse_timeout);
-    pr.pulsing.set(!pulses.is_empty());
+    let pr_pulsing = pr.working.borrow().iter().any(|m| {
+        m.thread.is_none()
+            && m.delivered
+            && (m.label.is_some() || m.progress.is_some())
+            && now - m.since < options.pulse_timeout
+    });
+    pr.pulsing.set(!pulses.is_empty() || pr_pulsing);
     let decoration = |thread: &Thread| match pulses.get(&thread.id) {
         Some(&amount) => DecorationStyle {
             style: mix(
@@ -64,6 +70,7 @@ pub(crate) fn with_threads(
     // while the renderer draws them.
     let mut lines: HashMap<(String, Side, u32), usize> = HashMap::new();
     let mut files: HashMap<String, usize> = HashMap::new();
+    let mut walkthrough_anchors: HashMap<String, usize> = HashMap::new();
     let mut path_of: HashMap<usize, Option<String>> = HashMap::new();
     let mut hunk_lines: HashMap<(usize, usize), NumberedLines> = HashMap::new();
     // The hunk, by file and hunk index, of each row a thread can go under.
@@ -78,7 +85,17 @@ pub(crate) fn with_threads(
         hunk: (usize, usize),
     }
     let mut last_line: Option<LineRow> = None;
+    let mut last_walkthrough: Option<(String, usize)> = None;
     for (i, item) in items.iter().enumerate() {
+        // Advance a walkthrough chapter/step anchor past its immediately following prose box rows
+        // (unselectable rows nested under the header) so threads appear below the prose card.
+        if let Some((key, box_depth)) = &last_walkthrough {
+            if item.unselectable && item.depth == *box_depth {
+                walkthrough_anchors.insert(key.clone(), i);
+                continue;
+            }
+            last_walkthrough = None;
+        }
         // A row nested under a line's row, as the rest of a line the renderer draws on more rows,
         // is part of the line, so that a thread on the line goes after it.
         if let Some(line) = &last_line
@@ -143,6 +160,15 @@ pub(crate) fn with_threads(
                     hunk,
                 });
             }
+            ItemData::Header(crate::item_data::SectionHeader::Walkthrough {
+                chapter_id,
+                step,
+                ..
+            }) => {
+                let key = crate::threads::walkthrough_thread_path(chapter_id, *step);
+                walkthrough_anchors.insert(key.clone(), i);
+                last_walkthrough = Some((key, item.depth + 1));
+            }
             _ => {}
         }
     }
@@ -152,6 +178,14 @@ pub(crate) fn with_threads(
     for thread in threads.iter() {
         if thread.subject == pr::Subject::Review {
             review_threads.push(thread);
+            continue;
+        }
+        if thread.subject == pr::Subject::Walkthrough {
+            if let Some(&i) = walkthrough_anchors.get(&thread.path) {
+                under.entry(i).or_default().push(thread);
+            } else {
+                review_threads.push(thread);
+            }
             continue;
         }
         let on_line = thread
@@ -169,6 +203,11 @@ pub(crate) fn with_threads(
             .map(|&i| (i, Some(line.0)))
             .or_else(|| files.get(path).map(|&i| (i, None))),
         Some(EditorTarget::File { path }) => files.get(path).map(|&i| (i, None)),
+        Some(EditorTarget::Walkthrough {
+            chapter_id, step, ..
+        }) => walkthrough_anchors
+            .get(&crate::threads::walkthrough_thread_path(chapter_id, *step))
+            .map(|&i| (i, None)),
         _ => None,
     };
 
@@ -194,9 +233,10 @@ pub(crate) fn with_threads(
                 EditorTarget::Reply { thread_id } | EditorTarget::Edit { thread_id, .. } => {
                     *thread_id == thread.id
                 }
-                EditorTarget::Line { .. } | EditorTarget::File { .. } | EditorTarget::Review => {
-                    false
-                }
+                EditorTarget::Line { .. }
+                | EditorTarget::File { .. }
+                | EditorTarget::Review
+                | EditorTarget::Walkthrough { .. } => false,
             });
             out.extend(thread_rows(
                 thread,
@@ -254,10 +294,13 @@ pub(crate) fn with_threads(
         let split = hunk_of.get(&i).and_then(|hunk| split.get(hunk)).copied();
         // Under a file's header a thread is a level down; under a line, beside it.
         let depth = match item.data {
-            ItemData::Delta { .. } => item.depth + 1,
+            ItemData::Delta { .. }
+            | ItemData::Header(crate::item_data::SectionHeader::Walkthrough { .. }) => {
+                item.depth + 1
+            }
             _ => item.depth,
         };
-        let on_line = !matches!(item.data, ItemData::Delta { .. });
+        let on_line = matches!(item.data, ItemData::HunkLine { .. });
         out.push(item);
         for thread in threads {
             let side = thread.line.filter(|_| on_line).map(|(side, _)| side);
@@ -266,9 +309,10 @@ pub(crate) fn with_threads(
                 EditorTarget::Reply { thread_id } | EditorTarget::Edit { thread_id, .. } => {
                     *thread_id == thread.id
                 }
-                EditorTarget::Line { .. } | EditorTarget::File { .. } | EditorTarget::Review => {
-                    false
-                }
+                EditorTarget::Line { .. }
+                | EditorTarget::File { .. }
+                | EditorTarget::Review
+                | EditorTarget::Walkthrough { .. } => false,
             });
             out.extend(thread_rows(
                 thread,
@@ -306,7 +350,10 @@ fn not_in_diff(
 ) -> Vec<String> {
     let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
     for thread in threads {
-        if thread.subject == pr::Subject::Review {
+        if matches!(
+            thread.subject,
+            pr::Subject::Review | pr::Subject::Walkthrough
+        ) {
             continue;
         }
         if !pr_files.contains_key(&thread.path) && !rows.contains_key(&thread.path) {
@@ -749,6 +796,7 @@ fn thread_rows(
     let mut notes = vec![];
     match thread.line {
         None if thread.subject == pr::Subject::Review => notes.push("review".to_owned()),
+        None if thread.subject == pr::Subject::Walkthrough => notes.push("walkthrough".to_owned()),
         None if thread.subject == pr::Subject::File => notes.push("file".to_owned()),
         None => notes.push("outdated".to_owned()),
         Some((side, n)) if !on_line => notes.push(match side {
@@ -949,6 +997,7 @@ fn thread_text(thread: &Thread) -> String {
     let mut words = vec![thread.path.clone()];
     match thread.line {
         None if thread.subject == pr::Subject::Review => words.push("review".to_owned()),
+        None if thread.subject == pr::Subject::Walkthrough => words.push("walkthrough".to_owned()),
         None if thread.subject == pr::Subject::File => words.push("file".to_owned()),
         None => words.push("outdated".to_owned()),
         Some(_) => {}
@@ -987,9 +1036,12 @@ fn place(
         if thread.subject == pr::Subject::Review {
             return "review".to_owned();
         }
+        if thread.subject == pr::Subject::Walkthrough {
+            return "walkthrough".to_owned();
+        }
         let what = match thread.subject {
             pr::Subject::File => "file",
-            pr::Subject::Line | pr::Subject::Review => "outdated",
+            pr::Subject::Line | pr::Subject::Review | pr::Subject::Walkthrough => "outdated",
         };
         return format!("{} ({what})", thread.path);
     };
@@ -1036,7 +1088,10 @@ fn pulses(
     timeout: chrono::Duration,
 ) -> HashMap<String, f64> {
     let mut since: HashMap<String, chrono::DateTime<chrono::FixedOffset>> = HashMap::new();
-    for message in working.iter().filter(|m| now - m.since < timeout) {
+    for message in working
+        .iter()
+        .filter(|m| m.delivered && now - m.since < timeout)
+    {
         for thread in threads {
             let about = match &message.thread {
                 Some(id) => *id == thread.id,
@@ -1068,6 +1123,68 @@ fn pulses(
             (id, (1.0 + angle.cos()) / 2.0)
         })
         .collect()
+}
+
+/// Status of the latest PR-wide / workspace-wide agent request, rendered in the 2-row bottom bar.
+pub(crate) struct AgentStatus {
+    pub label: String,
+    pub text: String,
+    pub delivered: bool,
+    pub pulse_style: Style,
+}
+
+/// Active PR-wide / workspace-wide agent status for `pr`, if a named request or progress update is
+/// in flight and has not timed out.
+pub(crate) fn active_agent_status(
+    pr: &OpenThreads,
+    decoration_style: Style,
+    pulse_style: Style,
+    timeout: chrono::Duration,
+) -> Option<AgentStatus> {
+    let working = pr.working.borrow();
+    let now = pr
+        .now
+        .get()
+        .unwrap_or_else(|| chrono::Local::now().fixed_offset());
+    let latest = working
+        .iter()
+        .filter(|m| m.thread.is_none() && now - m.since < timeout)
+        .filter(|m| m.label.is_some() || m.progress.is_some())
+        .max_by_key(|m| m.since)?;
+    let label = latest.label.clone().unwrap_or_else(|| "agent".to_owned());
+    let text = if !latest.delivered {
+        "waiting for agent".to_owned()
+    } else if let Some(progress) = &latest.progress {
+        progress.clone()
+    } else {
+        let secs = (now - latest.since).num_seconds().max(0);
+        if secs > 0 {
+            format!("agent working ({secs}s)")
+        } else {
+            "agent working".to_owned()
+        }
+    };
+    let style = if latest.delivered {
+        let elapsed = (now - latest.since).as_seconds_f64();
+        let angle = std::f64::consts::TAU * elapsed / PULSE_PERIOD_SECONDS;
+        let amount = (1.0 + angle.cos()) / 2.0;
+        mix(
+            decoration_style,
+            decoration_style.patch(pulse_style),
+            amount,
+        )
+    } else {
+        Style {
+            add_modifier: Modifier::DIM,
+            ..Default::default()
+        }
+    };
+    Some(AgentStatus {
+        label,
+        text,
+        delivered: latest.delivered,
+        pulse_style: style,
+    })
 }
 
 /// `from` moved toward `to` by `amount`, from 0 to 1: each color mixed when both are #rrggbb,
@@ -1137,6 +1254,7 @@ fn editor_body(
         } => format!("New comment on removed line {n}"),
         EditorTarget::File { .. } => "New comment on file".to_owned(),
         EditorTarget::Review => "New comment on review".to_owned(),
+        EditorTarget::Walkthrough { ref label, .. } => format!("New comment on {label}"),
         EditorTarget::Edit { .. } => "Edit comment".to_owned(),
     };
     let header = vec![
@@ -1650,7 +1768,11 @@ pub(crate) fn build_walkthrough_items(
             id: hash(("walkthrough-chapter", &chapter.id)),
             default_collapsed: is_past,
             depth: 0,
-            data: ItemData::Header(SectionHeader::Walkthrough(unfolded_label.clone())),
+            data: ItemData::Header(SectionHeader::Walkthrough {
+                chapter_id: chapter.id.clone(),
+                step: None,
+                label: unfolded_label.clone(),
+            }),
             rendered: Some(Rc::new(vec![(
                 format!("▾ {unfolded_label}"),
                 chapter_style,
@@ -1688,7 +1810,11 @@ pub(crate) fn build_walkthrough_items(
                 id: hash(("walkthrough-step", &chapter.id, step_i)),
                 default_collapsed: start_folded || step.attention == Attention::Low,
                 depth: 1,
-                data: ItemData::Header(SectionHeader::Walkthrough(step_label.clone())),
+                data: ItemData::Header(SectionHeader::Walkthrough {
+                    chapter_id: chapter.id.clone(),
+                    step: Some(step_i),
+                    label: step_label.clone(),
+                }),
                 rendered: Some(Rc::new(vec![(format!("▾ {step_label}"), step_style)])),
                 folded: Some(Rc::new(vec![(format!("▸ {step_label}"), step_style)])),
                 ..Default::default()

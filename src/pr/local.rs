@@ -17,10 +17,10 @@ use super::{
 use crate::threads::{
     store::{
         ADDED_LOCAL, Anchor, HAS_REPLIES, ImportPayload, Lock, MarkdownThread, QUOTE_CONTEXT,
-        Quote, StoredComment, StoredMessage, StoredThread, VERSION, build_anchor, locate,
-        merge_imported, message_matches_listener, message_recipients, new_id, prepare_import,
-        replace_unfinished, run_send_message_command_in, threads_markdown, undeliver_messages,
-        working_messages, write_json_locked,
+        Quote, StoredComment, StoredMessage, StoredThread, VERSION, build_anchor,
+        finish_pr_messages, locate, merge_imported, message_matches_listener, message_recipients,
+        new_id, prepare_import, replace_unfinished, run_send_message_command_in, set_pr_progress,
+        threads_markdown, undeliver_messages, working_messages, write_json_locked,
     },
     workspace::{WorkspaceMessage, WorkspaceThreads},
 };
@@ -973,8 +973,22 @@ impl LocalBackend {
                 file.walkthroughs.push(chapter.clone());
                 chapter_num = file.walkthroughs.len();
             }
+            finish_pr_messages(&mut file.messages);
         })?;
         Ok((chapter_num, stored))
+    }
+
+    /// Record a live progress update for an agent writing a walkthrough.
+    pub fn walkthrough_progress(&self, body: &str, agent: Option<&str>) -> Res<()> {
+        let trimmed = body.trim();
+        if trimmed.is_empty() {
+            return Err(Error::LocalPr(
+                "Progress message cannot be empty".to_owned(),
+            ));
+        }
+        self.store.update(|file| {
+            set_pr_progress(&mut file.messages, "walkthrough", trimmed, agent);
+        })
     }
 
     /// Clear all walkthrough chapters, or only the chapter with `id`. Returns how many were
@@ -1023,8 +1037,10 @@ impl LocalBackend {
                 Side::New => head,
                 Side::Old => merge_base,
             };
-            let line = if matches!(thread.subject, Subject::File | Subject::Review)
-                || anchor.text.is_empty()
+            let line = if matches!(
+                thread.subject,
+                Subject::File | Subject::Review | Subject::Walkthrough
+            ) || anchor.text.is_empty()
             {
                 // A thread on a whole file has no line, nor one fetched from GitHub already
                 // outdated.
@@ -1897,12 +1913,13 @@ impl LocalBackend {
     /// in `version`: by running `command` with the message on its stdin, as `listen` would print
     /// it, or, with no command, by leaving it for `delta tui review listen` to print. A message
     /// that `command` fails to send is not recorded.
-    pub fn send_message(
+    pub fn send_message_with_label(
         &self,
         body: &str,
         thread: Option<&str>,
         version: &Version,
         command: Option<&str>,
+        label: Option<&str>,
     ) -> Res<()> {
         if let Some(thread) = thread
             && !self.store.read()?.threads.iter().any(|t| t.id == thread)
@@ -1946,6 +1963,8 @@ impl LocalBackend {
                 created_at: now,
                 delivered_at,
                 done_at: None,
+                label: label.map(str::to_owned),
+                progress: None,
             });
         }
         self.store.update(|file| {
@@ -2770,6 +2789,56 @@ impl ThreadsBackend for LocalBackend {
                 id: new_id(),
                 anchor,
                 subject: Subject::Review,
+                resolved: false,
+                github: None,
+                comments: vec![comment],
+            });
+            true
+        })?;
+        Ok(ADDED_LOCAL.to_owned())
+    }
+
+    fn comment_walkthrough(
+        &self,
+        chapter_id: &str,
+        step: Option<usize>,
+        body: &str,
+    ) -> Res<String> {
+        let head = self.branch_commit(&self.head)?.to_string();
+        let file = self.store.read()?;
+        let mut quote_lines = Vec::new();
+        if let Some(chapter) = file.walkthroughs.iter().find(|w| w.id == chapter_id) {
+            match step {
+                Some(step_i) => {
+                    if let Some(s) = chapter.steps.get(step_i) {
+                        if let Some(title) = s.title.as_deref().filter(|t| !t.trim().is_empty()) {
+                            quote_lines.push(format!("Step {}: {}", step_i + 1, title.trim()));
+                        } else {
+                            quote_lines.push(format!("Step {}", step_i + 1));
+                        }
+                        quote_lines.extend(s.comment.lines().map(str::to_owned));
+                    }
+                }
+                None => {
+                    quote_lines.extend(chapter.summary.lines().map(str::to_owned));
+                }
+            }
+        }
+        let anchor = Anchor {
+            path: crate::threads::walkthrough_thread_path(chapter_id, step),
+            side: Side::New,
+            line: 0,
+            start_line: None,
+            commit: head,
+            text: quote_lines,
+            before: vec![],
+            after: vec![],
+        };
+        self.add_comment(body, true, |threads, comment| {
+            threads.push(StoredThread {
+                id: new_id(),
+                anchor,
+                subject: Subject::Walkthrough,
                 resolved: false,
                 github: None,
                 comments: vec![comment],
